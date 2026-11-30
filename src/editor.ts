@@ -951,11 +951,13 @@ class EchoShowEditor extends HTMLElement {
       @media(max-width:700px){
         .section-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;overflow:visible;align-items:stretch;padding:8px;margin:0 0 12px;position:static;max-height:none}
         .section-nav button{width:100%;min-height:42px;padding:8px 7px;white-space:normal;text-align:center;font-size:.8rem;line-height:1.15}
-        .section-nav .sidebar-menu-panel{grid-column:1/-1;margin-top:2px;max-height:112px;overflow:auto}
+        .section-nav .sidebar-menu-panel{grid-column:1/-1;margin-top:2px;max-height:54px;overflow:hidden}
         .sidebar-menu-panel .menu-workspace-list{padding:5px}
-        .sidebar-menu-panel .menu-workspace-list ol{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
+        .sidebar-menu-panel .menu-workspace-list ol{display:flex;flex-wrap:nowrap;gap:4px;margin:4px 0;overflow-x:auto;scrollbar-width:none}
+        .sidebar-menu-panel .menu-workspace-list ol::-webkit-scrollbar{display:none}
         .sidebar-menu-panel .menu-workspace-list li+li{border-top:0}
-        .sidebar-menu-panel .menu-workspace-list button[data-menu-focus]{min-height:32px;padding:5px 6px;border-radius:7px;font-size:.78rem}
+        .sidebar-menu-panel .menu-workspace-list button[data-menu-focus]{min-height:30px;padding:4px 6px;border-radius:7px;font-size:.76rem;white-space:nowrap}
+        .icon-picker[open] .icon-options{width:min(360px,calc(100vw - 24px));max-width:calc(100vw - 24px);box-sizing:border-box;left:0;right:auto}
         .visual-layout{padding:9px}
         .visual-layout-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important;grid-auto-rows:minmax(74px,auto);gap:6px;padding:5px}
         .visual-layout-item{min-height:74px;padding:6px 4px;border-width:1px;background:#f5f2ff;color:#25304b}
