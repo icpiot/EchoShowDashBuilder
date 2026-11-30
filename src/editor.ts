@@ -14,6 +14,7 @@ const loadedBuildId = (() => {
 
 type Hass = {
   states: Record<string, any>;
+  services?: Record<string, Record<string, any>>;
   callService?: (domain: string, service: string, data: Record<string, unknown>) => Promise<unknown>;
   callWS?: (message: Record<string, unknown>) => Promise<any>;
   connection?: { sendMessagePromise?: (message: Record<string, unknown>) => Promise<any> };
@@ -25,6 +26,7 @@ type EchoTarget = {
   dashboard: string;
   dashboardToShow: string;
   idle: string;
+  canAttach: boolean;
 };
 
 type DashboardDestination = { path: string; label: string };
@@ -637,13 +639,14 @@ class EchoShowEditor extends HTMLElement {
   }
   private targets(): EchoTarget[] {
     const states = this._hass?.states || {};
+    const esphomeServices = this._hass?.services?.esphome || {};
     const dashboardEntities = Object.keys(states).filter((entity) => entity.startsWith("select.") && entity.endsWith("_dashboard_to_show"));
     return dashboardEntities.map((dashboardToShow) => {
       const key = dashboardToShow.slice("select.".length, -"_dashboard_to_show".length);
       const dashboard = `select.${key}_dashboard`;
       const idle = `switch.${key}_dashboard_when_idle`;
       const friendly = String(states[dashboardToShow]?.attributes?.friendly_name || key.replace(/_/g, " "));
-      return { key, label: friendly.replace(/ dashboard to show$/i, ""), dashboard, dashboardToShow, idle };
+      return { key, label: friendly.replace(/ dashboard to show$/i, ""), dashboard, dashboardToShow, idle, canAttach: Boolean(esphomeServices[`${key}_dashboard_path`] && esphomeServices[`${key}_dashboard_show`]) };
     }).filter((target) => states[target.dashboard] || states[target.dashboardToShow]);
   }
   private async loadMdiIconNames(): Promise<string[]> {
@@ -750,6 +753,7 @@ class EchoShowEditor extends HTMLElement {
     const readinessItems = [
       { label: "Dash selected", ok: Boolean(selectedProfileId) },
       { label: "Echo selected", ok: Boolean(selectedTarget) },
+      { label: "Echo attach actions available", ok: Boolean(targets.find((target) => target.key === selectedTarget)?.canAttach) },
       { label: "Menus configured", ok: menuProfiles.length > 0 },
       { label: "Card library ready", ok: dependencyIssues.length === 0 },
     ];
@@ -1043,7 +1047,7 @@ class EchoShowEditor extends HTMLElement {
       <div class="section" id="menu-controls"><h3>Menu-Bar Controls</h3><div class="hint">These controls apply across the dashboard, rather than to one menu.</div><div class="menu-toggles"><h4>Status displays (${menuStatuses.length})</h4><div class="hint">Show live time or an entity value, such as a room temperature. A display can optionally be tapped to navigate or run a service.</div>${statusEditors}<button id="add-menu-status" type="button">Add status display</button></div><div class="menu-toggles"><h4>Menu-bar toggles (${menuToggles.length})</h4><div class="hint">Add stateful controls such as Meeting mode. Their colour and text follow the chosen helper or switch, and you can run separate actions when turning on and off.</div>${toggleEditors}<button id="add-menu-toggle" type="button">Add toggle</button></div></div>
       <div class="section" id="echo-deployment"><h3>Echo Assignment and Deployment</h3><div class="save-explainer">Save Dash stores this named Dash in the library. Apply Dash to Echo saves it, creates or replaces the selected Echo dashboard, and attaches it to that device.</div><div class="hint">Your setups are saved in this builder and previewed here. Applying one creates its Echo dashboard; the previous dashboard made here for that Echo is removed after the new one is attached. The builder stays available for editing and preview.</div>
         <div class="deployment-layout"><div class="deployment-settings-panel"><h4>Device &amp; presentation</h4>
-        <div class="row"><label for="echo-target">Echo Show</label><select id="echo-target" size="${Math.min(Math.max(targets.length + 1, 2), 5)}">${targets.length ? `<option value="">Select a device</option>${targets.map((target) => `<option value="${target.key}" ${target.key === selectedTarget ? "selected" : ""}>${target.label}</option>`).join("")}` : `<option value="">No TECHO5 devices discovered</option>`}</select></div>
+        <div class="row"><label for="echo-target">Echo Show</label><select id="echo-target" size="${Math.min(Math.max(targets.length + 1, 2), 5)}">${targets.length ? `<option value="">Select a device</option>${targets.map((target) => `<option value="${target.key}" ${target.key === selectedTarget ? "selected" : ""} ${target.canAttach ? "" : "disabled"}>${escapeHtml(target.label)}${target.canAttach ? "" : " — dashboard controls unavailable"}</option>`).join("")}` : `<option value="">No TECHO5 devices discovered</option>`}</select></div>
         <div class="row"><label for="echo-mode">Presentation</label><select id="echo-mode"><option ${selectedMode === "Streamed" ? "selected" : ""}>Streamed</option><option ${selectedMode === "Drawn on the device" ? "selected" : ""}>Drawn on the device</option></select></div>
         <div class="row"><input id="echo-idle" type="checkbox" ${selectedIdle ? "checked" : ""}><label for="echo-idle">Dashboard when idle</label></div>
         <div class="row"><label for="kiosk-mode">Kiosk on this Echo</label><select id="kiosk-mode"><option value="enabled" ${selectedKioskMode === "enabled" ? "selected" : ""}>Enabled</option><option value="disabled" ${selectedKioskMode === "disabled" ? "selected" : ""}>Disabled</option><option value="inherit" ${selectedKioskMode === "inherit" ? "selected" : ""}>Inherit</option></select></div><div class="hint">This setting is used only when applying this Dash to an Echo. It never changes the builder dashboard.</div></div><div class="deployment-publish-panel"><h4>Readiness &amp; publish</h4><ul class="deployment-readiness">${readinessItems.map((item) => `<li class="${item.ok ? "ready" : "needs-attention"}">${item.ok ? "✓" : "!"} ${escapeHtml(item.label)}</li>`).join("")}</ul>
