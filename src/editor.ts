@@ -922,6 +922,7 @@ class EchoShowEditor extends HTMLElement {
       .menu-workspace-editor,.menu-config,.menu-config .row,.menu-config label,.camera-choice,.camera-appearance,.camera-settings-row,.camera-settings-row>label,#setup-library{min-width:0;max-width:100%;box-sizing:border-box}
       .menu-config input:not([type=checkbox]):not([type=color]),.menu-config select,.menu-config .icon-control,#setup-library select{min-width:0;max-width:100%;box-sizing:border-box}
       .camera-settings-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px;align-items:start}
+      @media(min-width:1101px){.camera-settings-row{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px}}
       .camera-settings-row>label{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;align-items:start;min-width:0;overflow-wrap:anywhere;font-size:.8rem;font-weight:650;color:#45506c}
       .camera-settings-row select{width:100%;min-width:0;max-width:100%;font-size:.82rem;font-weight:500;color:var(--builder-ink)}
       .camera-settings-row input[type=checkbox]{justify-self:start;margin:8px 0}
@@ -951,6 +952,7 @@ class EchoShowEditor extends HTMLElement {
         .sidebar-menu-panel .menu-workspace-list li+li{border-top:0}
         .sidebar-menu-panel .menu-workspace-list button[data-menu-focus]{min-height:30px;padding:4px 6px;border-radius:7px;font-size:.76rem;white-space:nowrap}
         .icon-picker[open] .icon-options{width:100%;max-width:100%;min-width:0;box-sizing:border-box;left:0;right:auto}
+        .camera-settings-row{grid-template-columns:1fr}
         .visual-layout{padding:9px}
         .visual-layout-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important;grid-auto-rows:minmax(74px,auto);gap:6px;padding:5px}
         .visual-layout-item{min-height:74px;padding:6px 4px;border-width:1px;background:#f5f2ff;color:#25304b}
