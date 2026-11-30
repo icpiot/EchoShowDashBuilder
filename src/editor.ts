@@ -949,13 +949,13 @@ class EchoShowEditor extends HTMLElement {
       @media(max-width:900px){.section{margin:0 16px}.menus-workspace{grid-template-columns:1fr}.menu-preview-panel{grid-column:auto}}
       @media(max-width:560px){.camera-settings-row{grid-template-columns:1fr}#setup-library .row button{white-space:normal}}
       @media(max-width:700px){
-        .section-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;overflow:visible;align-items:stretch;padding:8px;margin:0 0 12px}
+        .section-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;overflow:visible;align-items:stretch;padding:8px;margin:0 0 12px;position:static;max-height:none}
         .section-nav button{width:100%;min-height:42px;padding:8px 7px;white-space:normal;text-align:center;font-size:.8rem;line-height:1.15}
-        .section-nav .sidebar-menu-panel{grid-column:1/-1;margin-top:2px}
-        .sidebar-menu-panel .menu-workspace-list{padding:7px}
-        .sidebar-menu-panel .menu-workspace-list ol{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:5px 0}
+        .section-nav .sidebar-menu-panel{grid-column:1/-1;margin-top:2px;max-height:112px;overflow:auto}
+        .sidebar-menu-panel .menu-workspace-list{padding:5px}
+        .sidebar-menu-panel .menu-workspace-list ol{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
         .sidebar-menu-panel .menu-workspace-list li+li{border-top:0}
-        .sidebar-menu-panel .menu-workspace-list button[data-menu-focus]{min-height:38px;padding:6px 5px;border-radius:7px}
+        .sidebar-menu-panel .menu-workspace-list button[data-menu-focus]{min-height:32px;padding:5px 6px;border-radius:7px;font-size:.78rem}
         .visual-layout{padding:9px}
         .visual-layout-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important;grid-auto-rows:minmax(74px,auto);gap:6px;padding:5px}
         .visual-layout-item{min-height:74px;padding:6px 4px;border-width:1px;background:#f5f2ff;color:#25304b}
