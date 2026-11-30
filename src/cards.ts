@@ -131,7 +131,7 @@ class EchoCameraWall extends HTMLElement {
   private cameras() { return Array.isArray(this.config.cameras) ? this.config.cameras : []; }
   private render() {
     const root = this.shadowRoot ?? this.attachShadow({mode:'open'});
-    root.innerHTML = `<style>${styles}.tile.fit-adaptive img{object-fit:cover}.tile.fit-contain img{object-fit:contain}.tile.fit-cover img{object-fit:cover}.tile.offline{background:#171a1f;display:grid;place-items:center}.tile.offline img{display:none}.tile.offline::after{content:'Offline';color:#c7cbd1;font-size:clamp(14px,2vw,22px);font-weight:600}.tile.offline .label{display:none}</style><section class="wall" aria-label="Camera wall"></section>`;
+    root.innerHTML = `<style>${styles}.tile.fit-adaptive img{object-fit:contain}.tile.fit-contain img{object-fit:contain}.tile.fit-cover img{object-fit:cover}.tile.offline{background:#171a1f;display:grid;place-items:center}.tile.offline img{display:none}.tile.offline::after{content:'Offline';color:#c7cbd1;font-size:clamp(14px,2vw,22px);font-weight:600}.tile.offline .label{display:none}</style><section class="wall" aria-label="Camera wall"></section>`;
     const wall = root.querySelector('.wall')!;
     for (const camera of this.cameras()) {
       const tile = document.createElement('article'); tile.className=`tile fit-${camera.name_overlay?.fit === 'contain' ? 'contain' : camera.name_overlay?.fit === 'cover' ? 'cover' : 'adaptive'}`; tile.dataset.entity=camera.entity;
