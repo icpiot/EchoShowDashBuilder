@@ -131,10 +131,10 @@ class EchoCameraWall extends HTMLElement {
   private cameras() { return Array.isArray(this.config.cameras) ? this.config.cameras : []; }
   private render() {
     const root = this.shadowRoot ?? this.attachShadow({mode:'open'});
-    root.innerHTML = `<style>${styles}.tile.fit-adaptive img{object-fit:contain}.tile.fit-contain img{object-fit:contain}.tile.fit-cover img{object-fit:cover}.tile.offline{background:#171a1f;display:grid;place-items:center}.tile.offline img{display:none}.tile.offline::after{content:'Offline';color:#c7cbd1;font-size:clamp(14px,2vw,22px);font-weight:600}.tile.offline .label{display:none}</style><section class="wall" aria-label="Camera wall"></section>`;
+    root.innerHTML = `<style>${styles}.tile.fit-adaptive img{object-fit:contain}.tile.fit-contain img{object-fit:contain}.tile.fit-cover img{object-fit:cover}.tile img{transform:scale(var(--camera-zoom,1));transform-origin:center}.tile.offline{background:#171a1f;display:grid;place-items:center}.tile.offline img{display:none}.tile.offline::after{content:'Offline';color:#c7cbd1;font-size:clamp(14px,2vw,22px);font-weight:600}.tile.offline .label{display:none}</style><section class="wall" aria-label="Camera wall"></section>`;
     const wall = root.querySelector('.wall')!;
     for (const camera of this.cameras()) {
-      const tile = document.createElement('article'); const fit = camera.fit || camera.name_overlay?.fit; tile.className=`tile fit-${fit === 'contain' ? 'contain' : fit === 'cover' ? 'cover' : 'adaptive'}`; tile.dataset.entity=camera.entity;
+      const tile = document.createElement('article'); const fit = camera.fit || camera.name_overlay?.fit; tile.className=`tile fit-${fit === 'contain' ? 'contain' : fit === 'cover' ? 'cover' : 'adaptive'}`; tile.dataset.entity=camera.entity; tile.style.setProperty('--camera-zoom', `${Math.max(100, Math.min(200, Number(camera.zoom || camera.name_overlay?.zoom || 100)))/100}`);
       const span = Math.max(1, Math.min(3, Number(camera.span) || 1));
       if (span > 1) tile.style.gridColumn = `span ${span}`;
       const overlay = camera.name_overlay || {};

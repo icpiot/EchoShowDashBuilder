@@ -1089,7 +1089,7 @@ class EchoShowEditor extends HTMLElement {
       const runtimePreview = menuSection?.querySelector<HTMLElement>("[data-menu-preview]");
       const runtimeHost = runtimePreview?.querySelector<HTMLElement>(".echo-preview-content");
       const runtimeScreen = runtimePreview?.querySelector<HTMLElement>(".echo-preview-screen");
-      const runtimeCameras = orderedMenuCameras(menu).map((id) => { const camera = cameras.find((item) => item.entityId === id); return camera ? { entity: camera.entityId, label: camera.label, span: this.config.camera_spans?.[id], height: this.config.camera_heights?.[id], fit: this.config.camera_overlays?.[id]?.fit || 'adaptive', name_overlay: this.config.camera_overlays?.[id], refresh_interval: this.config.camera_refresh_intervals?.[id] || this.config.camera_refresh_interval || 3000, detections: this.config.camera_detections?.[id] || [] } : null; }).filter(Boolean);
+      const runtimeCameras = orderedMenuCameras(menu).map((id) => { const camera = cameras.find((item) => item.entityId === id); return camera ? { entity: camera.entityId, label: camera.label, span: this.config.camera_spans?.[id], height: this.config.camera_heights?.[id], fit: this.config.camera_overlays?.[id]?.fit || 'adaptive', zoom: this.config.camera_overlays?.[id]?.zoom || 100, name_overlay: this.config.camera_overlays?.[id], refresh_interval: this.config.camera_refresh_intervals?.[id] || this.config.camera_refresh_interval || 3000, detections: this.config.camera_detections?.[id] || [] } : null; }).filter(Boolean);
       if (!runtimeHost || !runtimeScreen) return;
       runtimeHost.querySelector<HTMLElement>(".echo-preview-tiles")?.style.setProperty("display", "none");
       runtimeHost.querySelectorAll("echo-camera-wall, echo-light-controls, echo-temperature-readings, echo-card-layout, echo-menu-content, echo-menu").forEach((node) => node.remove());
@@ -1148,6 +1148,13 @@ class EchoShowEditor extends HTMLElement {
             const exact = `${this.selectedMenuId}::${entity}`;
             const details = root.querySelector<HTMLDetailsElement>(`details[data-camera-appearance="${CSS.escape(exact)}"]`) || root.querySelector<HTMLDetailsElement>(`details[data-camera-appearance$="::${CSS.escape(entity)}"]`);
             if (details) {
+              if (!details.querySelector('[data-camera-zoom]')) {
+                const zoomLabel = document.createElement('label'); zoomLabel.textContent = 'Image zoom';
+                const zoom = document.createElement('select'); zoom.dataset.cameraZoom = entity;
+                [100, 110, 125, 150, 175, 200].forEach((value) => { const option = document.createElement('option'); option.value = String(value); option.textContent = `${value}%`; option.selected = Number(this.config.camera_overlays?.[entity]?.zoom || 100) === value; zoom.append(option); });
+                zoom.addEventListener('change', () => { const next = { ...(this.config.camera_overlays || {}) }; next[entity] = { ...(next[entity] || {}), zoom: Math.max(100, Math.min(200, Number(zoom.value) || 100)) }; this.emit({ camera_overlays: next }, true); });
+                details.querySelector('.camera-settings-row')?.append(zoomLabel); zoomLabel.append(zoom);
+              }
               root.querySelector<HTMLElement>('.camera-settings-modal')?.remove();
               const placeholder = document.createComment('camera-settings-placeholder');
               details.parentNode?.insertBefore(placeholder, details);
