@@ -957,7 +957,7 @@ class EchoShowEditor extends HTMLElement {
         .sidebar-menu-panel .menu-workspace-list ol::-webkit-scrollbar{display:none}
         .sidebar-menu-panel .menu-workspace-list li+li{border-top:0}
         .sidebar-menu-panel .menu-workspace-list button[data-menu-focus]{min-height:30px;padding:4px 6px;border-radius:7px;font-size:.76rem;white-space:nowrap}
-        .icon-picker[open] .icon-options{width:min(360px,calc(100vw - 24px));max-width:calc(100vw - 24px);box-sizing:border-box;left:0;right:auto}
+        .icon-picker[open] .icon-options{width:100%;max-width:100%;min-width:0;box-sizing:border-box;left:0;right:auto}
         .visual-layout{padding:9px}
         .visual-layout-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important;grid-auto-rows:minmax(74px,auto);gap:6px;padding:5px}
         .visual-layout-item{min-height:74px;padding:6px 4px;border-width:1px;background:#f5f2ff;color:#25304b}
