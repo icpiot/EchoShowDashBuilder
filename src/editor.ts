@@ -1144,8 +1144,14 @@ class EchoShowEditor extends HTMLElement {
           const entity = String(detail.entity || ''); const action = String(detail.action || '');
           if (!entity) return;
           if (action === 'settings') {
-            const details = root.querySelector<HTMLDetailsElement>(`details[data-camera-appearance="${CSS.escape(`${this.selectedMenuId}::${entity}`)}"]`);
-            if (details) { details.open = true; details.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+            const exact = `${this.selectedMenuId}::${entity}`;
+            const details = root.querySelector<HTMLDetailsElement>(`details[data-camera-appearance="${CSS.escape(exact)}"]`) || root.querySelector<HTMLDetailsElement>(`details[data-camera-appearance$="::${CSS.escape(entity)}"]`);
+            if (details) {
+              details.open = true;
+              const picker = details.closest<HTMLDetailsElement>('details.content-picker');
+              if (picker) picker.open = true;
+              details.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
             return;
           }
           if (action === 'wider' || action === 'narrower' || action === 'taller' || action === 'shorter') {
