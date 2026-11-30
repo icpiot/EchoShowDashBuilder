@@ -5,7 +5,24 @@ globalThis.HTMLElement = class {};
 globalThis.customElements = { get: () => undefined, define: () => {} };
 globalThis.window = { customStrategies: [] };
 
-const { generateEchoDashboard, kioskModeSetting, localDashboardPath } = await import("../dist/echo-dashboard-card.js");
+const { generateEchoDashboard, kioskModeSetting, localDashboardPath, cameraWallLayout } = await import("../dist/echo-dashboard-card.js");
+
+test("camera wall and arranger share automatic columns and final-row span", () => {
+  const cameras = [{ span: 2 }, ...Array.from({ length: 8 }, () => ({ span: 1 }))];
+  const layout = cameraWallLayout(cameras, 1280, 728);
+  assert.equal(layout.columns, 3);
+  assert.equal(layout.rows, 4);
+  assert.equal(layout.spans[0], 2);
+  assert.equal(layout.spans.at(-1), 3);
+});
+
+test("camera wall respects tall tiles and explicit columns", () => {
+  const cameras = [{ span: 3, height: 2 }, { span: 1 }, { span: 1 }, { span: 2 }];
+  const layout = cameraWallLayout(cameras, 1280, 728, 3);
+  assert.equal(layout.columns, 3);
+  assert.equal(layout.rows, 4);
+  assert.deepEqual(layout.spans, [3, 1, 1, 3]);
+});
 
 const hass = { states: {
   "camera.front": { entity_id: "camera.front", attributes: { friendly_name: "Front" } },

@@ -1,3 +1,5 @@
+import { cameraWallLayout } from './camera-wall-layout';
+
 type Hass = { states: Record<string, any>; hassUrl?: string; callWS?: (msg: any) => Promise<any>; callService?: (domain: string, service: string, data: Record<string, unknown>) => Promise<unknown> };
 
 const styles = `:host{display:block;color:var(--primary-text-color,#fff);font-family:var(--paper-font-body1_-_font-family,Arial,sans-serif)}*{box-sizing:border-box}.menu-bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,1.25fr) minmax(0,1fr);gap:6px;align-items:stretch;max-width:100%;margin:0 auto 4px;padding:0 4px}.menu,.toggle-group{display:flex;gap:6px;min-width:0}.menu{display:grid;grid-template-columns:repeat(var(--menu-count,1),minmax(0,1fr));min-width:0}.toggle-group{min-width:0}.toggle-group.right{justify-content:flex-start}.menu button,.toggle-group button{display:flex;align-items:center;gap:6px;min-width:0;min-height:46px;border:0;border-radius:10px;padding:8px 10px;background:var(--ha-card-background,#20252b);color:#f5f7fa;font:inherit;font-size:clamp(12px,2vw,18px);white-space:nowrap;cursor:pointer}.menu button{width:100%}.menu button.icon-left,.toggle-group button.icon-left{justify-content:flex-start}.menu button.icon-center,.toggle-group button.icon-center{justify-content:center}.menu button.icon-right,.toggle-group button.icon-right{justify-content:flex-end}.menu button.active{background:var(--primary-color,#03a9f4);color:#fff}.toggle-group button.active{background:var(--toggle-active,var(--success-color,#4caf50));color:#fff}.toggle-group button{flex:1 1 0;max-width:none;overflow:hidden;text-overflow:ellipsis}.toggle-group button span{display:grid;gap:1px;line-height:1.1;min-width:0;overflow:hidden;text-overflow:ellipsis}.toggle-group button small{font-size:.68em;opacity:.82}@media(max-width:700px){.menu-bar{grid-template-columns:1fr 1fr}.menu{grid-column:1/-1;order:-1}.toggle-group{min-width:0}}@media(max-width:420px){.menu-bar{grid-template-columns:1fr}.menu{grid-column:auto}.toggle-group{width:100%}}.wall{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));gap:var(--gap,6px)}.wall.compact .tile{max-width:var(--tile-max-width);margin-inline:auto}.tile{min-width:0;width:100%;position:relative;background:#090b0d;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;aspect-ratio:16/9;height:var(--tile-height,auto);cursor:pointer}.tile img{display:block;width:100%;height:100%;object-fit:contain}.tile.person-detected{outline:3px solid var(--person-glow,#ffc107);outline-offset:-3px;box-shadow:0 0 16px 3px var(--person-glow,#ffc107);z-index:1}.tile[data-detection-animation="soft-pulse"].person-detected{animation:echo-person-pulse 1.8s ease-in-out infinite}.tile[data-detection-animation="beacon"].person-detected{animation:echo-person-pulse .75s ease-in-out infinite}.tile[data-detection-animation="corner"].person-detected{outline:none;box-shadow:none}.person-badge{position:absolute;top:7px;right:7px;padding:3px 7px;border-radius:999px;background:var(--person-glow,#ffc107);color:#111;font-size:clamp(10px,1.3vw,13px);font-weight:700;box-shadow:0 1px 4px #0008}.person-badge[hidden]{display:none}@keyframes echo-person-pulse{50%{outline-color:color-mix(in srgb,var(--person-glow,#ffc107) 35%,transparent);box-shadow:0 0 6px 1px var(--person-glow,#ffc107)}}.label{position:absolute;left:0;right:0;color:#fff;padding:5px 8px;background:linear-gradient(transparent,rgba(0,0,0,.8));font-size:clamp(11px,1.6vw,15px);text-shadow:0 1px 2px #000}.label.top{top:0;bottom:auto;background:linear-gradient(rgba(0,0,0,.8),transparent)}.label.bottom{bottom:0}.label.left{text-align:left}.label.center{text-align:center}.label.right{text-align:right}.label[hidden]{display:none}.empty{padding:16px;text-align:center;opacity:.7}`;
@@ -181,62 +183,18 @@ class EchoCameraWall extends HTMLElement {
     const wall = this.shadowRoot?.querySelector('.wall') as HTMLElement | null;
     if (!wall) return;
     const width = Number(this.config.preview_width) > 0 ? Number(this.config.preview_width) : (this.clientWidth || 600);
-    const count = this.cameras().length;
     const compact = Boolean(this.config.compact);
     wall.classList.toggle('compact', compact);
     const gap = 6;
     const minimumWidth = Number(this.config.min_tile_width || 180);
     const requestedColumns = Number(this.config.columns);
-    const maxColumns = requestedColumns > 0
-      ? Math.max(1, Math.min(count, Math.floor(requestedColumns)))
-      : Math.min(count, Math.max(1, Math.floor((width + gap) / (minimumWidth + gap))));
     const availableHeight = Number(this.config.preview_height) > 0
       ? Number(this.config.preview_height)
       : window.innerHeight - wall.getBoundingClientRect().top - 8;
     const layoutHeight = compact ? Math.min(availableHeight, window.innerHeight * 0.44) : availableHeight;
-    const spansFor = (columns: number) => {
-      const spans = this.cameras().map((camera: any) => Math.min(columns, Math.max(1, Number(camera?.span) || 1)));
-      let occupied = 0;
-      for (const span of spans) {
-        if (occupied + span > columns) occupied = 0;
-        occupied += span;
-        if (occupied === columns) occupied = 0;
-      }
-      // Fit mode uses the remaining cell for the last camera rather than
-      // leaving a black gap beside it. Explicitly wide cameras are unchanged.
-      if (!compact && occupied > 0 && spans.length) spans[spans.length - 1] += columns - occupied;
-      return spans;
-    };
-    let best: { columns: number; height: number; score: number } | undefined;
-    const columnCandidates = requestedColumns > 0 ? [maxColumns] : Array.from({ length: maxColumns }, (_, index) => index + 1);
-    for (const columns of columnCandidates) {
-      // CSS grid moves a wide camera to a new row when it cannot fit in the
-      // remaining cells. Count those occupied cells too; dividing camera count
-      // by columns underestimates rendered rows and leaves a blank band.
-      const spans = spansFor(columns);
-      let rows = 0;
-      let occupied = 0;
-      let rowHeight = 1;
-      for (let index = 0; index < spans.length; index += 1) {
-        const span = spans[index];
-        const height = Math.max(1, Math.min(2, Number(this.cameras()[index]?.height) || 1));
-        if (occupied + span > columns) { rows += rowHeight; occupied = 0; rowHeight = 1; }
-        occupied += span;
-        rowHeight = Math.max(rowHeight, height);
-        if (occupied === columns) { rows += rowHeight; occupied = 0; rowHeight = 1; }
-      }
-      if (occupied > 0) rows += rowHeight;
-      rows = Math.max(1, rows);
-      const tileWidth = (width - gap * (columns - 1)) / columns;
-      const tileHeight = (layoutHeight - gap * (rows - 1)) / rows;
-      if (tileHeight < 100) continue;
-      const imageWidth = Math.min(tileWidth, tileHeight * 16 / 9);
-      const imageHeight = Math.min(tileHeight, tileWidth * 9 / 16);
-      const score = imageWidth * imageHeight;
-      if (!best || score > best.score) best = { columns, height: tileHeight, score };
-    }
+    const best = cameraWallLayout(this.cameras(), width, layoutHeight, requestedColumns, minimumWidth, compact, gap);
     if (!best) {
-      wall.style.setProperty('--cols', String(Math.max(1, maxColumns)));
+      wall.style.setProperty('--cols', String(Math.max(1, Math.min(this.cameras().length, requestedColumns || 1))));
       wall.style.removeProperty('--tile-height');
       wall.style.removeProperty('--gap');
       return;
@@ -246,18 +204,21 @@ class EchoCameraWall extends HTMLElement {
     // row height and gap to the actual wall width so the complete virtual
     // layout remains visible instead of clipping its lower rows.
     const virtualWidth = Number(this.config.preview_width) > 0 ? Number(this.config.preview_width) : 0;
-    const renderScale = virtualWidth > 0 ? Math.min(1, (this.clientWidth || virtualWidth) / virtualWidth) : 1;
+    const widthScale = virtualWidth > 0 ? (this.clientWidth || virtualWidth) / virtualWidth : 1;
+    const previewContent = virtualWidth > 0 ? this.closest('.echo-preview-screen')?.querySelector<HTMLElement>('.echo-preview-content') : null;
+    const heightScale = previewContent?.clientHeight ? Math.max(0.05, (previewContent.clientHeight - 8) / layoutHeight) : 1;
+    const renderScale = Math.min(widthScale, heightScale);
     wall.style.setProperty('--cols', String(best.columns));
     wall.style.setProperty('--gap', `${Math.max(1, Math.floor(gap * renderScale))}px`);
-    wall.style.setProperty('--tile-height', `${Math.max(1, Math.floor(best.height * renderScale))}px`);
-    const finalSpans = spansFor(best.columns);
+    wall.style.setProperty('--tile-height', `${Math.max(1, Math.floor(best.rowHeight * renderScale))}px`);
+    const finalSpans = best.spans;
     Array.from(wall.querySelectorAll<HTMLElement>('.tile')).forEach((tile, index) => {
       const span = finalSpans[index] || 1;
       tile.style.gridColumn = span > 1 ? `span ${span}` : '';
       const height = Math.max(1, Math.min(2, Number(this.cameras()[index]?.height) || 1));
       tile.style.gridRow = height > 1 ? `span ${height}` : '';
     });
-    if (compact) wall.style.setProperty('--tile-max-width', `${Math.floor(best.height * 16 / 9 * renderScale)}px`);
+    if (compact) wall.style.setProperty('--tile-max-width', `${Math.floor(best.rowHeight * 16 / 9 * renderScale)}px`);
     else wall.style.removeProperty('--tile-max-width');
   }
   private refresh() {
