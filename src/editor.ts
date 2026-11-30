@@ -7,6 +7,10 @@ const PREVIEW_WIDTH = 1280;
 // The Show 8 frame is 1280 × 800. Reserve 72 virtual pixels for its menu bar
 // and frame; the wall and its arranger must score the same remaining canvas.
 const PREVIEW_CONTENT_HEIGHT = 728;
+const loadedBuildId = (() => {
+  const script = typeof document === "undefined" ? undefined : Array.from(document.scripts || []).find((item) => item.src.includes("echo-dashboard-card-dev"));
+  return script ? new URL(script.src).searchParams.get("v") || "local" : "local";
+})();
 
 type Hass = {
   states: Record<string, any>;
@@ -1037,7 +1041,7 @@ class EchoShowEditor extends HTMLElement {
       </div>
       <div class="section"><h3>Echo dashboards applied from this builder</h3><div class="deployment-history-panel"><div><strong>Deployment history</strong><div class="hint">Applying a new setup replaces the previous builder dashboard for that same Echo.</div></div>${managedDashboardList}<div id="managed-delete-status" class="hint" aria-live="polite"></div></div></div>
       `;
-    root.querySelector(".section-nav")?.insertAdjacentHTML("beforebegin", `<header class="builder-app-header"><div class="brand-mark" aria-hidden="true"><span></span><span></span></div><div class="brand-copy"><strong>Echo Dash Builder</strong><small>Dashboard workspace · build 2C215B3</small></div><div class="header-spacer"></div><span class="header-dash-name">${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "Choose a Dash")}</span><button type="button" id="header-save-profile" ${selectedProfileId ? "" : "disabled"}>Save Draft</button><button type="button" data-section-target="menus">Edit menus</button><button type="button" data-section-target="deployment" class="primary-action">Review deployment <span aria-hidden="true">↗</span></button></header>`);
+    root.querySelector(".section-nav")?.insertAdjacentHTML("beforebegin", `<header class="builder-app-header"><div class="brand-mark" aria-hidden="true"><span></span><span></span></div><div class="brand-copy"><strong>Echo Dash Builder</strong><small>Dashboard workspace · cache ${escapeHtml(loadedBuildId)}</small></div><div class="header-spacer"></div><span class="header-dash-name">${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "Choose a Dash")}</span><button type="button" id="header-save-profile" ${selectedProfileId ? "" : "disabled"}>Save Draft</button><button type="button" data-section-target="menus">Edit menus</button><button type="button" data-section-target="deployment" class="primary-action">Review deployment <span aria-hidden="true">↗</span></button></header>`);
     const menuSection = root.querySelector<HTMLElement>("#dashboard-content");
     // The menu structure lives in the persistent left navigation; remove the
     // legacy workspace copy so selection and the library have one source.
