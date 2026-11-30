@@ -27,6 +27,7 @@ type EchoTarget = {
   dashboardToShow: string;
   idle: string;
   canAttach: boolean;
+  attachMode: "service" | "entities";
 };
 
 type DashboardDestination = { path: string; label: string };
@@ -646,7 +647,9 @@ class EchoShowEditor extends HTMLElement {
       const dashboard = `select.${key}_dashboard`;
       const idle = `switch.${key}_dashboard_when_idle`;
       const friendly = String(states[dashboardToShow]?.attributes?.friendly_name || key.replace(/_/g, " "));
-      return { key, label: friendly.replace(/ dashboard to show$/i, ""), dashboard, dashboardToShow, idle, canAttach: Boolean(esphomeServices[`${key}_dashboard_path`] && esphomeServices[`${key}_dashboard_show`]) };
+      const hasServices = Boolean(esphomeServices[`${key}_dashboard_path`] && esphomeServices[`${key}_dashboard_show`]);
+      const hasDashboardEntities = Boolean(states[dashboard] && states[dashboardToShow] && Array.isArray(states[dashboardToShow]?.attributes?.options));
+      return { key, label: friendly.replace(/ dashboard to show$/i, ""), dashboard, dashboardToShow, idle, canAttach: hasServices || hasDashboardEntities, attachMode: hasServices ? "service" : "entities" };
     }).filter((target) => states[target.dashboard] || states[target.dashboardToShow]);
   }
   private async loadMdiIconNames(): Promise<string[]> {
@@ -1972,8 +1975,14 @@ class EchoShowEditor extends HTMLElement {
         // Show 5 exposes its Dashboard-to-show selector as “Automatic”, so a
         // title cannot be selected there. TECHO5's path command works for both
         // standard dashboards and builder-created ones.
-        await this._hass?.callService?.("esphome", `${target.key}_dashboard_path`, { path: `/${dashboard.url_path}` });
-        await this._hass?.callService?.("esphome", `${target.key}_dashboard_show`, {});
+        if (target.attachMode === "service") {
+          await this._hass?.callService?.("esphome", `${target.key}_dashboard_path`, { path: `/${dashboard.url_path}` });
+          await this._hass?.callService?.("esphome", `${target.key}_dashboard_show`, {});
+        } else {
+          const options = this._hass?.states?.[target.dashboardToShow]?.attributes?.options || [];
+          if (!options.includes(title)) throw new Error(`Home Assistant has not listed “${title}” in this Echo’s Dashboard to show options yet.`);
+          await this._hass?.callService?.("select", "select_option", { entity_id: target.dashboardToShow, option: title });
+        }
         if (status) status.textContent = `Applied standard dashboard “${title}” to ${target.label}.`;
       } catch (error) {
         if (status) status.textContent = `Could not apply the standard dashboard: ${String(error)}`;
@@ -2086,8 +2095,14 @@ class EchoShowEditor extends HTMLElement {
         // essential for devices such as Show 5 whose Dashboard-to-show selector
         // deliberately contains only “Automatic”; waiting for a title there
         // leaves a newly created dashboard unattached.
-        await this._hass.callService("esphome", `${target.key}_dashboard_path`, { path: `/${urlPath}` });
-        await this._hass.callService("esphome", `${target.key}_dashboard_show`, {});
+        if (target.attachMode === "service") {
+          await this._hass.callService("esphome", `${target.key}_dashboard_path`, { path: `/${urlPath}` });
+          await this._hass.callService("esphome", `${target.key}_dashboard_show`, {});
+        } else {
+          const options = this._hass.states?.[target.dashboardToShow]?.attributes?.options || [];
+          if (!options.includes(title)) throw new Error(`Home Assistant has not listed “${title}” in this Echo’s Dashboard to show options yet.`);
+          await this._hass.callService("select", "select_option", { entity_id: target.dashboardToShow, option: title });
+        }
         attached = true;
         const retained: Array<{ id: string; title: string; url_path: string; target: string }> = [];
         const removalErrors: string[] = [];
