@@ -967,6 +967,9 @@ class EchoShowEditor extends HTMLElement {
         .included-items-panel ol{max-height:220px;overflow:auto;padding-right:4px}
         .icon-picker[open]{left:0;right:auto;width:min(360px,calc(100vw - 60px));max-width:calc(100vw - 60px);box-sizing:border-box;background:#fff;color:#25304b}
         .icon-options{grid-template-columns:repeat(3,minmax(0,1fr));max-height:260px}
+        .icon-picker[open]{z-index:1001!important}
+        .visual-layout{padding:12px!important}.visual-layout>*{display:none!important}.visual-layout::before{content:"Layout editing is available on a PC for easier placement and sizing.";display:block!important;color:var(--builder-muted);font-size:.82rem;line-height:1.4}
+        .menu-preview-panel .echo-preview-screen,.menu-preview-panel .preview-note{display:none}.menu-preview-panel::after{content:"Preview is available on a PC for a clearer view of the Echo layout.";display:block;padding:12px;border-radius:8px;background:#eef0ff;color:#4e5980;font-size:.82rem;line-height:1.4}
       }
       .quick-steps{grid-template-columns:repeat(5,minmax(0,1fr))}
       .quick-steps li:not(:last-child)::after{right:calc(-50% + 20px)}
