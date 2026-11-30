@@ -1111,9 +1111,6 @@ class EchoShowEditor extends HTMLElement {
     const menuEditor = menuSection?.querySelector<HTMLElement>(".menu-workspace-editor");
     menuEditor?.insertAdjacentHTML("afterbegin", `<div class="selected-menu-heading" data-selected-menu-heading><div><span class="eyebrow">EDITING MENU</span><h4>${escapeHtml(selectedMenu?.label || "Choose a menu")}</h4><p>Configure the button and the content it shows on the Echo.</p></div><span class="editing-badge">Editing</span></div>`);
     const selectedMenuCard = menuEditor?.querySelector<HTMLDetailsElement>(`[data-menu-card="${CSS.escape(this.selectedMenuId)}"]`);
-    selectedMenuCard?.insertAdjacentHTML("afterend", `<div data-included-items>${includedItemsMarkup(selectedMenu)}</div>`);
-    const includedItems = menuEditor?.querySelector<HTMLElement>("[data-included-items]");
-    if (includedItems) (selectedMenuCard?.querySelector(".content-picker") || selectedMenuCard)?.before(includedItems);
     const menuPreviewPanel = menuSection?.querySelector<HTMLElement>(".menu-preview-panel");
     selectedMenuCard?.querySelectorAll<HTMLElement>(".visual-layout").forEach((layout) => menuPreviewPanel?.before(layout));
     const cardLibrarySection = root.querySelector<HTMLElement>(".custom-card-holder");
@@ -1227,11 +1224,6 @@ class EchoShowEditor extends HTMLElement {
       if (preview) { preview.innerHTML = menuPreviewMarkup(currentMenu); scalePreviewScreens(preview); preview.querySelectorAll<HTMLElement>(".echo-preview-screen").forEach((screen) => previewResizeObserver.observe(screen)); void mountRuntimePreview(currentMenu); }
       const selectedHeading = root.querySelector<HTMLElement>("[data-selected-menu-heading] h4");
       if (selectedHeading) selectedHeading.textContent = currentMenu?.label || "Choose a menu";
-      const included = root.querySelector<HTMLElement>("[data-included-items]");
-      if (included) {
-        included.innerHTML = includedItemsMarkup(currentMenu);
-        (card?.querySelector(".content-picker") || card)?.before(included);
-      }
       root.querySelectorAll<HTMLDetailsElement>("[data-menu-card]").forEach((item) => {
         item.hidden = item !== card;
         if (item !== card) item.open = false;
