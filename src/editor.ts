@@ -1114,8 +1114,8 @@ class EchoShowEditor extends HTMLElement {
     selectedMenuCard?.insertAdjacentHTML("afterend", `<div data-included-items>${includedItemsMarkup(selectedMenu)}</div>`);
     const includedItems = menuEditor?.querySelector<HTMLElement>("[data-included-items]");
     if (includedItems) (selectedMenuCard?.querySelector(".content-picker") || selectedMenuCard)?.before(includedItems);
-    const previewPanel = menuSection?.querySelector<HTMLElement>(".menu-preview-panel");
-    selectedMenuCard?.querySelectorAll<HTMLElement>(".visual-layout").forEach((layout) => previewPanel?.before(layout));
+    const menuPreviewPanel = menuSection?.querySelector<HTMLElement>(".menu-preview-panel");
+    selectedMenuCard?.querySelectorAll<HTMLElement>(".visual-layout").forEach((layout) => menuPreviewPanel?.before(layout));
     const cardLibrarySection = root.querySelector<HTMLElement>(".custom-card-holder");
     if (cardLibrarySection) menuSection?.querySelector(".menus-workspace")?.prepend(cardLibrarySection);
     const libraryHeading = cardLibrarySection?.querySelector("summary");
