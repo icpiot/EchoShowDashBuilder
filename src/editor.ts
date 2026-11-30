@@ -649,7 +649,7 @@ class EchoShowEditor extends HTMLElement {
       const friendly = String(states[dashboardToShow]?.attributes?.friendly_name || key.replace(/_/g, " "));
       const hasServices = Boolean(esphomeServices[`${key}_dashboard_path`] && esphomeServices[`${key}_dashboard_show`]);
       const hasDashboardEntities = Boolean(states[dashboard] && states[dashboardToShow] && Array.isArray(states[dashboardToShow]?.attributes?.options));
-      return { key, label: friendly.replace(/ dashboard to show$/i, ""), dashboard, dashboardToShow, idle, canAttach: hasServices || hasDashboardEntities, attachMode: hasServices ? "service" : "entities" };
+      return { key, label: friendly.replace(/ dashboard to show$/i, ""), dashboard, dashboardToShow, idle, canAttach: hasServices || hasDashboardEntities, attachMode: (hasServices ? "service" : "entities") as "service" | "entities" };
     }).filter((target) => states[target.dashboard] || states[target.dashboardToShow]);
   }
   private async loadMdiIconNames(): Promise<string[]> {
