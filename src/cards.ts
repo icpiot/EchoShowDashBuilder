@@ -134,7 +134,7 @@ class EchoCameraWall extends HTMLElement {
     root.innerHTML = `<style>${styles}.tile.fit-adaptive img{object-fit:contain}.tile.fit-contain img{object-fit:contain}.tile.fit-cover img{object-fit:cover}.tile.offline{background:#171a1f;display:grid;place-items:center}.tile.offline img{display:none}.tile.offline::after{content:'Offline';color:#c7cbd1;font-size:clamp(14px,2vw,22px);font-weight:600}.tile.offline .label{display:none}</style><section class="wall" aria-label="Camera wall"></section>`;
     const wall = root.querySelector('.wall')!;
     for (const camera of this.cameras()) {
-      const tile = document.createElement('article'); tile.className=`tile fit-${camera.name_overlay?.fit === 'contain' ? 'contain' : camera.name_overlay?.fit === 'cover' ? 'cover' : 'adaptive'}`; tile.dataset.entity=camera.entity;
+      const tile = document.createElement('article'); const fit = camera.fit || camera.name_overlay?.fit; tile.className=`tile fit-${fit === 'contain' ? 'contain' : fit === 'cover' ? 'cover' : 'adaptive'}`; tile.dataset.entity=camera.entity;
       const span = Math.max(1, Math.min(3, Number(camera.span) || 1));
       if (span > 1) tile.style.gridColumn = `span ${span}`;
       const overlay = camera.name_overlay || {};

@@ -1089,7 +1089,7 @@ class EchoShowEditor extends HTMLElement {
       const runtimePreview = menuSection?.querySelector<HTMLElement>("[data-menu-preview]");
       const runtimeHost = runtimePreview?.querySelector<HTMLElement>(".echo-preview-content");
       const runtimeScreen = runtimePreview?.querySelector<HTMLElement>(".echo-preview-screen");
-      const runtimeCameras = orderedMenuCameras(menu).map((id) => { const camera = cameras.find((item) => item.entityId === id); return camera ? { entity: camera.entityId, label: camera.label, span: this.config.camera_spans?.[id], height: this.config.camera_heights?.[id], name_overlay: this.config.camera_overlays?.[id], refresh_interval: this.config.camera_refresh_intervals?.[id] || this.config.camera_refresh_interval || 3000, detections: this.config.camera_detections?.[id] || [] } : null; }).filter(Boolean);
+      const runtimeCameras = orderedMenuCameras(menu).map((id) => { const camera = cameras.find((item) => item.entityId === id); return camera ? { entity: camera.entityId, label: camera.label, span: this.config.camera_spans?.[id], height: this.config.camera_heights?.[id], fit: this.config.camera_overlays?.[id]?.fit || 'adaptive', name_overlay: this.config.camera_overlays?.[id], refresh_interval: this.config.camera_refresh_intervals?.[id] || this.config.camera_refresh_interval || 3000, detections: this.config.camera_detections?.[id] || [] } : null; }).filter(Boolean);
       if (!runtimeHost || !runtimeScreen) return;
       runtimeHost.querySelector<HTMLElement>(".echo-preview-tiles")?.style.setProperty("display", "none");
       runtimeHost.querySelectorAll("echo-camera-wall, echo-light-controls, echo-temperature-readings, echo-card-layout, echo-menu-content, echo-menu").forEach((node) => node.remove());
@@ -1871,9 +1871,9 @@ class EchoShowEditor extends HTMLElement {
     const updateOverlay = (entity: string) => {
       const next = { ...(this.config.camera_overlays || {}) };
       const show = root.querySelector<HTMLInputElement>(`[data-overlay-show="${entity}"]`)?.checked !== false;
-      next[entity] = { show, horizontal: root.querySelector<HTMLSelectElement>(`[data-overlay-h="${entity}"]`)?.value || "left", vertical: root.querySelector<HTMLSelectElement>(`[data-overlay-v="${entity}"]`)?.value || "bottom" };
+      next[entity] = { show, horizontal: root.querySelector<HTMLSelectElement>(`[data-overlay-h="${entity}"]`)?.value || "left", vertical: root.querySelector<HTMLSelectElement>(`[data-overlay-v="${entity}"]`)?.value || "bottom", fit: root.querySelector<HTMLSelectElement>(`[data-camera-fit="${entity}"]`)?.value || "adaptive" };
       root.querySelectorAll<HTMLElement>(`[data-overlay-h="${entity}"], [data-overlay-v="${entity}"]`).forEach((select) => select.closest(".overlay-position")?.classList.toggle("overlay-position-hidden", !show));
-      this.emit({ camera_overlays: next }, false);
+      this.emit({ camera_overlays: next }, true);
     };
     root.querySelectorAll<HTMLInputElement>("[data-overlay-show]").forEach((input) => input.addEventListener("change", () => updateOverlay(input.dataset.overlayShow || "")));
     root.querySelectorAll<HTMLSelectElement>("[data-overlay-h], [data-overlay-v]").forEach((input) => input.addEventListener("change", () => updateOverlay((input.dataset.overlayH || input.dataset.overlayV || ""))));
