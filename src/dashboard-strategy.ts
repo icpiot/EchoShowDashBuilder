@@ -37,6 +37,8 @@ export interface EchoDashboardConfig {
   echo_mode?: string;
   echo_dashboard_when_idle?: boolean;
   dashcast_url?: string;
+  /** Shared TECHO5 DashCast host:port reused by every saved Dash. */
+  dashcast_server_address?: string;
   dashcast_enabled?: boolean;
   card_holder_url_path?: string;
   card_library?: EchoCardLibraryEntry[];
