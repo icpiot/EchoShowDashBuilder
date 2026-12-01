@@ -36,6 +36,8 @@ export interface EchoDashboardConfig {
   echo_target?: string;
   echo_mode?: string;
   echo_dashboard_when_idle?: boolean;
+  dashcast_url?: string;
+  dashcast_enabled?: boolean;
   card_holder_url_path?: string;
   card_library?: EchoCardLibraryEntry[];
   /** Resolved card configurations captured from the builder-only holder at apply time. */
