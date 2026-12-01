@@ -2111,11 +2111,14 @@ class EchoShowEditor extends HTMLElement {
         // essential for devices such as Show 5 whose Dashboard-to-show selector
         // deliberately contains only “Automatic”; waiting for a title there
         // leaves a newly created dashboard unattached.
+        const backendDeploy = Boolean(this._hass.services?.echo_dash_builder?.deploy_dashcast);
+        if (backendDeploy) {
+          // DashCast configuration is independent of whether this Echo exposes
+          // direct path/show services or only dashboard selector entities.
+          await this._hass.callService("echo_dash_builder", "deploy_dashcast", { device: target.key, dashboard_path: `/${urlPath}`, mode, dashboard_entity: target.dashboard });
+        }
         if (target.attachMode === "service") {
-          const backendDeploy = Boolean(this._hass.services?.echo_dash_builder?.deploy_dashcast);
-          if (backendDeploy) {
-            await this._hass.callService("echo_dash_builder", "deploy_dashcast", { device: target.key, dashboard_path: `/${urlPath}`, mode, dashboard_entity: target.dashboard });
-          } else {
+          if (!backendDeploy) {
             await this._hass.callService("esphome", `${target.key}_dashboard_path`, { path: `/${urlPath}` });
             await this._hass.callService("esphome", `${target.key}_dashboard_show`, {});
           }
