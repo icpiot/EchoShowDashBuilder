@@ -17,6 +17,9 @@ class DashCastStatusSensor(SensorEntity):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
+        # Keep the component-owned entity ID stable across reinstallations.
+        # This avoids colliding with the old generic sensor entity.
+        self._attr_entity_id = "sensor.echo_dash_builder_status"
         self._attr_unique_id = f"{entry.entry_id}_status"
 
     @property
