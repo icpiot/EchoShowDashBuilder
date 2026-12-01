@@ -18,7 +18,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = entry
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {"entry": entry}
     if not hass.services.has_service(DOMAIN, SERVICE_CONFIGURE):
         async def configure(call: ServiceCall) -> None:
             profile = _profile(hass, call.data.get(ATTR_PROFILE))

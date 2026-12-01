@@ -25,8 +25,13 @@ class DashCastStatusSensor(SensorEntity):
     @property
     def native_value(self):
         runtime = self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id, {})
-        return runtime.get("last_deploy", {}).get("stage", "configured" if self.entry.data.get(CONF_ADDRESS) and self.entry.data.get(CONF_KEY) else "not_configured")
+        # The integration stores the ConfigEntry itself in hass.data. Runtime
+        # deployment metadata is optional and is kept separately when present.
+        metadata = runtime if isinstance(runtime, dict) else {}
+        return metadata.get("last_deploy", {}).get("stage", "configured" if self.entry.data.get(CONF_ADDRESS) and self.entry.data.get(CONF_KEY) else "not_configured")
 
     @property
     def extra_state_attributes(self):
-        return {"credential_configured": bool(self.entry.data.get(CONF_KEY)), "server_address": self.entry.data.get(CONF_ADDRESS), "last_test": self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id, {}).get("last_test")}
+        runtime = self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id, {})
+        metadata = runtime if isinstance(runtime, dict) else {}
+        return {"credential_configured": bool(self.entry.data.get(CONF_KEY)), "server_address": self.entry.data.get(CONF_ADDRESS), "last_test": metadata.get("last_test")}
