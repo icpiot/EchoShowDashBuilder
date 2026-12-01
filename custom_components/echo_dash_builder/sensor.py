@@ -1,0 +1,29 @@
+from __future__ import annotations
+from homeassistant.components.sensor import SensorEntity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from .const import DOMAIN, CONF_ADDRESS, CONF_KEY
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
+    async_add_entities([DashCastStatusSensor(hass, entry)])
+
+
+class DashCastStatusSensor(SensorEntity):
+    _attr_name = "DashCast deployment status"
+    _attr_icon = "mdi:cast-connected"
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self._attr_unique_id = f"{entry.entry_id}_status"
+
+    @property
+    def native_value(self):
+        runtime = self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id, {})
+        return runtime.get("last_deploy", {}).get("stage", "configured" if self.entry.data.get(CONF_ADDRESS) and self.entry.data.get(CONF_KEY) else "not_configured")
+
+    @property
+    def extra_state_attributes(self):
+        return {"credential_configured": bool(self.entry.data.get(CONF_KEY)), "server_address": self.entry.data.get(CONF_ADDRESS), "last_test": self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id, {}).get("last_test")}

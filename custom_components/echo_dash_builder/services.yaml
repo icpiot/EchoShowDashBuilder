@@ -1,0 +1,24 @@
+configure_dashcast:
+  name: Configure DashCast
+  description: Store a DashCast server address and encryption key on the Home Assistant backend.
+  fields:
+    address: {required: true, example: "10.20.0.70:9555"}
+    key: {required: true, example: "secret"}
+    profile: {required: false}
+replace_dashcast_key:
+  name: Replace DashCast key
+  fields:
+    key: {required: true}
+    profile: {required: false}
+test_dashcast:
+  name: Test DashCast
+  fields:
+    profile: {required: false}
+deploy_dashcast:
+  name: Deploy DashCast
+  fields:
+    device: {required: true, example: "whiteshow8_1"}
+    dashboard_path: {required: true, example: "/whiteshow8-1-al-show-8/home"}
+    mode: {required: false, example: "Streamed"}
+    dashboard_entity: {required: false}
+    profile: {required: false}

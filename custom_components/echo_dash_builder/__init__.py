@@ -1,0 +1,107 @@
+"""Secure server-side DashCast configuration and deployment services."""
+from __future__ import annotations
+import asyncio
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, ServiceCall
+import voluptuous as vol
+from homeassistant.helpers import config_validation as cv
+
+from .const import *
+
+PLATFORMS: list[str] = ["sensor"]
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    hass.data.setdefault(DOMAIN, {})
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = entry
+    if not hass.services.has_service(DOMAIN, SERVICE_CONFIGURE):
+        async def configure(call: ServiceCall) -> None:
+            profile = _profile(hass, call.data.get(ATTR_PROFILE))
+            address = _clean_address(call.data[ATTR_ADDRESS])
+            key = str(call.data[ATTR_KEY]).strip()
+            if not key:
+                raise ValueError("DashCast encryption key is required")
+            hass.config_entries.async_update_entry(entry, data={**profile, ATTR_ADDRESS: address, ATTR_KEY: key})
+
+        async def replace_key(call: ServiceCall) -> None:
+            profile = _profile(hass, call.data.get(ATTR_PROFILE))
+            key = str(call.data[ATTR_KEY]).strip()
+            if not key:
+                raise ValueError("DashCast encryption key is required")
+            hass.config_entries.async_update_entry(entry, data={**profile, ATTR_KEY: key})
+
+        async def test(call: ServiceCall) -> None:
+            profile = _profile(hass, call.data.get(ATTR_PROFILE))
+            if not profile.get(ATTR_ADDRESS) or not profile.get(ATTR_KEY):
+                raise ValueError("DashCast server is not configured")
+            host, port = _split_address(profile[ATTR_ADDRESS])
+            try:
+                reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=5)
+                writer.close()
+                await writer.wait_closed()
+            except Exception as err:
+                hass.data[DOMAIN][entry.entry_id]["last_test"] = "unreachable"
+                raise ValueError(f"DashCast server is unreachable: {err}") from err
+            hass.data[DOMAIN][entry.entry_id]["last_test"] = "tcp_reachable"
+
+        async def deploy(call: ServiceCall) -> None:
+            profile = _profile(hass, call.data.get(ATTR_PROFILE))
+            device = str(call.data[ATTR_DEVICE]).strip()
+            if not profile.get(ATTR_ADDRESS) or not profile.get(ATTR_KEY):
+                raise ValueError("DashCast server is not configured")
+            server_action = f"{device}_dashboard_server"
+            path_action = f"{device}_dashboard_path"
+            show_action = f"{device}_dashboard_show"
+            for action in (server_action, path_action, show_action):
+                if not hass.services.has_service("esphome", action):
+                    raise ValueError(f"Missing ESPHome action: esphome.{action}")
+            await hass.services.async_call("esphome", server_action, {"address": profile[ATTR_ADDRESS], "key": profile[ATTR_KEY]}, blocking=True)
+            dashboard_entity = call.data.get("dashboard_entity")
+            if dashboard_entity:
+                await hass.services.async_call("select", "select_option", {"entity_id": dashboard_entity, "option": call.data.get(ATTR_MODE, "Streamed")}, blocking=True)
+            await hass.services.async_call("esphome", path_action, {"path": "/" + str(call.data[ATTR_DASHBOARD_PATH]).lstrip("/")}, blocking=True)
+            await hass.services.async_call("esphome", show_action, {}, blocking=True)
+            hass.data[DOMAIN][entry.entry_id]["last_deploy"] = {"device": device, "stage": "configuration_sent"}
+
+        hass.services.async_register(DOMAIN, SERVICE_CONFIGURE, configure, vol.Schema({vol.Required(ATTR_ADDRESS): cv.string, vol.Required(ATTR_KEY): cv.string, vol.Optional(ATTR_PROFILE): cv.string}))
+        hass.services.async_register(DOMAIN, SERVICE_REPLACE_KEY, replace_key, vol.Schema({vol.Required(ATTR_KEY): cv.string, vol.Optional(ATTR_PROFILE): cv.string}))
+        hass.services.async_register(DOMAIN, SERVICE_TEST, test, vol.Schema({vol.Optional(ATTR_PROFILE): cv.string}))
+        hass.services.async_register(DOMAIN, SERVICE_DEPLOY, deploy, vol.Schema({vol.Required(ATTR_DEVICE): cv.string, vol.Required(ATTR_DASHBOARD_PATH): cv.string, vol.Optional(ATTR_MODE, default="Streamed"): cv.string, vol.Optional("dashboard_entity"): cv.string, vol.Optional(ATTR_PROFILE): cv.string}))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+def _profile(hass: HomeAssistant, profile_id: str | None) -> dict:
+    entries = hass.config_entries.async_entries(DOMAIN)
+    entry = next((item for item in entries if not profile_id or item.entry_id == profile_id), None)
+    return dict(entry.data) if entry else {}
+
+
+def _clean_address(address: str) -> str:
+    value = str(address).strip()
+    if value.startswith(("http://", "https://")):
+        raise ValueError("DashCast address must be host:port, without a protocol")
+    if ":" not in value:
+        raise ValueError("DashCast address must be host:port")
+    return value
+
+
+def _split_address(address: str) -> tuple[str, int]:
+    value = _clean_address(address)
+    if value.startswith("["):
+        host, _, port = value[1:].partition("]:")
+    else:
+        host, _, port = value.rpartition(":")
+    if not host or not port.isdigit() or not 1 <= int(port) <= 65535:
+        raise ValueError("DashCast address must be host:port")
+    return host, int(port)
