@@ -22,7 +22,6 @@ try {
     "--disable-gpu",
     "--allow-file-access-from-files",
     `--user-data-dir=${profile}`,
-    "--virtual-time-budget=5000",
     "--dump-dom",
     new URL("./browser-smoke.html", import.meta.url).href,
   ], { timeout: 30_000, windowsHide: true });

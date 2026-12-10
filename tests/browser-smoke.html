@@ -4,6 +4,8 @@
 <title>Echo Show Dash Builder smoke test</title>
 <output id="result" data-status="pending"></output>
 <script type="module">
+  import { generateEchoDashboard } from "../dist/echo-dashboard-card.js";
+
   const result = document.querySelector("#result");
   function check(condition, message) {
     if (!condition) throw new Error(message);
@@ -15,7 +17,6 @@
   }
 
   try {
-    const { generateEchoDashboard } = await import("../dist/echo-dashboard-card.js");
     const registration = window.customStrategies.find(({ type }) => type === "echo-show");
     check(registration?.strategyType === "dashboard", "Community dashboard strategy is missing");
     const Strategy = customElements.get("ll-strategy-dashboard-echo-show");
