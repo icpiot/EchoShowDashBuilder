@@ -52,21 +52,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         async def deploy(call: ServiceCall) -> None:
             profile = _profile(hass, call.data.get(ATTR_PROFILE))
             device = str(call.data[ATTR_DEVICE]).strip()
-            if not profile.get(ATTR_ADDRESS) or not profile.get(ATTR_KEY):
-                raise ValueError("DashCast server is not configured")
-            server_action = f"{device}_dashboard_server"
-            path_action = f"{device}_dashboard_path"
-            show_action = f"{device}_dashboard_show"
-            for action in (server_action, path_action, show_action):
-                if not hass.services.has_service("esphome", action):
-                    raise ValueError(f"Missing ESPHome action: esphome.{action}")
-            await hass.services.async_call("esphome", server_action, {"address": profile[ATTR_ADDRESS], "key": profile[ATTR_KEY]}, blocking=True)
-            dashboard_entity = call.data.get("dashboard_entity")
-            if dashboard_entity:
-                await hass.services.async_call("select", "select_option", {"entity_id": dashboard_entity, "option": call.data.get(ATTR_MODE, "Streamed")}, blocking=True)
-            await hass.services.async_call("esphome", path_action, {"path": "/" + str(call.data[ATTR_DASHBOARD_PATH]).lstrip("/")}, blocking=True)
-            await hass.services.async_call("esphome", show_action, {}, blocking=True)
-            hass.data[DOMAIN][entry.entry_id]["last_deploy"] = {"device": device, "stage": "configuration_sent"}
+            metadata = hass.data[DOMAIN][entry.entry_id]
+            try:
+                if not profile.get(ATTR_ADDRESS) or not profile.get(ATTR_KEY):
+                    raise ValueError("DashCast server is not configured")
+                action_prefix = _esphome_prefix(hass, device)
+                server_action = f"{action_prefix}_dashboard_server"
+                path_action = f"{action_prefix}_dashboard_path"
+                show_action = f"{action_prefix}_dashboard_show"
+                for action in (server_action, path_action, show_action):
+                    if not hass.services.has_service("esphome", action):
+                        raise ValueError(f"Missing ESPHome action: esphome.{action}")
+                await hass.services.async_call("esphome", server_action, {"address": profile[ATTR_ADDRESS], "key": profile[ATTR_KEY]}, blocking=True)
+                dashboard_entity = call.data.get("dashboard_entity")
+                if dashboard_entity:
+                    await hass.services.async_call("select", "select_option", {"entity_id": dashboard_entity, "option": call.data.get(ATTR_MODE, "Streamed")}, blocking=True)
+                await hass.services.async_call("esphome", path_action, {"path": "/" + str(call.data[ATTR_DASHBOARD_PATH]).lstrip("/")}, blocking=True)
+                await hass.services.async_call("esphome", show_action, {}, blocking=True)
+            except Exception as err:
+                metadata["last_deploy"] = {"device": device, "stage": "failed", "error": str(err)}
+                raise
+            metadata["last_deploy"] = {"device": device, "stage": "configuration_sent"}
 
         hass.services.async_register(DOMAIN, SERVICE_CONFIGURE, configure, vol.Schema({vol.Required(ATTR_ADDRESS): cv.string, vol.Required(ATTR_KEY): cv.string, vol.Optional(ATTR_PROFILE): cv.string}))
         hass.services.async_register(DOMAIN, SERVICE_REPLACE_KEY, replace_key, vol.Schema({vol.Required(ATTR_KEY): cv.string, vol.Optional(ATTR_PROFILE): cv.string}))
@@ -105,3 +111,21 @@ def _split_address(address: str) -> tuple[str, int]:
     if not host or not port.isdigit() or not 1 <= int(port) <= 65535:
         raise ValueError("DashCast address must be host:port")
     return host, int(port)
+
+
+def _esphome_prefix(hass: HomeAssistant, device: str) -> str:
+    """Resolve the ESPHome node prefix, allowing HA entity and node names to differ."""
+    services = hass.services.async_services().get("esphome", {})
+    exact = f"{device}_dashboard_server"
+    if exact in services:
+        return device
+    matches = []
+    for name in services:
+        if not name.endswith("_dashboard_server"):
+            continue
+        prefix = name[:-len("_dashboard_server")]
+        if device.endswith(f"_{prefix}"):
+            matches.append(prefix)
+    if len(matches) == 1:
+        return matches[0]
+    return device

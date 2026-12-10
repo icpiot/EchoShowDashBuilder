@@ -2,7 +2,7 @@ configure_dashcast:
   name: Configure DashCast
   description: Store a DashCast server address and encryption key on the Home Assistant backend.
   fields:
-    address: {required: true, example: "10.20.0.70:9555"}
+    address: {required: true, example: "dashcast.example:9555"}
     key: {required: true, example: "secret"}
     profile: {required: false}
 replace_dashcast_key:

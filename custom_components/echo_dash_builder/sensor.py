@@ -34,4 +34,11 @@ class DashCastStatusSensor(SensorEntity):
     def extra_state_attributes(self):
         runtime = self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id, {})
         metadata = runtime if isinstance(runtime, dict) else {}
-        return {"credential_configured": bool(self.entry.data.get(CONF_KEY)), "server_address": self.entry.data.get(CONF_ADDRESS), "last_test": metadata.get("last_test")}
+        last_deploy = metadata.get("last_deploy", {})
+        return {
+            "credential_configured": bool(self.entry.data.get(CONF_KEY)),
+            "server_address": self.entry.data.get(CONF_ADDRESS),
+            "last_test": metadata.get("last_test"),
+            "last_deploy_device": last_deploy.get("device"),
+            "last_deploy_error": last_deploy.get("error"),
+        }

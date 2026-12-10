@@ -1,3 +1,5 @@
+import { tileRowSpan } from "./grid-size";
+
 export type CameraWallItem = { span?: number; height?: number };
 
 export type CameraWallLayout = {
@@ -40,7 +42,7 @@ export function cameraWallLayout(
     let occupied = 0;
     let rowHeight = 1;
     spans.forEach((span, index) => {
-      const tileHeight = Math.max(1, Math.min(2, Number(cameras[index].height) || 1));
+      const tileHeight = tileRowSpan(cameras[index].height);
       if (occupied + span > columns) { rows += rowHeight; occupied = 0; rowHeight = 1; }
       occupied += span;
       rowHeight = Math.max(rowHeight, tileHeight);
@@ -50,7 +52,10 @@ export function cameraWallLayout(
     rows = Math.max(1, rows);
     const tileWidth = (width - gap * (columns - 1)) / columns;
     const tileHeight = (height - gap * (rows - 1)) / rows;
-    if (tileHeight < 100) continue;
+    // Always return a deterministic layout, even when a bounded preview makes
+    // the rows shorter than the normal readability target.  Returning no
+    // candidate here makes the card fall back to implicit CSS placement,
+    // which clips later cameras and can overlap a wide/tall tile.
     const imageWidth = Math.min(tileWidth, tileHeight * 16 / 9);
     const imageHeight = Math.min(tileHeight, tileWidth * 9 / 16);
     const score = imageWidth * imageHeight;

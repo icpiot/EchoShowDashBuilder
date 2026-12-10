@@ -1,16 +1,20 @@
 import { listAvailableCameras, HomeAssistantState } from "./camera-feeds";
 import type { EchoCardLibraryEntry } from "./card-library";
+import { cameraWallLayout } from "./camera-wall-layout";
 
 export interface EchoDashboardConfig {
   title?: string;
   echo_managed?: boolean;
   saved_profiles?: EchoSavedDashboardProfile[];
   active_profile_id?: string;
+  min_tile_width?: number;
   menus?: EchoMenuConfig[];
   /** Stateful controls shown alongside the menu buttons. */
   menu_toggles?: EchoMenuToggleConfig[];
   /** Read-only menu-bar values, optionally tappable. */
   menu_statuses?: EchoMenuStatusConfig[];
+  /** Shared grid used to arrange menu headings, stats, and toggles in the header. */
+  menu_bar_layout?: EchoMenuBarLayout;
   included_cameras?: string[];
   included_lights?: string[];
   included_temperatures?: string[];
@@ -21,6 +25,8 @@ export interface EchoDashboardConfig {
   camera_spans?: Record<string, number>;
   camera_heights?: Record<string, number>;
   camera_order?: string[];
+  camera_layout_mode?: "auto" | "manual";
+  camera_positions?: Record<string, { row: number; column: number }>;
   refresh_interval?: number;
   camera_refresh_interval?: number;
   camera_refresh_intervals?: Record<string, number>;
@@ -32,6 +38,10 @@ export interface EchoDashboardConfig {
   detection_types?: EchoDetectionType[];
   /** One or more detection signals per camera. */
   camera_detections?: Record<string, EchoCameraDetection[]>;
+  /** Reusable TECHO5 camera buttons. */
+  action_library?: EchoCameraAction[];
+  /** Ordered reusable action ids assigned per camera. */
+  camera_actions?: Record<string, string[]>;
   /** Target Echo key, used to route camera taps to its native RTSP viewer. */
   echo_target?: string;
   echo_mode?: string;
@@ -46,6 +56,24 @@ export interface EchoDashboardConfig {
   lovelace_cards?: Record<string, Record<string, unknown>>;
 }
 
+export interface EchoCameraAction {
+  id: string;
+  label: string;
+  service: string;
+  target_entity?: string;
+  icon?: string;
+  enabled?: boolean;
+}
+
+function resolveCameraAction(target: string, hass: HomeAssistantState): string | undefined {
+  if (!target) return undefined;
+  const services = hass.services?.esphome || {};
+  const wanted = `${target}_home_show_camera`;
+  if (!Object.keys(services).length) return wanted.replace(/^spare_room_/, "");
+  if (services[wanted]) return wanted;
+  return Object.keys(services).find((name) => name.endsWith('_home_show_camera') && wanted.endsWith(name));
+}
+
 export interface EchoSavedDashboardProfile {
   id: string;
   /** Permanent library key. It is chosen on Add/Copy and never renamed. */
@@ -55,7 +83,10 @@ export interface EchoSavedDashboardProfile {
   menus: EchoMenuConfig[];
   menu_toggles?: EchoMenuToggleConfig[];
   menu_statuses?: EchoMenuStatusConfig[];
+  menu_bar_layout?: EchoMenuBarLayout;
   camera_order?: string[];
+  camera_layout_mode?: "auto" | "manual";
+  camera_positions?: Record<string, { row: number; column: number }>;
   camera_overlays?: Record<string, { show?: boolean; horizontal?: string; vertical?: string }>;
   camera_spans?: Record<string, number>;
   camera_heights?: Record<string, number>;
@@ -65,6 +96,8 @@ export interface EchoSavedDashboardProfile {
   person_detection?: EchoDashboardConfig["person_detection"];
   detection_types?: EchoDetectionType[];
   camera_detections?: Record<string, EchoCameraDetection[]>;
+  action_library?: EchoCameraAction[];
+  camera_actions?: Record<string, string[]>;
   kiosk_mode?: KioskModeSetting;
   echo_target?: string;
   echo_mode?: string;
@@ -119,9 +152,12 @@ export interface EchoMenuStatusConfig {
   label?: string;
   icon?: string;
   icon_entity?: string;
-  type: "time" | "entity";
+  type: "time" | "entity" | "call";
+  /** Keeps temperature and general sensor pickers distinct in the builder. */
+  sensor_kind?: "temperature" | "sensor";
   time_format?: "12" | "24";
   entity?: string;
+  /** Legacy fields retained when older Dash files are loaded. New layouts use menu_bar_layout. */
   placement?: "left" | "right";
   /** Alignment of the complete icon-and-text control. */
   alignment?: "left" | "center" | "right";
@@ -129,6 +165,15 @@ export interface EchoMenuStatusConfig {
   action?: "none" | "navigate" | "service";
   destination?: string;
   service?: string;
+  call_device?: string;
+  call_type?: "voice" | "video";
+}
+
+export interface EchoMenuBarLayout {
+  columns?: number;
+  rows?: number;
+  overflow?: "fixed" | "scroll";
+  item_layouts?: Record<string, { row?: number; column?: number; width?: number; height?: number }>;
 }
 
 export type KioskModeSetting = "enabled" | "disabled" | "inherit";
@@ -157,8 +202,16 @@ export interface EchoMenuConfig {
   content_overflow?: "fit" | "scroll";
   /** Optional fixed content grid columns; omitted keeps automatic layout. */
   columns?: number;
+  /** Optional fixed content grid rows; omitted keeps automatic layout. */
+  rows?: number;
+  /** Placement mode for this menu's tiles. */
+  layout_mode?: "auto" | "manual";
   /** Optional per-menu native tile arrangement, keyed by entity id. */
   item_layouts?: Record<string, { order?: number; width?: number; height?: number }>;
+  /** Shared canvas order for all menu content types. IDs are prefixed by type. */
+  canvas_order?: string[];
+  /** Shared canvas sizing keyed by the prefixed canvas item ID. */
+  canvas_layouts?: Record<string, { width?: number; height?: number; row?: number; column?: number }>;
 }
 
 export function kioskModeSetting(value: unknown, defaultValue: KioskModeSetting = "inherit"): KioskModeSetting {
@@ -229,6 +282,8 @@ export function generateEchoDashboard(config: EchoDashboardConfig, hass: HomeAss
     lights: key === "lights" ? (config.included_lights ?? availableLights.map((light) => light.entity)) : [],
     temperatures: key === "temperature" ? (config.included_temperatures ?? availableTemperatures.map((sensor) => sensor.entity)) : [],
   }));
+  const legacyManualOwner = config.camera_layout_mode === "manual" && menus.every((menu) => !menu.layout_mode) ? 0 : -1;
+  const menuLayoutMode = (menu: EchoMenuConfig) => menu.layout_mode || (menus.indexOf(menu) === legacyManualOwner ? "manual" : "auto");
   const menuItems = menus.map((menu) => ({
     label: menu.label,
     path: menu.id,
@@ -265,8 +320,12 @@ export function generateEchoDashboard(config: EchoDashboardConfig, hass: HomeAss
       off_service_data: String(toggle.off_service_data || ""),
       sync_state: toggle.sync_state !== false,
     }));
-  const menuStatuses = (Array.isArray(config.menu_statuses) ? config.menu_statuses : []).map((status: any, index: number) => ({ id: String(status.id || `status-${index + 1}`), label: String(status.label || ""), icon: String(status.icon || ""), icon_entity: String(status.icon_entity || ""), type: status.type === "time" ? "time" : "entity", time_format: status.time_format === "24" ? "24" : "12", entity: String(status.entity || ""), placement: status.placement === "right" ? "right" : "left", alignment: status.alignment === "center" || status.alignment === "right" ? status.alignment : "left", order: Math.max(1, Number(status.order) || index + 1), action: status.action === "navigate" ? "navigate" : status.action === "service" ? "service" : "none", destination: localDashboardPath(status.destination), service: String(status.service || "") }));
-  const menuCard = (active_path: string) => ({ type: "custom:echo-menu", items: menuItems, toggles: menuToggles, statuses: menuStatuses, active_path });
+  const menuStatuses = (Array.isArray(config.menu_statuses) ? config.menu_statuses : []).map((status: any, index: number) => ({ id: String(status.id || `status-${index + 1}`), label: String(status.label || ""), icon: String(status.icon || ""), icon_entity: String(status.icon_entity || ""), type: status.type === "time" ? "time" : "entity", sensor_kind: status.sensor_kind === "temperature" ? "temperature" : status.sensor_kind === "sensor" ? "sensor" : undefined, time_format: status.time_format === "24" ? "24" : "12", entity: String(status.entity || ""), placement: status.placement === "right" ? "right" : "left", alignment: status.alignment === "center" || status.alignment === "right" ? status.alignment : "left", order: Math.max(1, Number(status.order) || index + 1), action: status.action === "navigate" ? "navigate" : status.action === "service" ? "service" : "none", destination: localDashboardPath(status.destination), service: String(status.service || "") }));
+  menuStatuses.forEach((status: any, index: number) => {
+    const raw = Array.isArray(config.menu_statuses) ? config.menu_statuses[index] : undefined;
+    if (raw?.type === "call") Object.assign(status, { type: "call", call_device: String(raw.call_device || ""), call_type: raw.call_type === "video" ? "video" : "voice" });
+  });
+  const menuCard = (active_path: string) => ({ type: "custom:echo-menu", items: menuItems, toggles: menuToggles, statuses: menuStatuses, stats_layout: config.menu_bar_layout || {}, call_source: config.echo_target, active_path });
   const view = (title: string, path: string, content: Record<string, unknown>[] = []) => ({
     title,
     path,
@@ -285,28 +344,46 @@ export function generateEchoDashboard(config: EchoDashboardConfig, hass: HomeAss
           : (config.camera_person_entities?.[camera.entityId]
             ? [{ id: "person", type_id: "person", entity: config.camera_person_entities[camera.entityId] }]
             : []);
-        return { entity: camera.entityId, label: camera.label, native_camera_service: config.echo_target ? `${config.echo_target}_home_show_camera` : undefined, name_overlay: config.camera_overlays?.[camera.entityId], span: config.camera_spans?.[camera.entityId], height: config.camera_heights?.[camera.entityId], refresh_interval: config.camera_refresh_intervals?.[camera.entityId] || config.camera_refresh_interval || config.refresh_interval || 3000, detections };
+        const actionById = new Map((config.action_library || []).map((action) => [action.id, action]));
+        const buttons = (config.camera_actions?.[camera.entityId] || []).map((id) => actionById.get(id)).filter((action): action is EchoCameraAction => Boolean(action && action.enabled !== false && action.label && action.service)).map((action) => `${action.label.slice(0, 24)}=${action.service}${action.target_entity ? `:${action.target_entity}` : ""}`).join(", ");
+        return { entity: camera.entityId, label: camera.label, native_camera_service: resolveCameraAction(String(config.echo_target || ""), hass), native_camera_buttons: buttons, name_overlay: config.camera_overlays?.[camera.entityId], span: config.camera_spans?.[camera.entityId], height: config.camera_heights?.[camera.entityId], refresh_interval: config.camera_refresh_intervals?.[camera.entityId] || config.camera_refresh_interval || config.refresh_interval || 3000, detections };
       });
     const lights = availableLights.filter((light) => (menu.lights || []).includes(light.entity));
     const temperatures = availableTemperatures.filter((sensor) => (menu.temperatures || []).includes(sensor.entity));
     const content: Record<string, unknown>[] = [];
-    if (cameras.length) content.push({ type: "custom:echo-camera-wall", cameras, ...(menu?.columns ? { columns: menu.columns } : {}), compact: lights.length > 0 || temperatures.length > 0, detection_types: config.detection_types || [{ id: "person", label: "Person", match: "person", ...(config.person_detection || {}) }, { id: "dog", label: "Dog", match: "dog", animation: "soft-pulse", color: "#7e57c2", show_badge: true, badge_text: "Dog" }] });
-    if (lights.length) content.push({ type: "custom:echo-light-controls", lights, ...(menu?.columns ? { columns: menu.columns } : {}), layouts: menu.item_layouts || {} });
-    if (temperatures.length) content.push({ type: "custom:echo-temperature-readings", sensors: temperatures, ...(menu?.columns ? { columns: menu.columns } : {}), layouts: menu.item_layouts || {} });
-    if (menu.source === "lovelace_card") {
-      const selectedIds = Array.isArray(menu.lovelace_card_ids) && menu.lovelace_card_ids.length
-        ? menu.lovelace_card_ids : menu.lovelace_card_id ? [menu.lovelace_card_id] : [];
-      const cards: Array<{ id: string; config: Record<string, unknown>; order: number; width: number; height: number }> = [];
-      for (const id of selectedIds) {
+    {
+      const canvasItems: any[] = [];
+      lights.forEach((light) => canvasItems.push({ id: `light:${light.entity}`, kind: "light", light, legacyLayout: menu.item_layouts?.[light.entity] }));
+      temperatures.forEach((sensor) => canvasItems.push({ id: `sensor:${sensor.entity}`, kind: "temperature", sensor, legacyLayout: menu.item_layouts?.[sensor.entity] }));
+      cameras.forEach((camera) => canvasItems.push({ id: `camera:${camera.entity}`, kind: "camera", camera, legacyLayout: {
+        ...(menus.indexOf(menu) === legacyManualOwner ? config.camera_positions?.[camera.entity] : undefined),
+        width: Number(camera.span) || 1,
+        height: Number(camera.height) || 1,
+      } }));
+      const selectedIds = menu.lovelace_card_ids?.length ? menu.lovelace_card_ids : menu.lovelace_card_id ? [menu.lovelace_card_id] : [];
+      const cardOrder = (id: string) => Math.max(1, Number(menu.lovelace_card_layouts?.[id]?.order) || selectedIds.indexOf(id) + 1);
+      for (const id of [...selectedIds].sort((a, b) => cardOrder(a) - cardOrder(b))) {
         const card = config.lovelace_cards?.[id];
-        const layout = menu.lovelace_card_layouts?.[id] || {};
-        if (card) cards.push({ id, config: card, order: Math.max(1, Number(layout.order) || selectedIds.indexOf(id) + 1), width: Math.max(1, Math.min(3, Number(layout.width) || 1)), height: Math.max(1, Math.min(2, Number(layout.height) || 1)) });
-        else content.push({ type: "custom:echo-menu-message", message: "A selected Lovelace Card is no longer available in the Custom Card Holder." });
+        if (!card) {
+          content.push({ type: "custom:echo-menu-message", message: "A selected Lovelace Card is no longer available in the Custom Card Holder." });
+          continue;
+        }
+        const savedLayout = menu.lovelace_card_layouts?.[id];
+        const width = Math.max(1, Math.min(3, Number(savedLayout?.width) || 1));
+        const height = Math.max(1, Math.min(2, Number(savedLayout?.height) || 1));
+        canvasItems.push({ id: `card:${id}`, kind: "card", card: { id, config: card, width, height }, legacyLayout: { width, height } });
       }
-      // Native cards otherwise stack one-per-row inside the panel view, which
-      // creates wasted screen space for groups. Keep their own configuration
-      // unchanged but pack multiple selections into a compact Echo grid.
-      if (cards.length) content.push({ type: "custom:echo-card-layout", cards: cards.sort((a, b) => a.order - b.order || selectedIds.indexOf(a.id) - selectedIds.indexOf(b.id)) });
+      const byId = new Map(canvasItems.map((item) => [item.id, item]));
+      const order = [...(menu.canvas_order || []).filter((id) => byId.has(id)), ...canvasItems.map((item) => item.id).filter((id) => !(menu.canvas_order || []).includes(id))];
+      const mixedItems = order.map((id) => {
+        const { legacyLayout, ...item } = byId.get(id)!;
+        return { ...item, layout: { ...legacyLayout, ...menu.canvas_layouts?.[id] } };
+      });
+      if (mixedItems.length) {
+        const layoutMode = menuLayoutMode(menu);
+        const canvasColumns = Number(menu.columns) || cameraWallLayout(cameras.map((camera) => ({ span: Number(config.camera_spans?.[camera.entity]) || 1, height: Number(config.camera_heights?.[camera.entity]) || 1 })), 1280, 728, 0, Number(config.min_tile_width || 180), Boolean(lights.length || temperatures.length))?.columns || 3;
+        content.push({ type: "custom:echo-menu-canvas", items: mixedItems, columns: canvasColumns, ...(menu.rows ? { rows: menu.rows } : {}), layout_mode: layoutMode, content_overflow: menu.content_overflow === "scroll" ? "scroll" : "fit", detection_types: config.detection_types || [{ id: "person", label: "Person", match: "person", ...(config.person_detection || {}) }, { id: "dog", label: "Dog", match: "dog", animation: "soft-pulse", color: "#7e57c2", show_badge: true, badge_text: "Dog" }] });
+      }
     }
     if (!content.length) content.push({ type: "markdown", content: "Choose cameras, lights, or temperature sensors for this menu in the dashboard settings." });
     return view(menu.label, menu.id, content);

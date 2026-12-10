@@ -51,7 +51,7 @@ test("keeps navigate menu items while placing local content in one stable view",
   }, hass);
   assert.deepEqual(dashboard.views.map((view) => view.path), ["home"]);
   assert.equal(dashboard.views[0].cards[0].cards[0].items[1].destination, "/lovelace/0");
-  assert.equal(menuContent(dashboard).cards[0].cameras[0].native_camera_service, undefined);
+  assert.equal(menuContent(dashboard).cards[0].items[0].camera.native_camera_service, undefined);
   assert.equal(menuContent(dashboard).menu_id, "cameras");
   assert.equal(menuContent(dashboard).content_overflow, "fit");
   assert.equal("kiosk_mode" in dashboard, false);
@@ -62,7 +62,7 @@ test("routes selected camera taps to the target Echo native RTSP viewer", () => 
     echo_target: "al_office_echo_8",
     menus: [{ id: "cameras", label: "Cameras", cameras: ["camera.front"] }],
   }, hass);
-  assert.equal(menuContent(dashboard).cards[0].cameras[0].native_camera_service, "al_office_echo_8_home_show_camera");
+  assert.equal(menuContent(dashboard).cards[0].items[0].camera.native_camera_service, "al_office_echo_8_home_show_camera");
 });
 
 test("uses each camera's configured detection types and preserves legacy person mappings", () => {
@@ -73,9 +73,10 @@ test("uses each camera's configured detection types and preserves legacy person 
     camera_person_entities: { "camera.garage": "binary_sensor.garage_person" },
   }, hass);
   const wall = menuContent(dashboard).cards[0];
+  assert.equal(wall.type, 'custom:echo-menu-canvas');
   assert.deepEqual(wall.detection_types.map((type) => type.id), ["person", "dog"]);
-  assert.deepEqual(wall.cameras[0].detections, [{ id: "front-dog", type_id: "dog", entity: "sensor.front_dog_active_count" }]);
-  assert.deepEqual(wall.cameras[1].detections, [{ id: "person", type_id: "person", entity: "binary_sensor.garage_person" }]);
+  assert.deepEqual(wall.items[0].camera.detections, [{ id: "front-dog", type_id: "dog", entity: "sensor.front_dog_active_count" }]);
+  assert.deepEqual(wall.items[1].camera.detections, [{ id: "person", type_id: "person", entity: "binary_sensor.garage_person" }]);
 });
 
 test("writes kiosk overrides only for Echo-managed dashboards", () => {
@@ -94,7 +95,9 @@ test("wraps a selected Lovelace card in the adaptive Echo layout", () => {
     menus: [{ id: "cards", label: "Cards", source: "lovelace_card", lovelace_card_id: "office-lamp" }],
     lovelace_cards: { "office-lamp": card },
   }, hass);
-  assert.deepEqual(menuContent(dashboard), { type: "custom:echo-menu-content", menu_id: "cards", content_overflow: "fit", cards: [{ type: "custom:echo-card-layout", menu_id: "cards", cards: [{ id: "office-lamp", config: card, order: 1, width: 1, height: 1 }] }] });
+  const [canvas] = menuContent(dashboard).cards;
+  assert.equal(canvas.type, "custom:echo-menu-canvas");
+  assert.deepEqual(canvas.items.map((item) => item.card.config), [card]);
 });
 
 test("packs every selected Lovelace card into one compact menu grid", () => {
@@ -104,7 +107,9 @@ test("packs every selected Lovelace card into one compact menu grid", () => {
     menus: [{ id: "cards", label: "Cards", source: "lovelace_card", lovelace_card_ids: ["office", "living"] }],
     lovelace_cards: { office: first, living: second },
   }, hass);
-  assert.deepEqual(menuContent(dashboard), { type: "custom:echo-menu-content", menu_id: "cards", content_overflow: "fit", cards: [{ type: "custom:echo-card-layout", menu_id: "cards", cards: [{ id: "office", config: first, order: 1, width: 1, height: 1 }, { id: "living", config: second, order: 2, width: 1, height: 1 }] }] });
+  const [canvas] = menuContent(dashboard).cards;
+  assert.equal(canvas.type, "custom:echo-menu-canvas");
+  assert.deepEqual(canvas.items.map((item) => item.card.config), [first, second]);
 });
 
 test("honours each custom card's chosen sequence and size", () => {
@@ -112,7 +117,7 @@ test("honours each custom card's chosen sequence and size", () => {
     menus: [{ id: "cards", label: "Cards", source: "lovelace_card", lovelace_card_ids: ["office", "living"], lovelace_card_layouts: { office: { order: 2, width: 2, height: 1 }, living: { order: 1, width: 1, height: 2 } } }],
     lovelace_cards: { office: { type: "markdown", content: "Office" }, living: { type: "markdown", content: "Living" } },
   }, hass);
-  assert.deepEqual(menuContent(dashboard).cards[0].cards.map((card) => [card.id, card.order, card.width, card.height]), [["living", 1, 1, 2], ["office", 2, 2, 1]]);
+  assert.deepEqual(menuContent(dashboard).cards[0].items.map(({ card, layout }) => [card.id, layout.width, layout.height]), [["living", 1, 2], ["office", 2, 1]]);
 });
 
 test("normalises duplicate custom card order values into a stable sequence", () => {
@@ -120,7 +125,7 @@ test("normalises duplicate custom card order values into a stable sequence", () 
     menus: [{ id: "cards", label: "Cards", source: "lovelace_card", lovelace_card_ids: ["office", "living"], lovelace_card_layouts: { office: { order: 2 }, living: { order: 1 } } }],
     lovelace_cards: { office: { type: "markdown", content: "Office" }, living: { type: "markdown", content: "Living" } },
   }, hass);
-  assert.deepEqual(menuContent(dashboard).cards[0].cards.map((card) => card.id), ["living", "office"]);
+  assert.deepEqual(menuContent(dashboard).cards[0].items.map((item) => item.card.id), ["living", "office"]);
 });
 
 test("keeps the menu fixed while allowing selected content to scroll", () => {
@@ -134,4 +139,24 @@ test("renders the non-managed master as a standalone builder", () => {
   const dashboard = generateEchoDashboard({ title: "Echo Show Dash Builder", echo_managed: false, menus: [] }, hass);
   assert.equal(dashboard.views[0].cards[0].type, "custom:echo-show-editor");
   assert.equal(dashboard.views[0].type, "panel");
+});
+
+test("keeps Call status buttons in the menu bar without creating content pages", () => {
+  const dashboard = generateEchoDashboard({
+    echo_target: "al_office_echo_8",
+    menus: [
+      { id: "cameras", label: "Cameras", cameras: ["camera.front"] },
+    ],
+    menu_statuses: [
+      { id: "call", label: "Call", type: "call" },
+      { id: "call-garage", label: "Call Garage", type: "call", call_device: "garage_echo" },
+    ],
+  }, hass);
+  const cards = dashboard.views[0].cards[0].cards;
+  assert.equal(cards[0].active_path, "cameras");
+  assert.equal(cards[0].call_source, "al_office_echo_8");
+  assert.equal(cards[0].statuses[0].type, "call");
+  assert.equal(cards[0].statuses[0].call_type, "voice");
+  assert.equal(cards[0].statuses[1].call_device, "garage_echo");
+  assert.deepEqual(cards.slice(1).map((card) => card.menu_id), ["cameras"]);
 });

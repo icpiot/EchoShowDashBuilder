@@ -1,39 +1,67 @@
-# Installation
+# Install Echo Show Dash Builder
 
-This is the user installation path. You do not need Node.js, npm, TypeScript or a source checkout.
+## Before you start
 
-## Requirements
+- Home Assistant **2026.5 or newer**, with an administrator account. This is the minimum declared for the dashboard plugin.
+- **HACS** on Home Assistant 2026.5 through 2026.10, or the built-in **Marketplace** on 2026.11 and newer. Use one installer.
+- A [TECHO5 Echo Show](https://github.com/HuskerMinion/techo5) connected to ESPHome in Home Assistant if you want to apply a Dash to a device.
+- A reachable [DashCast server](https://github.com/HuskerMinion/techo5/blob/main/docs/dashboards.md) and its encryption key for **Streamed** presentation. This mode renders the Home Assistant dashboard and supports custom Lovelace cards.
+- Optional Home Assistant camera, light, and sensor entities, plus any custom Lovelace cards you plan to select.
 
-- Home Assistant 2024.12.0 or newer.
-- HACS, or Home Assistant Marketplace on versions that include it.
-- A TECHO5 Echo Show connected to Home Assistant.
-- Dashcast running for **Streamed** presentation. This is what lets the Echo show the complete Home Assistant page, including custom Lovelace cards.
-- Any optional custom Lovelace cards you plan to add must already be installed in Home Assistant.
+Node.js and npm are only needed for [building from source](DEVELOPER_SETUP.md).
 
-## Install the dashboard plugin
+## 1. Install the dashboard plugin
 
-The first release is available immediately as a custom repository. It can be added to the public HACS/Marketplace catalog later after community review.
+![Where to add the repository, install the plugin, and create the builder dashboard](images/install-steps.svg)
 
-1. Open **HACS → Frontend**, open the three-dot menu, and choose **Custom repositories**.
-2. Enter `https://github.com/icpiot/EchoShowDashBuilder` and choose **Dashboard** as the type.
-3. Open the new **Echo Show Dash Builder** entry and choose **Download/Install**.
-4. Reload the Home Assistant browser page when prompted.
-5. Open **Settings → Dashboards → Add dashboard**.
-6. Choose **Echo Show Dash Builder** under the community dashboard strategies.
-7. Name the dashboard **Echo Show Dash Builder** and create it.
+### Marketplace
 
-On Home Assistant versions with Marketplace, use **Settings → Marketplace → Dashboard** and add the same repository if it is not already listed.
+1. Open **Settings → Marketplace** and connect GitHub when prompted for custom repositories.
+2. Open **Custom repositories**, then add `https://github.com/icpiot/EchoShowDashBuilder` as a **Dashboard** repository.
+3. Open **Echo Show Dash Builder**, choose the latest stable release, and install it.
 
-The builder is the master dashboard. It is where named Dash setups are created and stored. It is not a kiosk dashboard and is intended to be edited on a computer.
+### HACS
 
-## First setup
+1. Open **HACS** and choose **⋮ → Custom repositories**.
+2. Enter `https://github.com/icpiot/EchoShowDashBuilder`, select **Dashboard**, and add it.
+3. Open the repository in HACS, choose **Download**, and select the latest stable release.
 
-Open the builder and choose **New Dash** for a blank setup. Select the menus and entities to show, then save the Dash. Choose the Echo under **Echo Assignment and Deployment** and press **Apply Dash to Echo**. The builder creates or replaces the managed dashboard for that Echo and attaches it through TECHO5.
+See the official [Marketplace instructions](https://www.home-assistant.io/integrations/marketplace/) or [HACS custom repository instructions](https://www.hacs.dev/docs/faq/custom_repositories/) if your installer looks different.
 
-Use **Streamed** as the Echo presentation mode when you want the page to look exactly like the builder preview and when you use Custom Card Holder cards. TECHO5's **Drawn** mode supports only its own limited set of card types.
+## 2. Create the builder dashboard
 
-For the full menu, camera, card, toggle and deployment instructions, see the [user guide](USER_GUIDE.md).
+1. Reload Home Assistant in your desktop browser.
+2. Open **Settings → Dashboards → Add dashboard**.
+3. Under **Community dashboards**, choose **Echo Show Dash Builder**.
+4. Give it a name, enable **Show in sidebar** if you want a shortcut, and create it.
+5. Open the new dashboard. You should see **Overview**, **Menus & Content**, **Menu Bar**, **System Setup**, and **Deployment**.
+
+If the strategy is missing, check **Settings → Dashboards → ⋮ → Resources** with Advanced Mode enabled in your Home Assistant profile. The installed `echo-dashboard-card.js` resource should be a **JavaScript module**. Reload the browser after confirming the entry.
+
+## 3. Configure Streamed presentation
+
+1. Download the source ZIP for the same tag from [GitHub Releases](https://github.com/icpiot/EchoShowDashBuilder/releases).
+2. Copy the archive's `custom_components/echo_dash_builder` folder into the `custom_components` folder beside your Home Assistant `configuration.yaml`. Check that `custom_components/echo_dash_builder/manifest.json` is in place.
+3. Restart your Home Assistant instance so it can discover the integration.
+4. Open **Settings → Devices & services → Add integration** and search for **Echo Dash Builder**.
+5. Enter your DashCast server as `hostname:port` and paste its encryption key into the key field.
+6. Open **Deployment** in the builder. Check that **DashCast connection** reports a central server profile.
+
+The store installs the JavaScript dashboard plugin. The separate integration manages the DashCast server profile and sends it to your Echo when you apply a Streamed Dash.
+
+## 4. Build and apply your first Dash
+
+![Build, preview, save and apply a Dash](images/builder-flow.svg)
+
+1. Open **Overview → New Dash** and give the Dash a name.
+2. Under **Menus & Content**, add a menu and pick its tiles. Use the **Menu layout** preview to arrange them.
+3. Under **Menu Bar**, add any controls you want and use **Save Draft**.
+4. Under **Deployment**, select your Echo and choose **Streamed** if you set up DashCast.
+5. Choose **Apply Dash to Echo** and confirm the device name.
+6. Check the physical Echo for the new menu and try opening it. Reapply the Dash after later changes.
+
+The [user guide](USER_GUIDE.md) covers camera settings, saved cards, menu-bar controls, and troubleshooting.
 
 ## Updates
 
-Install updates from HACS or Marketplace, reload Home Assistant in the browser, and reopen the builder. Saved Dash setups live in Home Assistant and are not replaced by updating the JavaScript plugin.
+Update the dashboard plugin through your installer and reload the browser. If release notes mention an integration update, replace the integration folder with the one from the same release tag and restart your Home Assistant instance. Reopen the builder and reapply the Dash if the Echo needs to load the update.

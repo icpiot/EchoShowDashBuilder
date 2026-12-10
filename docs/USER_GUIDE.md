@@ -6,7 +6,7 @@ Before starting, check the [requirements and installation status](../README.md#w
 
 ![Choose a Dash, configure it, save it, and apply it](images/builder-flow.svg)
 
-The control pictures are diagrams, so they contain no private Home Assistant sidebar or entity names. The Show 8 camera view below is a real example shared with permission; your devices and layout will differ.
+The illustrations use fictional names and synthetic camera tiles.
 
 ## 1. Choose or create a Dash
 
@@ -19,18 +19,18 @@ A saved Dash is a set of builder settings. It does not create a separate Home As
 
 ## 2. Set up menus
 
-Open **Dashboard Content and Menus**. The first menu is **Cameras**. Press **Add menu** for another top-bar button. Expand a menu with its down arrow. Each menu has its own order, label, icon, action, and content.
+Open **Menus & Content**. Press **Add menu** for another top-bar button. Expand a menu with its down arrow. **Menu settings** controls the button. **Dash contents** controls the tiles it opens.
 
 ![A menu's main editing controls](images/menu-editor-map.svg)
 
-1. Set **Menu order** and **Menu name**. Optionally choose an icon, its placement, and a state entity for a changing icon.
+1. Set **Menu name** and optionally choose an icon and a state entity for a changing icon. Arrange the menu buttons under **Menu Bar**.
 2. Set **Action** to **Show this menu** for local content or **Navigate to Dashboard** to open another local Home Assistant view. Choose the destination from the list.
 3. For a content menu, set **Content below menu** to **Fit to remaining area** to scale into the screen below the fixed bar, or **Scrollable below menu** to keep the chosen content size and scroll that area.
-4. Use **Area filter** to narrow the camera, light, and temperature lists while editing. It is only a selection aid; one menu can include devices from different areas.
+4. Use **Entity area filter** to narrow the camera, light, and temperature lists. Saved cards remain available in the separate **Cards** picker.
 
 ### Cameras
 
-Expand **Cameras** and tick the feeds to show. Each selected feed exposes **Camera size, order & overlay**. Set its sequence, tile width, name and position, refresh override, and detection entities there. **Detection styles** above the menus controls the shared animation and colour for types such as Person and Dog. Choose a real matching state or count entity for each camera.
+Expand **Cameras** and tick the feeds to show. In the **Menu layout** preview, drag a tile by its move handle into a free position and resize it using its corner. The cog opens camera settings, including framing and camera actions. **System Setup → Camera and detection defaults** controls shared defaults. Choose a matching state or count entity for each detection overlay.
 
 The **Default camera image refresh** setting applies unless a camera has an override. Faster refresh requests more images and uses more network and server capacity. Tapping a supported tile asks the Echo's native camera viewer to open that feed.
 
@@ -38,18 +38,20 @@ The **Default camera image refresh** setting applies unless a camera has an over
 
 Expand **Choose lights** or **Temperature sensors**, then tick the entities for this menu. Light controls offer on/off and brightness where the light supports it. Temperature shows the sensor's value and unit. Cameras, lights, and temperature can share one menu.
 
-Use **Custom Card Holder** to make existing Lovelace cards available. For a menu, choose **Lovelace Cards** as its button source, tick **Cards in this menu**, then set each chosen card's order, width, and height. Its native card actions remain available. If a source card is removed, correct its reference in the holder.
+Under **System Setup → Saved card library**, open **Custom Card Holder**, add your existing Lovelace card there, and return to choose **Sync saved cards**. In the menu's **Dash contents → Cards**, tick the saved card, then arrange it in the preview. If the library reports a missing card, restore the source in the holder and sync again, or use **Remove missing card** and confirm to clear its references.
 
 ## 3. Add top-bar controls
 
-**Menu-Bar Controls** applies to the selected Dash across its menus.
+**Menu Bar** applies to the selected Dash across its menus.
 
-- **Status displays:** Add a clock or entity value such as temperature. Choose left/right placement, order, icon, alignment, and an optional tap action. The clock has 12-hour and 24-hour Perth formats.
-- **Menu-bar toggles:** Enter the button text plus on/off text. Choose a state entity, a **Script toggle** or **Automation toggle**, and separate actions for turning on and off. Placement, order, icon, colours, confirmation, and hold-to-turn-off are optional. The state entity determines the displayed text and colour after an action.
+- **Menu-bar stats:** Use **Add time**, **Add temperature**, or **Add sensor value**. The temperature picker is separate from the general sensor picker.
+- **Call:** Under **Menu-bar stats**, choose **Add call**, set the label and icon, and choose an Echo or **Show available Echos**. Voice is supported, with Video shown as unavailable. Apply the Dash and use the Call button on the Echo to open the chooser. Select a recipient only when you intend to place a call.
+- **Menu-bar toggles:** Set the button text, state entity, and on/off actions. The state entity determines the displayed text and colour.
+- **Preview → Menu bar:** Set the grid columns, rows and overflow. Use the move handle or resize corner, and open the cog for extra settings. Use **Save Draft** before applying.
 
 ## 4. Save and apply
 
-Go to **Echo Assignment and Deployment** near the bottom.
+Open **Deployment** from the builder sidebar.
 
 1. Choose the destination **Echo Show**. Check the device name before applying.
 2. Choose **Presentation**, **Dashboard when idle**, and **Kiosk on this Echo**. The kiosk choice affects the generated Echo dashboard, not the builder.
@@ -62,9 +64,9 @@ To assign an ordinary Home Assistant dashboard instead, expand **Apply a standar
 
 ## 5. Check the result
 
-Open the applied dashboard and check its top buttons, content fit, and actions. This real Show 8 example has a clock, Cameras and Lights buttons, and a camera wall. These feeds are not defaults.
+Check the top buttons, content fit, and actions on the physical Echo. The illustration shows how a four-camera layout can look.
 
-![Show 8 example: camera wall beneath a fixed menu bar](images/show-8-cameras.png)
+![Illustrated Echo menu bar above four blurred synthetic camera tiles](images/show-8-demo.svg)
 
 If the Echo still shows an old page, verify its selection and current assignment in the builder, then reload the Echo dashboard. Test navigation and controls on the intended device.
 
@@ -72,10 +74,21 @@ If the Echo still shows an old page, verify its selection and current assignment
 
 | Symptom | Check |
 | --- | --- |
-| Empty menu | Confirm its button source and ticked entities or cards. |
+| Empty menu | Open **Dash contents** and confirm the intended entities or cards are selected. |
 | Stale camera image | Check the camera in Home Assistant and its refresh setting. |
 | Toggle text or colour stays unchanged | Check that its state entity changes after the action. |
 | Content is cut off | Try **Fit to remaining area** or **Scrollable below menu**. |
 | Echo shows an earlier Dash | Verify the device selection, then apply the saved Dash again. |
 
 For installation and builds, see the [README](../README.md) and [development deployment guide](PERMANENT_DEV_DEPLOYMENT.md).
+# Camera image sizing
+
+Each camera's cog in the Menu layout preview opens its settings. **Tile width** and **Tile height** control the camera's grid footprint; **Image zoom** enlarges the feed inside that footprint; **Offset X** and **Offset Y** freely reposition the framed image from -100% to +100%. These controls update the preview while the modal remains open.
+
+**Image fit** controls how the feed fills the tile:
+
+- **Adaptive (fill tile)** fills the tile and crops the least important edges when the camera aspect ratio differs from the tile.
+- **Contain (show whole feed)** shows the complete feed and may leave black bands.
+- **Cover (fill and crop)** fills the tile and crops edges deliberately.
+
+Adaptive and Cover both fill the tile. Use Contain when seeing the entire camera frame matters more than eliminating empty space.

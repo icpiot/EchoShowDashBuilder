@@ -8,6 +8,7 @@ export interface CameraEntity {
 
 export interface HomeAssistantState {
   states: Record<string, CameraEntity>;
+  services?: Record<string, Record<string, unknown>>;
 }
 
 export interface CameraFeed {

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="222" viewBox="0 0 900 222" role="img" aria-labelledby="title">
+  <title id="title">Add the custom dashboard repository, install the plugin, then create a community dashboard</title>
+  <rect width="900" height="222" rx="16" fill="#eef2fa"/>
+  <g fill="#fff" stroke="#c4cce0"><rect x="18" y="18" width="272" height="186" rx="12"/><rect x="314" y="18" width="272" height="186" rx="12"/><rect x="610" y="18" width="272" height="186" rx="12"/></g>
+  <g font-family="system-ui,sans-serif" fill="#202742">
+    <g font-size="19" font-weight="700"><text x="35" y="51">1  Add repository</text><text x="331" y="51">2  Install plugin</text><text x="627" y="51">3  Create dashboard</text></g>
+    <g font-size="15"><text x="35" y="88">Custom repositories</text><text x="331" y="88">Echo Show Dash Builder</text><text x="627" y="88">Settings → Dashboards</text><text x="35" y="113">Repository type: Dashboard</text><text x="331" y="113">Choose the latest stable release</text><text x="627" y="113">Community dashboards</text></g>
+    <g fill="#5037c1"><rect x="35" y="137" width="105" height="39" rx="7"/><rect x="331" y="137" width="164" height="39" rx="7"/><rect x="627" y="137" width="230" height="39" rx="7"/></g>
+    <g fill="#fff" font-size="15" font-weight="600"><text x="52" y="162">Add</text><text x="347" y="162">Install / Download</text><text x="642" y="162">Echo Show Dash Builder</text></g>
+  </g>
+</svg>
