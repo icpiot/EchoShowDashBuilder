@@ -17,8 +17,8 @@ test_dashcast:
 deploy_dashcast:
   name: Deploy DashCast
   fields:
-    device: {required: true, example: "whiteshow8_1"}
-    dashboard_path: {required: true, example: "/whiteshow8-1-al-show-8/home"}
+    device: {required: true, example: "example_echo"}
+    dashboard_path: {required: true, example: "/example-echo-dashboard/home"}
     mode: {required: false, example: "Streamed"}
     dashboard_entity: {required: false}
     profile: {required: false}
