@@ -120,7 +120,7 @@ class EchoMenu extends HTMLElement {
         await this._hass.callService("esphome", source.service, { device });
         if (dialog.open) dialog.close();
       } catch {
-        status.textContent = `Could not call ${name}. Try again.`;
+        status.textContent = `Could not call ${target?.name || device}. Try again.`;
         buttons.forEach((button) => { button.disabled = false; });
       }
     };

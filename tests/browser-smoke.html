@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Echo Show Dash Builder smoke test</title>
+<output id="result" data-status="pending"></output>
+<script type="module">
+  const result = document.querySelector("#result");
+  function check(condition, message) {
+    if (!condition) throw new Error(message);
+  }
+  function elementFor(card) {
+    const element = document.createElement(card.type.replace(/^custom:/, ""));
+    element.setConfig(card);
+    return element;
+  }
+
+  try {
+    const { generateEchoDashboard } = await import("../dist/echo-dashboard-card.js");
+    const registration = window.customStrategies.find(({ type }) => type === "echo-show");
+    check(registration?.strategyType === "dashboard", "Community dashboard strategy is missing");
+    const Strategy = customElements.get("ll-strategy-dashboard-echo-show");
+    const calls = [];
+    let rejectCall = true;
+    const hass = {
+      states: {},
+      services: {
+        esphome: { demo_source_intercom_call: {}, demo_target_intercom_call: {} },
+      },
+      async callService(domain, service, data) {
+        calls.push({ domain, service, data });
+        if (rejectCall) throw new Error("Test service failure");
+      },
+    };
+    const firstRun = await Strategy.generate({ echo_managed: false }, hass);
+    const builder = elementFor(firstRun.views[0].cards[0]);
+    document.body.append(builder);
+    check(builder.shadowRoot.textContent.includes("New Dash"), "Blank builder has no New Dash action");
+
+    const dashboard = generateEchoDashboard({
+      echo_managed: true,
+      echo_target: "demo_source",
+      menus: [{ id: "cameras", label: "Cameras" }],
+      menu_statuses: [{ id: "call", label: "Call", type: "call", icon: "mdi:phone", call_type: "voice" }],
+    }, hass);
+    const menu = elementFor(dashboard.views[0].cards[0].cards[0]);
+    menu.hass = hass;
+    document.body.append(menu);
+    const callButton = menu.shadowRoot.querySelector("[data-status-id=call]");
+    check(callButton?.textContent.trim() === "Call", "Call label has unexpected text");
+    callButton.click();
+    const dialog = menu.shadowRoot.querySelector("dialog[open]");
+    check(dialog, "Call chooser did not open");
+    check(calls.length === 0, "Opening the chooser placed a call");
+    const peers = [...dialog.querySelectorAll("button")].filter((button) => button.textContent !== "Close");
+    check(peers.length === 1 && peers[0].textContent === "demo-target", "Chooser did not exclude the source");
+    peers[0].click();
+    await Promise.resolve();
+    check(dialog.querySelector("[role=status]").textContent === "Could not call demo-target. Try again.", "Failure lost the selected Echo name");
+    check(!peers[0].disabled, "Could not retry the failed call");
+    rejectCall = false;
+    peers[0].click();
+    await Promise.resolve();
+    check(!dialog.open, "Successful call did not close the chooser");
+    const expected = { domain: "esphome", service: "demo_source_intercom_call", data: { device: "demo_target" } };
+    check(JSON.stringify(calls) === JSON.stringify([expected, expected]), "Call did not send the expected device and service");
+    result.dataset.status = "passed";
+    result.textContent = "Fresh builder registration and Call chooser passed";
+  } catch (error) {
+    result.dataset.status = "failed";
+    result.textContent = error.stack;
+  }
+</script>
