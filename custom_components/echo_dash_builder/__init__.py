@@ -6,6 +6,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
 import voluptuous as vol
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.service import async_register_admin_service
 
 from .const import *
 
@@ -79,11 +80,10 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 raise
             metadata["last_deploy"] = {"device": device, "stage": "configuration_sent"}
 
-        admin_schema = {"admin_only": True}
-        hass.services.async_register(DOMAIN, SERVICE_CONFIGURE, configure, vol.Schema({vol.Required(ATTR_ADDRESS): cv.string, vol.Required(ATTR_KEY): cv.string, vol.Optional(ATTR_PROFILE): cv.string}), **admin_schema)
-        hass.services.async_register(DOMAIN, SERVICE_REPLACE_KEY, replace_key, vol.Schema({vol.Required(ATTR_KEY): cv.string, vol.Optional(ATTR_PROFILE): cv.string}), **admin_schema)
-        hass.services.async_register(DOMAIN, SERVICE_TEST, test, vol.Schema({vol.Optional(ATTR_PROFILE): cv.string}), **admin_schema)
-        hass.services.async_register(DOMAIN, SERVICE_DEPLOY, deploy, vol.Schema({vol.Required(ATTR_DEVICE): cv.string, vol.Required(ATTR_DASHBOARD_PATH): cv.string, vol.Optional(ATTR_MODE, default="Streamed"): cv.string, vol.Optional("dashboard_entity"): cv.string, vol.Optional(ATTR_PROFILE): cv.string}), **admin_schema)
+        async_register_admin_service(hass, DOMAIN, SERVICE_CONFIGURE, configure, vol.Schema({vol.Required(ATTR_ADDRESS): cv.string, vol.Required(ATTR_KEY): cv.string, vol.Optional(ATTR_PROFILE): cv.string}))
+        async_register_admin_service(hass, DOMAIN, SERVICE_REPLACE_KEY, replace_key, vol.Schema({vol.Required(ATTR_KEY): cv.string, vol.Optional(ATTR_PROFILE): cv.string}))
+        async_register_admin_service(hass, DOMAIN, SERVICE_TEST, test, vol.Schema({vol.Optional(ATTR_PROFILE): cv.string}))
+        async_register_admin_service(hass, DOMAIN, SERVICE_DEPLOY, deploy, vol.Schema({vol.Required(ATTR_DEVICE): cv.string, vol.Required(ATTR_DASHBOARD_PATH): cv.string, vol.Optional(ATTR_MODE, default="Streamed"): cv.string, vol.Optional("dashboard_entity"): cv.string, vol.Optional(ATTR_PROFILE): cv.string}))
         hass.data[DOMAIN]["services_registered"] = True
     return True
 
@@ -96,12 +96,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
-    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    remaining = [item for item in hass.config_entries.async_entries(DOMAIN) if item.entry_id != entry.entry_id]
-    if not remaining and hass.data.get(DOMAIN, {}).pop("services_registered", False):
-        for service in (SERVICE_CONFIGURE, SERVICE_REPLACE_KEY, SERVICE_TEST, SERVICE_DEPLOY):
-            hass.services.async_remove(DOMAIN, service)
-    return unloaded
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
 def _profile(hass: HomeAssistant, profile_id: str | None) -> dict:

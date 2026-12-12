@@ -3356,6 +3356,12 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       let attached = false;
       let showError = "";
       let previousDashboardConfig: any = null;
+      let urlPath = "";
+      const priorDeviceState = {
+        dashboard: this._hass?.states?.[target.dashboard]?.state,
+        idle: this._hass?.states?.[target.idle]?.state,
+        dashboardToShow: this._hass?.states?.[target.dashboardToShow]?.state,
+      };
       let priorManagedDashboards: Array<{ id: string; title: string; url_path: string; target: string }> = [];
       try {
         // Applying is also the point at which the working builder setup becomes
@@ -3397,7 +3403,6 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
         // the updated configuration has been attached successfully.
         const selectedDashboardTitle = String(this._hass?.states[target.dashboardToShow]?.state || "");
         const existingForTarget = priorManagedDashboards.find((dashboard) => dashboard.title === selectedDashboardTitle) || priorManagedDashboards[0];
-        let urlPath: string;
         let title: string;
         if (existingForTarget) {
           created = existingForTarget;
@@ -3508,6 +3513,15 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
             await this.callWS({ type: "lovelace/config/save", url_path: urlPath, config: previousDashboardConfig });
           } catch (rollbackError) {
             this.deploymentError += ` Rollback of the previous dashboard also failed: ${String(rollbackError)}`;
+          }
+        }
+        if (!attached && this._hass?.callService) {
+          try {
+            if (priorDeviceState.dashboard) await this._hass.callService("select", "select_option", { entity_id: target.dashboard, option: priorDeviceState.dashboard });
+            if (priorDeviceState.idle) await this._hass.callService("switch", priorDeviceState.idle === "on" ? "turn_on" : "turn_off", { entity_id: target.idle });
+            if (target.attachMode !== "service" && priorDeviceState.dashboardToShow) await this._hass.callService("select", "select_option", { entity_id: target.dashboardToShow, option: priorDeviceState.dashboardToShow });
+          } catch (rollbackControlsError) {
+            this.deploymentError += ` Rollback of device presentation also failed: ${String(rollbackControlsError)}`;
           }
         }
         if (created?.id && !attached && !reusedExisting) {
