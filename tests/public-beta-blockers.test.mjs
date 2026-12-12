@@ -14,7 +14,7 @@ test("light labels are escaped before insertion into tile HTML", () => {
 test("DashCast services are administrator-only and registered at integration setup", () => {
   assert.match(integration, /if not hass\.data\[DOMAIN\]\.get\("services_registered"\)/);
   assert.equal((integration.match(/async_register_admin_service\(/g) || []).length, 4);
-  assert.match(integration, /async_remove\(DOMAIN/);
+  assert.doesNotMatch(integration, /async_remove\(DOMAIN/);
 });
 
 test("deployment records failure without claiming configuration sent", () => {
