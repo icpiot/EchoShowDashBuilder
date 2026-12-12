@@ -14,29 +14,29 @@ PLATFORMS: list[str] = ["sensor"]
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.data.setdefault(DOMAIN, {})
-    return True
-
-
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {"entry": entry}
-    if not hass.services.has_service(DOMAIN, SERVICE_CONFIGURE):
+    if not hass.data[DOMAIN].get("services_registered"):
         async def configure(call: ServiceCall) -> None:
-            profile = _profile(hass, call.data.get(ATTR_PROFILE))
+            entry = _entry_for_profile(hass, call.data.get(ATTR_PROFILE))
+            if entry is None:
+                raise ValueError("DashCast profile is not configured")
             address = _clean_address(call.data[ATTR_ADDRESS])
             key = str(call.data[ATTR_KEY]).strip()
             if not key:
                 raise ValueError("DashCast encryption key is required")
-            hass.config_entries.async_update_entry(entry, data={**profile, ATTR_ADDRESS: address, ATTR_KEY: key})
+            hass.config_entries.async_update_entry(entry, data={**entry.data, ATTR_ADDRESS: address, ATTR_KEY: key})
 
         async def replace_key(call: ServiceCall) -> None:
-            profile = _profile(hass, call.data.get(ATTR_PROFILE))
+            entry = _entry_for_profile(hass, call.data.get(ATTR_PROFILE))
+            if entry is None:
+                raise ValueError("DashCast profile is not configured")
             key = str(call.data[ATTR_KEY]).strip()
             if not key:
                 raise ValueError("DashCast encryption key is required")
-            hass.config_entries.async_update_entry(entry, data={**profile, ATTR_KEY: key})
+            hass.config_entries.async_update_entry(entry, data={**entry.data, ATTR_KEY: key})
 
         async def test(call: ServiceCall) -> None:
-            profile = _profile(hass, call.data.get(ATTR_PROFILE))
+            entry = _entry_for_profile(hass, call.data.get(ATTR_PROFILE))
+            profile = dict(entry.data) if entry else {}
             if not profile.get(ATTR_ADDRESS) or not profile.get(ATTR_KEY):
                 raise ValueError("DashCast server is not configured")
             host, port = _split_address(profile[ATTR_ADDRESS])
@@ -45,24 +45,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 writer.close()
                 await writer.wait_closed()
             except Exception as err:
-                hass.data[DOMAIN][entry.entry_id]["last_test"] = "unreachable"
+                if entry:
+                    hass.data[DOMAIN].setdefault(entry.entry_id, {})["last_test"] = "unreachable"
                 raise ValueError(f"DashCast server is unreachable: {err}") from err
-            hass.data[DOMAIN][entry.entry_id]["last_test"] = "tcp_reachable"
+            if entry:
+                hass.data[DOMAIN].setdefault(entry.entry_id, {})["last_test"] = "tcp_reachable"
 
         async def deploy(call: ServiceCall) -> None:
-            profile = _profile(hass, call.data.get(ATTR_PROFILE))
+            entry = _entry_for_profile(hass, call.data.get(ATTR_PROFILE))
+            if entry is None:
+                raise ValueError("DashCast profile is not configured")
+            profile = dict(entry.data)
             device = str(call.data[ATTR_DEVICE]).strip()
-            metadata = hass.data[DOMAIN][entry.entry_id]
+            metadata = hass.data[DOMAIN].setdefault(entry.entry_id, {})
+            if not profile.get(ATTR_ADDRESS) or not profile.get(ATTR_KEY):
+                raise ValueError("DashCast server is not configured")
+            action_prefix = _esphome_prefix(hass, device)
+            server_action = f"{action_prefix}_dashboard_server"
+            path_action = f"{action_prefix}_dashboard_path"
+            show_action = f"{action_prefix}_dashboard_show"
+            for action in (server_action, path_action, show_action):
+                if not hass.services.has_service("esphome", action):
+                    raise ValueError(f"Missing ESPHome action: esphome.{action}")
             try:
-                if not profile.get(ATTR_ADDRESS) or not profile.get(ATTR_KEY):
-                    raise ValueError("DashCast server is not configured")
-                action_prefix = _esphome_prefix(hass, device)
-                server_action = f"{action_prefix}_dashboard_server"
-                path_action = f"{action_prefix}_dashboard_path"
-                show_action = f"{action_prefix}_dashboard_show"
-                for action in (server_action, path_action, show_action):
-                    if not hass.services.has_service("esphome", action):
-                        raise ValueError(f"Missing ESPHome action: esphome.{action}")
                 await hass.services.async_call("esphome", server_action, {"address": profile[ATTR_ADDRESS], "key": profile[ATTR_KEY]}, blocking=True)
                 dashboard_entity = call.data.get("dashboard_entity")
                 if dashboard_entity:
@@ -74,23 +79,40 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 raise
             metadata["last_deploy"] = {"device": device, "stage": "configuration_sent"}
 
-        hass.services.async_register(DOMAIN, SERVICE_CONFIGURE, configure, vol.Schema({vol.Required(ATTR_ADDRESS): cv.string, vol.Required(ATTR_KEY): cv.string, vol.Optional(ATTR_PROFILE): cv.string}))
-        hass.services.async_register(DOMAIN, SERVICE_REPLACE_KEY, replace_key, vol.Schema({vol.Required(ATTR_KEY): cv.string, vol.Optional(ATTR_PROFILE): cv.string}))
-        hass.services.async_register(DOMAIN, SERVICE_TEST, test, vol.Schema({vol.Optional(ATTR_PROFILE): cv.string}))
-        hass.services.async_register(DOMAIN, SERVICE_DEPLOY, deploy, vol.Schema({vol.Required(ATTR_DEVICE): cv.string, vol.Required(ATTR_DASHBOARD_PATH): cv.string, vol.Optional(ATTR_MODE, default="Streamed"): cv.string, vol.Optional("dashboard_entity"): cv.string, vol.Optional(ATTR_PROFILE): cv.string}))
+        admin_schema = {"admin_only": True}
+        hass.services.async_register(DOMAIN, SERVICE_CONFIGURE, configure, vol.Schema({vol.Required(ATTR_ADDRESS): cv.string, vol.Required(ATTR_KEY): cv.string, vol.Optional(ATTR_PROFILE): cv.string}), **admin_schema)
+        hass.services.async_register(DOMAIN, SERVICE_REPLACE_KEY, replace_key, vol.Schema({vol.Required(ATTR_KEY): cv.string, vol.Optional(ATTR_PROFILE): cv.string}), **admin_schema)
+        hass.services.async_register(DOMAIN, SERVICE_TEST, test, vol.Schema({vol.Optional(ATTR_PROFILE): cv.string}), **admin_schema)
+        hass.services.async_register(DOMAIN, SERVICE_DEPLOY, deploy, vol.Schema({vol.Required(ATTR_DEVICE): cv.string, vol.Required(ATTR_DASHBOARD_PATH): cv.string, vol.Optional(ATTR_MODE, default="Streamed"): cv.string, vol.Optional("dashboard_entity"): cv.string, vol.Optional(ATTR_PROFILE): cv.string}), **admin_schema)
+        hass.data[DOMAIN]["services_registered"] = True
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {"entry": entry}
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    remaining = [item for item in hass.config_entries.async_entries(DOMAIN) if item.entry_id != entry.entry_id]
+    if not remaining and hass.data.get(DOMAIN, {}).pop("services_registered", False):
+        for service in (SERVICE_CONFIGURE, SERVICE_REPLACE_KEY, SERVICE_TEST, SERVICE_DEPLOY):
+            hass.services.async_remove(DOMAIN, service)
+    return unloaded
 
 
 def _profile(hass: HomeAssistant, profile_id: str | None) -> dict:
     entries = hass.config_entries.async_entries(DOMAIN)
     entry = next((item for item in entries if not profile_id or item.entry_id == profile_id), None)
     return dict(entry.data) if entry else {}
+
+
+def _entry_for_profile(hass: HomeAssistant, profile_id: str | None) -> ConfigEntry | None:
+    entries = hass.config_entries.async_entries(DOMAIN)
+    return next((item for item in entries if not profile_id or item.entry_id == profile_id), None)
 
 
 def _clean_address(address: str) -> str:

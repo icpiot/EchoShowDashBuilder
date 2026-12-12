@@ -1,0 +1,23 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+
+const cards = fs.readFileSync("src/cards.ts", "utf8");
+const integration = fs.readFileSync("custom_components/echo_dash_builder/__init__.py", "utf8");
+
+test("light labels are escaped before insertion into tile HTML", () => {
+  assert.match(cards, /const safeLabel = escapeAttribute\(light\.label \|\| light\.entity\)/);
+  assert.match(cards, /light-name[^`]*\$\{safeLabel\}/);
+  assert.doesNotMatch(cards, /light-name[^`]*\$\{light\.label/);
+});
+
+test("DashCast services are administrator-only and registered at integration setup", () => {
+  assert.match(integration, /if not hass\.data\[DOMAIN\]\.get\("services_registered"\)/);
+  assert.equal((integration.match(/\*\*admin_schema/g) || []).length, 4);
+  assert.match(integration, /async_remove\(DOMAIN/);
+});
+
+test("deployment records failure without claiming configuration sent", () => {
+  assert.match(integration, /metadata\["last_deploy"\] = \{"device": device, "stage": "failed"/);
+  assert.match(integration, /metadata\["last_deploy"\] = \{"device": device, "stage": "configuration_sent"/);
+});

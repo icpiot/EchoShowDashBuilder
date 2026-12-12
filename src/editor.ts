@@ -3355,6 +3355,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       let reusedExisting = false;
       let attached = false;
       let showError = "";
+      let previousDashboardConfig: any = null;
       let priorManagedDashboards: Array<{ id: string; title: string; url_path: string; target: string }> = [];
       try {
         // Applying is also the point at which the working builder setup becomes
@@ -3403,6 +3404,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
           reusedExisting = true;
           urlPath = existingForTarget.url_path;
           title = existingForTarget.title;
+          previousDashboardConfig = await this.callWS({ type: "lovelace/config", url_path: urlPath });
         } else {
           const usedPaths = new Set<string>(storageDashboards.map((item: any) => String(item.url_path || "")));
           urlPath = slug;
@@ -3501,6 +3503,13 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
         }
       } catch (error) {
         this.deploymentError = deploymentErrorMessage(error);
+        if (reusedExisting && previousDashboardConfig && !attached) {
+          try {
+            await this.callWS({ type: "lovelace/config/save", url_path: urlPath, config: previousDashboardConfig });
+          } catch (rollbackError) {
+            this.deploymentError += ` Rollback of the previous dashboard also failed: ${String(rollbackError)}`;
+          }
+        }
         if (created?.id && !attached && !reusedExisting) {
           try {
             await this.callWS({ type: "lovelace/dashboards/delete", dashboard_id: created.id });

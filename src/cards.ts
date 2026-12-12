@@ -555,7 +555,8 @@ class EchoLightControls extends HTMLElement {
       tile.style.order = String(Math.max(0, Number(layout.order || 0)));
       tile.style.gridColumn = `span ${Math.max(1, Math.min(columns || 6, Number(layout.width) || 1))}`;
       tile.style.gridRow = `span ${Math.max(1, Math.min(3, Number(layout.height) || 1))}`;
-      tile.innerHTML = `<div><div class="light-name">${light.label || light.entity}</div><div class="light-state">${on ? 'On' : 'Off'}</div></div><button type="button" aria-pressed="${on}">${on ? 'Turn off' : 'Turn on'}</button>${supportsBrightness ? `<label class="brightness">Brightness <input type="range" min="1" max="100" value="${Math.max(1, Math.round(brightness / 255 * 100))}" aria-label="${light.label || light.entity} brightness"><span>${Math.round(brightness / 255 * 100)}%</span></label>` : ''}`;
+        const safeLabel = escapeAttribute(light.label || light.entity);
+        tile.innerHTML = `<div><div class="light-name">${safeLabel}</div><div class="light-state">${on ? 'On' : 'Off'}</div></div><button type="button" aria-pressed="${on}">${on ? 'Turn off' : 'Turn on'}</button>${supportsBrightness ? `<label class="brightness">Brightness <input type="range" min="1" max="100" value="${Math.max(1, Math.round(brightness / 255 * 100))}" aria-label="${safeLabel} brightness"><span>${Math.round(brightness / 255 * 100)}%</span></label>` : ''}`;
       tile.querySelector('button')?.addEventListener('click', async () => {
         await this._hass?.callService?.('light', on ? 'turn_off' : 'turn_on', { entity_id: light.entity });
       });
