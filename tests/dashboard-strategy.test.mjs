@@ -160,3 +160,14 @@ test("keeps Call status buttons in the menu bar without creating content pages",
   assert.equal(cards[0].statuses[1].call_device, "garage_echo");
   assert.deepEqual(cards.slice(1).map((card) => card.menu_id), ["cameras"]);
 });
+
+test("opens the configured default landing menu", () => {
+  const dashboard = generateEchoDashboard({
+    default_menu_id: "cameras",
+    menus: [
+      { id: "lights", label: "Lights", lights: ["light.living"] },
+      { id: "cameras", label: "Cameras", cameras: ["camera.front"] },
+    ],
+  }, hass);
+  assert.equal(dashboard.views[0].cards[0].cards[0].active_path, "cameras");
+});

@@ -60,6 +60,12 @@ const PREVIEW_WIDTH = 1280;
 // The Show 8 frame is 1280 × 800. Reserve 72 virtual pixels for its menu bar
 // and frame; the wall and its arranger must score the same remaining canvas.
 const PREVIEW_CONTENT_HEIGHT = 728;
+type PreviewPreset = "all" | "show8" | "show5";
+const PREVIEW_PRESETS: Record<PreviewPreset, { label: string; width: number; contentHeight: number; screenClass: string }> = {
+  all: { label: "All Devices", width: 1280, contentHeight: 728, screenClass: "preview-all-devices" },
+  show8: { label: "Show 8", width: 1280, contentHeight: 728, screenClass: "preview-show8" },
+  show5: { label: "Show 5", width: 960, contentHeight: 408, screenClass: "preview-show5" },
+};
 const loadedBuildId = (() => {
   const script = typeof document === "undefined" ? undefined : Array.from(document.scripts || []).find((item) => item.src.includes("echo-dashboard-card-dev"));
   return script ? new URL(script.src).searchParams.get("v") || "local" : "local";
@@ -180,9 +186,11 @@ function normaliseMenuToggles(value: unknown): EchoMenuToggleConfig[] {
 
 const profileSettings = (profile: EchoSavedDashboardProfile): Partial<EchoDashboardConfig> => profile.settings || {
   menus: profile.menus || [],
+  default_menu_id: profile.default_menu_id || profile.menus?.[0]?.id,
   menu_toggles: profile.menu_toggles || [],
   menu_statuses: profile.menu_statuses || [],
   menu_bar_layout: profile.menu_bar_layout || {},
+  menu_bar_active_color: profile.menu_bar_active_color || "#03a9f4",
   camera_order: profile.camera_order || [],
   camera_layout_mode: profile.camera_layout_mode || "auto",
   camera_positions: profile.camera_positions || {},
@@ -199,15 +207,17 @@ const profileSettings = (profile: EchoSavedDashboardProfile): Partial<EchoDashbo
   camera_actions: profile.camera_actions || {},
   kiosk_mode: profile.kiosk_mode || "inherit",
   echo_target: profile.echo_target || "",
-  echo_mode: profile.echo_mode || "Streamed",
+  echo_mode: "Streamed",
   echo_dashboard_when_idle: Boolean(profile.echo_dashboard_when_idle),
 };
 
 const dashSettings = (config: EchoDashboardConfig): Partial<EchoDashboardConfig> => ({
   menus: config.menus || [],
+  default_menu_id: config.default_menu_id || config.menus?.[0]?.id,
   menu_toggles: config.menu_toggles || [],
   menu_statuses: config.menu_statuses || [],
   menu_bar_layout: config.menu_bar_layout || {},
+  menu_bar_active_color: config.menu_bar_active_color || "#03a9f4",
   camera_order: config.camera_order || [],
   camera_layout_mode: config.camera_layout_mode || "auto",
   camera_positions: config.camera_positions || {},
@@ -224,7 +234,7 @@ const dashSettings = (config: EchoDashboardConfig): Partial<EchoDashboardConfig>
   camera_actions: config.camera_actions || {},
   kiosk_mode: kioskModeSetting(config.kiosk_mode, "inherit"),
   echo_target: config.echo_target || "",
-  echo_mode: config.echo_mode || "Streamed",
+  echo_mode: "Streamed",
   echo_dashboard_when_idle: Boolean(config.echo_dashboard_when_idle),
   dashcast_url: String(config.dashcast_url || ""),
   dashcast_enabled: Boolean(config.dashcast_enabled),
@@ -244,6 +254,10 @@ function cardLayoutsFor(ids: string[], existing: Record<string, any> | undefined
 
 function escapeHtml(value: unknown): string {
   return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function tileCountLabel(count: number): string {
+  return `${count} ${count === 1 ? "tile" : "tiles"}`;
 }
 
 function iconChoiceMarkup(value: string, label: string): string {
@@ -300,6 +314,7 @@ function getMenuProfiles(config: any, cameras: Array<{ entityId: string }>, ligh
 }
 
 class EchoShowEditor extends HTMLElement {
+  private hostResizeObserver?: ResizeObserver;
   private readonly handleViewportResize = () => {
     if (this.isConnected && this.shadowRoot?.querySelector("[data-menu-card]")) this.render();
   };
@@ -334,6 +349,9 @@ class EchoShowEditor extends HTMLElement {
   private savingDraft = false;
   private activeWorkspacePage = EchoShowEditor.lastWorkspacePage;
   private selectedMenuId = "";
+  // Preview-only choice. It is intentionally not part of EchoDashboardConfig
+  // so changing the visual reference device can never alter a saved Dash.
+  private previewPreset: PreviewPreset = "all";
   private menuSelectionKey(profileId: string) { return `echo-show-builder:selected-menu:${window.location.pathname}:${profileId}`; }
   private rememberSelectedMenu() {
     const profileId = String(this.selectedProfileId || this.config.active_profile_id || "");
@@ -508,7 +526,7 @@ class EchoShowEditor extends HTMLElement {
       action_library: actionLibrary,
       camera_actions: cameraActions,
       echo_target: root.querySelector<HTMLSelectElement>("#echo-target")?.value || "",
-      echo_mode: root.querySelector<HTMLSelectElement>("#echo-mode")?.value || "Streamed",
+      echo_mode: "Streamed",
       echo_dashboard_when_idle: root.querySelector<HTMLInputElement>("#echo-idle")?.checked || false,
       kiosk_mode: kioskModeSetting(root.querySelector<HTMLSelectElement>("#kiosk-mode")?.value, this.config.echo_managed ? "enabled" : "inherit"),
     };
@@ -540,8 +558,13 @@ class EchoShowEditor extends HTMLElement {
   connectedCallback() {
     this.render();
     window.addEventListener("resize", this.handleViewportResize);
+    this.hostResizeObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width || this.getBoundingClientRect().width;
+      this.classList.toggle("embedded-community", width > 0 && width < 760);
+    });
+    this.hostResizeObserver?.observe(this);
   }
-  disconnectedCallback() { window.removeEventListener("resize", this.handleViewportResize); }
+  disconnectedCallback() { window.removeEventListener("resize", this.handleViewportResize); this.hostResizeObserver?.disconnect(); this.hostResizeObserver = undefined; }
   private emit(patch: Record<string, unknown>, rerender = true) {
     this.config = migrateMenuLayoutModes({ ...this.config, ...patch });
     this.hasUnsavedChanges = true;
@@ -857,6 +880,10 @@ class EchoShowEditor extends HTMLElement {
       const unit = String(state?.attributes?.unit_of_measurement || "").trim();
       return `${name} — ${value}${unit ? ` ${unit}` : ""} — ${String(state?.entity_id || "")}`;
     };
+    const iconStateEntities = Object.values(this._hass?.states || {})
+      .filter((state: any) => String(state?.entity_id || "").includes("."))
+      .sort((a: any, b: any) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
+    const iconStateOptions = (listId: string) => `<datalist id="${escapeHtml(listId)}">${iconStateEntities.map((state: any) => `<option value="${escapeHtml(String(state.entity_id))}">${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</datalist>`;
     const cameraRefreshInterval = Math.max(100, Number(this.config.camera_refresh_interval || this.config.refresh_interval || 3000));
     const configuredOrder: string[] = Array.isArray(this.config.camera_order) ? this.config.camera_order : [];
     const cameraOrder = [...configuredOrder.filter((entity) => cameras.some((camera) => camera.entityId === entity)), ...cameras.filter((camera) => !configuredOrder.includes(camera.entityId)).map((camera) => camera.entityId)];
@@ -926,7 +953,7 @@ class EchoShowEditor extends HTMLElement {
     ] : [];
     const targetReady = Boolean(activeTarget?.canAttach && (!backendDashcastAvailable || activeTarget.hasServerService !== false));
     const canApplyDash = targetReady && Boolean(selectedProfileId) && dependencyIssues.length === 0;
-    const selectedMode = String(this.config.echo_mode || (activeTarget ? this._hass?.states[activeTarget.dashboard]?.state : "") || "Streamed");
+    const selectedMode = "Streamed";
     const selectedIdle = this.config.echo_dashboard_when_idle === undefined
       ? Boolean(activeTarget && this._hass?.states[activeTarget.idle]?.state === "on")
       : Boolean(this.config.echo_dashboard_when_idle);
@@ -982,7 +1009,7 @@ class EchoShowEditor extends HTMLElement {
     const menuBarLayout: EchoMenuBarLayout = this.config.menu_bar_layout || {};
     const menuBarItems = [
       ...menuStatuses.map((status) => ({ id: `status:${status.id}`, kind: "menu-stat", label: String(status.label || (status.type === "time" ? "Time" : status.sensor_kind === "temperature" || (status.entity ? isTemperatureSensor(this._hass?.states?.[status.entity]) : false) ? "Temperature" : "Sensor value")).replace(/\s*[—-]\s*$/, ""), icon: status.icon || (status.type === "time" ? "mdi:clock-outline" : "mdi:thermometer"), status: status.type === "call" ? undefined : status, width: 1, height: 1 })),
-      ...menuProfiles.map((menu) => ({ id: `menu:${menu.id}`, kind: "menu-heading", label: menu.label, icon: menu.icon || "", active: menu.id === menuProfiles.find((entry) => entry.action !== "navigate")?.id, width: 1, height: 1 })),
+      ...menuProfiles.map((menu) => ({ id: `menu:${menu.id}`, kind: "menu-heading", label: menu.label, icon: menu.icon || "", iconPlacement: menu.icon_placement || "left", active: menu.id === menuProfiles.find((entry) => entry.action !== "navigate")?.id, activeColor: this.config.menu_bar_active_color || "#03a9f4", layout: menuBarLayout.item_layouts?.[`menu:${menu.id}`], width: 1, height: 1 })),
       ...menuToggles.flatMap((toggle) => {
         const state = this._hass?.states[toggle.state_entity]?.state;
         if (!toggle.state_entity.trim() || (toggle.hide_unavailable && (!state || state === "unavailable" || state === "unknown"))) return [];
@@ -1074,9 +1101,10 @@ class EchoShowEditor extends HTMLElement {
       }).join("") || `<div class="hint">No cards are available. Open the Custom Card Holder and Sync card library.</div>`}</div><div class="hint">Arrange cards with the other menu tiles in the canvas below.</div></details>`;
       const menuOpen = rememberedOpenMenuId === menu.id;
       return `<details class="menu-config" data-menu-card="${escapeHtml(menu.id)}" ${menuOpen ? "open" : ""}>
-      <summary>Menu ${index + 1}: ${escapeHtml(menu.label)}<span class="menu-summary">${menu.action === "navigate" ? "Navigation" :  `${(menu.cameras || []).length + (menu.lights || []).length + (menu.temperatures || []).length + selectedCardIds.length} tiles`} · Order ${index + 1}</span></summary>
-      <section class="menu-editor-group menu-settings-panel"><header class="menu-editor-heading"><div><h3>Menu settings</h3><p>Set up the button that opens this Dash page.</p></div></header><div class="row"><label>Menu name <input type="text" data-menu-label value="${escapeHtml(menu.label)}"></label><label class="icon-field">Icon (optional)<span class="icon-control"><span class="icon-preview" data-icon-preview>${menu.icon ? `<ha-icon icon="${escapeHtml(menu.icon)}"></ha-icon>` : "No icon"}</span><input type="text" data-menu-icon value="${escapeHtml(menu.icon)}" placeholder="Leave blank for no icon"><details class="icon-picker"><summary>Choose icon</summary><input type="search" data-icon-search placeholder="Search all Material Design icons"><div class="icon-options">${MENU_ICON_CHOICES.map(([value, label]) => iconChoiceMarkup(value, label)).join("")}</div><div class="icon-search-status hint"></div></details></span></label></div>
-      <div class="row"><label>Action <select data-menu-action><option value="view" ${menu.action === "navigate" ? "" : "selected"}>Show this menu</option><option value="navigate" ${menu.action === "navigate" ? "selected" : ""}>Navigate to Dashboard</option></select></label><label>Icon follows state (optional)<input type="text" data-menu-icon-entity value="${escapeHtml(menu.icon_entity || "")}" placeholder="weather.home"></label>${menu.action === "navigate" ? `${destinationSelect}${customDestination}` : ""}</div>${menu.action === "navigate" ? `<div class="hint">Choose any available Home Assistant dashboard or view. Custom paths are limited to this Home Assistant instance and open in the current session without changing the Echo assignment.</div>${this.dashboardDestinationsLoading ? `<div class="hint">Loading dashboards and views…</div>` : ""}${this.dashboardDestinationsError ? `<div class="hint">Could not load the dashboard list: ${escapeHtml(this.dashboardDestinationsError)}</div>` : ""}` : ""}
+      <summary>Menu ${index + 1}: ${escapeHtml(menu.label)}<span class="menu-summary"> · ${menu.action === "navigate" ? "Navigation" :  tileCountLabel((menu.cameras || []).length + (menu.lights || []).length + (menu.temperatures || []).length + selectedCardIds.length)} · Order ${index + 1}</span></summary>
+      <section class="menu-editor-group menu-settings-panel"><header class="menu-editor-heading"><div><h3>Menu settings</h3><p>Set up the button that opens this Dash page.</p></div></header><div class="row"><label>Menu name <input type="text" data-menu-label value="${escapeHtml(menu.label)}"></label><label class="icon-field">Icon (optional)<span class="icon-control"><span class="icon-preview" data-icon-preview>${menu.icon ? `<ha-icon icon="${escapeHtml(menu.icon)}"></ha-icon>` : "No icon"}</span><input type="text" data-menu-icon value="${escapeHtml(menu.icon)}" placeholder="Leave blank for no icon"><details class="icon-picker"><summary>Choose icon</summary><label>Icon follows state (optional)<input type="text" list="menu-icon-state-entities-${escapeHtml(menu.id)}" data-menu-icon-entity value="${escapeHtml(menu.icon_entity || "")}" placeholder="Search by name or entity ID">${iconStateOptions(`menu-icon-state-entities-${menu.id}`)}</label><input type="search" data-icon-search placeholder="Search all Material Design icons"><div class="icon-options">${MENU_ICON_CHOICES.map(([value, label]) => iconChoiceMarkup(value, label)).join("")}</div><div class="icon-search-status hint"></div></details></span></label></div>
+      <div class="row"><label>Action <select data-menu-action><option value="view" ${menu.action === "navigate" ? "" : "selected"}>Show this menu</option><option value="navigate" ${menu.action === "navigate" ? "selected" : ""}>Navigate to Dashboard</option></select></label>${menu.action === "navigate" ? `${destinationSelect}${customDestination}` : ""}</div>
+      <div class="row"><label>Menu order <select data-menu-order>${menuProfiles.map((_, position) => `<option value="${position + 1}" ${position === index ? "selected" : ""}>${position + 1}</option>`).join("")}</select></label><label class="menu-default-choice"><input type="checkbox" data-menu-default ${((this.config.default_menu_id && this.config.default_menu_id === menu.id) || (!this.config.default_menu_id && index === 0)) ? "checked" : ""}> Default landing menu</label></div><div class="hint">The default landing menu opens first on the Echo. Choosing it here clears the previous default.</div>${menu.action === "navigate" ? `<div class="hint">Choose any available Home Assistant dashboard or view. Custom paths are limited to this Home Assistant instance and open in the current session without changing the Echo assignment.</div>${this.dashboardDestinationsLoading ? `<div class="hint">Loading dashboards and views…</div>` : ""}${this.dashboardDestinationsError ? `<div class="hint">Could not load the dashboard list: ${escapeHtml(this.dashboardDestinationsError)}</div>` : ""}` : ""}
        <button type="button" data-remove-menu ${menuProfiles.length <= 1 ? "disabled" : ""}>Remove menu</button></section>${menu.action === "navigate" ? "" : `<section class="menu-editor-group dash-contents-panel"><header class="menu-editor-heading"><div><h3>Dash contents</h3><p>Choose the cards and Home Assistant items that appear on this menu.</p></div></header>${cardPicker}<div class="menu-entity-content"><header class="menu-editor-heading entity-content-heading"><div><h4>Home Assistant entities</h4><p>Choose cameras, lights, and temperature sensors. The area filter below applies only to these entities, never to saved cards.</p></div></header><div class="row">${areaSelect.replace("Area filter", "Entity area filter")}</div>${this.areaRegistryError ? `<div class="hint">Area filters are unavailable: ${escapeHtml(this.areaRegistryError)}</div>` : this.areaRegistryLoading ? `<div class="hint">Loading Home Assistant areas…</div>` : `<div class="hint">Filter the entity lists by Home Assistant area, then choose what to show.</div>`}
        <details class="content-picker" data-menu-picker="cameras" ${(pickerOpen.cameras ?? false) ? "open" : ""}><summary>Cameras · ${(menu.cameras || []).length} selected</summary>${menuCameras.length ? menuCameras.map((camera) => `<div class="camera-choice"><label class="camera"><input type="checkbox" data-menu-camera value="${escapeHtml(camera.entityId)}" ${(menu.cameras || []).includes(camera.entityId) ? "checked" : ""}>${escapeHtml(camera.label)}</label>${cameraAppearance(camera, menu.id)}</div>`).join("") : `<div class="hint">No cameras are available in this area.</div>`}</details>
       <details class="content-picker" data-menu-picker="lights" ${(pickerOpen.lights ?? false) ? "open" : ""}><summary>Choose lights · ${(menu.lights || []).length} selected</summary>${menuLights.length ? menuLights.map((light: any) => { const selected = (menu.lights || []).includes(light.entity_id); const order = selected ? (menu.lights || []).indexOf(light.entity_id) + 1 : 0; return `<div class="camera-choice"><label class="camera"><input type="checkbox" data-menu-light value="${escapeHtml(light.entity_id)}" ${selected ? "checked" : ""}>${escapeHtml(light.attributes?.friendly_name || light.entity_id)}</label>${selected ? `<label class="light-order">Order <select data-light-order data-light-id="${escapeHtml(light.entity_id)}">${(menu.lights || []).map((_, index) => `<option value="${index + 1}" ${order === index + 1 ? "selected" : ""}>${index + 1}</option>`).join("")}</select></label>` : ""}</div>`; }).join("") : `<div class="hint">No lights are available in this area.</div>`}</details>
@@ -1093,7 +1121,7 @@ class EchoShowEditor extends HTMLElement {
     }
     const selectedMenu = menuProfiles.find((menu) => menu.id === (this.selectedMenuId || rememberedMenuId)) || menuProfiles[0];
     if (selectedMenu) { this.selectedMenuId = selectedMenu.id; this.rememberSelectedMenu(); }
-    const menuWorkspaceList = `<aside class="menu-workspace-list"><div class="panel-heading"><div><span class="eyebrow">STRUCTURE</span><h4>Dashboard menus <em>${menuProfiles.length}</em></h4></div></div><p class="hint">Choose a menu to edit its content.</p><ol>${menuProfiles.map((menu, index) => `<li><button type="button" data-menu-focus="${escapeHtml(menu.id)}" class="${menu.id === this.selectedMenuId ? "selected" : ""}" ${menu.id === this.selectedMenuId ? 'aria-current="true"' : ""}><span class="menu-number">${index + 1}</span><span class="menu-list-copy"><strong>${escapeHtml(menu.label)}</strong><small>${menu.action === "navigate" ? "Navigation" : `${(menu.cameras?.length || 0) + (menu.lights?.length || 0) + (menu.temperatures?.length || 0) + (menu.lovelace_card_ids?.length || 0)} tiles`}</small></span></button></li>`).join("")}</ol><button type="button" id="add-menu" class="secondary-action">＋ Add menu</button></aside>`;
+    const menuWorkspaceList = `<aside class="menu-workspace-list"><div class="panel-heading"><div><span class="eyebrow">STRUCTURE</span><h4>Dashboard menus <em>${menuProfiles.length}</em></h4></div></div><p class="hint">Choose a menu to edit its content.</p><ol>${menuProfiles.map((menu, index) => `<li><button type="button" data-menu-focus="${escapeHtml(menu.id)}" class="${menu.id === this.selectedMenuId ? "selected" : ""}" ${menu.id === this.selectedMenuId ? 'aria-current="true"' : ""}><span class="menu-number">${index + 1}</span><span class="menu-list-copy"><strong>${escapeHtml(menu.label)}</strong><small>${menu.action === "navigate" ? "Navigation" : tileCountLabel((menu.cameras?.length || 0) + (menu.lights?.length || 0) + (menu.temperatures?.length || 0) + (menu.lovelace_card_ids?.length || 0))}</small></span></button></li>`).join("")}</ol><button type="button" id="add-menu" class="secondary-action">＋ Add menu</button></aside>`;
     const requiredRowsForMenu = (menu?: EchoMenuConfig): number => {
       if (!menu || menu.action === "navigate") return 0;
       const ids = orderedMenuCameras(menu).filter((id) => cameras.some((camera) => camera.entityId === id));
@@ -1131,7 +1159,8 @@ class EchoShowEditor extends HTMLElement {
       // fit-mode spans change with the draft rather than being decorative.
       // Compute at the physical Show 8 landscape canvas, then CSS scales the
       // result into the side rail or large-preview dialog.
-      const previewWidth = PREVIEW_WIDTH, previewHeight = PREVIEW_CONTENT_HEIGHT;
+      const previewPreset = PREVIEW_PRESETS[this.previewPreset] || PREVIEW_PRESETS.all;
+      const previewWidth = previewPreset.width, previewHeight = previewPreset.contentHeight;
       const compact = Boolean((menu?.lights || []).length || (menu?.temperatures || []).length);
       const minWidth = Number(this.config.min_tile_width || 180);
       const requestedColumns = Number(menu?.columns) > 0 ? Math.max(1, Math.min(10, Number(menu?.columns))) : 0;
@@ -1151,7 +1180,7 @@ class EchoShowEditor extends HTMLElement {
       const leftControls = [...menuStatuses.filter((item) => item.placement !== "right"), ...menuToggles.filter((item) => item.placement !== "right")].sort((a,b) => Number(a.order||0)-Number(b.order||0));
       const rightControls = [...menuToggles.filter((item) => item.placement === "right"), ...menuStatuses.filter((item) => item.placement === "right")].sort((a,b) => Number(a.order||0)-Number(b.order||0));
       const controls = (items: any[]) => items.map((item) => `<span class="preview-control">${escapeHtml(item.label || (item.type === "time" ? "Time" : "Status"))}</span>`).join("") || `<span class="preview-control">—</span>`;
-const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camera" ? (this.config.camera_overlays?.[tile.entity || ""]?.fit || "adaptive") : "contain"; const tileHeight = tile.kind === "camera" ? Math.max(1, Math.min(3, Number(this.config.camera_heights?.[tile.entity || ""]) || 1)) : 1; return `<span data-camera-tile="${escapeHtml(tile.kind === "camera" ? tile.entity || "" : "")}" style="grid-column:span ${best.spans[index] || 1};grid-row:span ${tileHeight}" class="preview-tile-${tile.kind} fit-${fit}">${tile.kind === "camera" && tile.image ? `<img src="${escapeHtml(tile.image)}" alt="">` : ""}<b>${escapeHtml(tile.label)}</b>${tile.kind === "camera" ? `<span class="preview-tile-actions"><button type="button" data-camera-settings="${escapeHtml(tile.entity || "")}" aria-label="Open ${escapeHtml(tile.label)} camera settings">⚙</button></span><span class="preview-tile-resize" data-camera-resize="${escapeHtml(tile.entity || "")}" aria-label="Resize ${escapeHtml(tile.label)}"></span>` : ""}</span>`; }).join("");
+const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camera" ? (this.config.camera_overlays?.[tile.entity || ""]?.fit || "adaptive") : "contain"; const tileHeight = tile.kind === "camera" ? Math.max(1, Math.min(3, Number(this.config.camera_heights?.[tile.entity || ""]) || 1)) : 1; const showName = tile.kind !== "camera" || this.config.camera_overlays?.[tile.entity || ""]?.show !== false; return `<span data-camera-tile="${escapeHtml(tile.kind === "camera" ? tile.entity || "" : "")}" style="grid-column:span ${best.spans[index] || 1};grid-row:span ${tileHeight}" class="preview-tile-${tile.kind} fit-${fit}">${tile.kind === "camera" && tile.image ? `<img src="${escapeHtml(tile.image)}" alt="">` : ""}${showName ? `<b>${escapeHtml(tile.label)}</b>` : ""}${tile.kind === "camera" ? `<span class="preview-tile-actions"><button type="button" data-camera-settings="${escapeHtml(tile.entity || "")}" aria-label="Open ${escapeHtml(tile.label)} camera settings">⚙</button></span><span class="preview-tile-resize" data-camera-resize="${escapeHtml(tile.entity || "")}" aria-label="Resize ${escapeHtml(tile.label)}"></span>` : ""}</span>`; }).join("");
       // Scale the virtual Show 8 row height into the rendered preview.
       const renderedTileHeight = Math.floor(best.rowHeight * 0.625);
       // Camera spans are explicit user settings; keep them on the rendered
@@ -1162,7 +1191,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
         ? `Current tile arrangement needs ${requiredRows} rows. Setting ${requestedRows} rows will compress/reflow the tiles to fit the menu height.`
         : "";
       const screenMode = `${previewRows ? " rows-fixed" : ""}${menu?.content_overflow === "scroll" ? "" : " fit-area"}`;
-      return `<div class="preview-layout-settings" data-preview-settings="${escapeHtml(menu?.id || "")}"><label>Content below menu <select data-preview-content-overflow><option value="fit" ${menu?.content_overflow === "scroll" ? "" : "selected"}>Fit to remaining area</option><option value="scroll" ${menu?.content_overflow === "scroll" ? "selected" : ""}>Scrollable below menu</option></select></label><label>Grid columns <select data-preview-columns><option value="" ${!requestedColumns ? "selected" : ""}>Automatic</option>${Array.from({ length: 10 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${requestedColumns === n ? "selected" : ""}>${n} columns</option>`).join("")}</select></label><label>Grid rows <select data-preview-rows><option value="" ${!requestedRows ? "selected" : ""}>Automatic</option>${Array.from({ length: MAX_CONTENT_GRID_ROWS }, (_, i) => i + 1).map((n) => `<option value="${n}" ${requestedRows === n ? "selected" : ""}>${n} rows</option>`).join("")}</select></label><label>Tile layout <select data-preview-layout-mode><option value="auto" ${layoutMode === "auto" ? "selected" : ""}>Auto arrange</option><option value="manual" ${layoutMode === "manual" ? "selected" : ""} ${manualUnavailable ? "disabled" : ""}>${manualOptionLabel}</option></select></label><button type="button" class="secondary-action preview-reset-layout" data-preview-reset-layout>Reset arrangement</button><button type="button" data-preview-save-draft class="primary-action" ${selectedProfileId && !this.savingDraft ? "" : "disabled"}>Save Draft</button><div class="preview-save-feedback" data-preview-save-status role="status"></div>${rowWarning ? `<div class="preview-row-warning" role="alert">⚠ ${escapeHtml(rowWarning)}</div>` : ""}</div><div class="echo-preview-screen${screenMode}" data-virtual-tile-height="${Math.floor(best.rowHeight)}" data-preview-row-count="${previewRows}"><div class="echo-preview-nav"><div class="preview-control-group left">${controls(leftControls)}</div><div class="echo-preview-menu-buttons">${menuProfiles.map((item) => `<span class="${item.id === menu?.id ? "active" : ""}">${escapeHtml(item.label)}</span>`).join("")}</div><div class="preview-control-group right">${controls(rightControls)}</div></div><div class="echo-preview-content"><div class="echo-preview-tiles preview-cols-${best.columns}" style="--preview-tile-height:${renderedTileHeight}px;--preview-rows:${previewRows || "auto"};grid-template-columns:repeat(${best.columns},minmax(0,1fr))">${tileMarkup || `<span>No content selected</span>`}</div></div></div>`;
+      return `<div class="preview-layout-settings" data-preview-settings="${escapeHtml(menu?.id || "")}"><label>Preview device <select data-preview-device-preset aria-label="Preview device"><option value="all" ${this.previewPreset === "all" ? "selected" : ""}>All Devices</option><option value="show8" ${this.previewPreset === "show8" ? "selected" : ""}>Show 8</option><option value="show5" ${this.previewPreset === "show5" ? "selected" : ""}>Show 5</option></select></label><label>Content below menu <select data-preview-content-overflow><option value="fit" ${menu?.content_overflow === "scroll" ? "" : "selected"}>Fit to remaining area</option><option value="scroll" ${menu?.content_overflow === "scroll" ? "selected" : ""}>Scrollable below menu</option></select></label><label>Grid columns <select data-preview-columns><option value="" ${!requestedColumns ? "selected" : ""}>Automatic</option>${Array.from({ length: 10 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${requestedColumns === n ? "selected" : ""}>${n} ${n === 1 ? "column" : "columns"}</option>`).join("")}</select></label><label>Grid rows <select data-preview-rows><option value="" ${!requestedRows ? "selected" : ""}>Automatic</option>${Array.from({ length: MAX_CONTENT_GRID_ROWS }, (_, i) => i + 1).map((n) => `<option value="${n}" ${requestedRows === n ? "selected" : ""}>${n} ${n === 1 ? "row" : "rows"}</option>`).join("")}</select></label><label>Tile layout <select data-preview-layout-mode><option value="auto" ${layoutMode === "auto" ? "selected" : ""}>Auto arrange</option><option value="manual" ${layoutMode === "manual" ? "selected" : ""} ${manualUnavailable ? "disabled" : ""}>${manualOptionLabel}</option></select></label><button type="button" class="secondary-action preview-reset-layout" data-preview-reset-layout>Reset arrangement</button><button type="button" data-preview-save-draft class="primary-action" ${selectedProfileId && !this.savingDraft ? "" : "disabled"}>Save Draft</button><div class="preview-save-feedback" data-preview-save-status role="status"></div>${rowWarning ? `<div class="preview-row-warning" role="alert">⚠ ${escapeHtml(rowWarning)}</div>` : ""}</div><div class="echo-preview-screen${screenMode} ${previewPreset.screenClass}" data-preview-preset="${this.previewPreset}" data-virtual-tile-height="${Math.floor(best.rowHeight)}" data-preview-row-count="${previewRows}"><div class="echo-preview-nav"><div class="preview-control-group left">${controls(leftControls)}</div><div class="echo-preview-menu-buttons">${menuProfiles.map((item) => `<span class="${item.id === menu?.id ? "active" : ""}">${escapeHtml(item.label)}</span>`).join("")}</div><div class="preview-control-group right">${controls(rightControls)}</div></div><div class="echo-preview-content"><div class="echo-preview-tiles preview-cols-${best.columns}" style="--preview-tile-height:${renderedTileHeight}px;--preview-rows:${previewRows || "auto"};grid-template-columns:repeat(${best.columns},minmax(0,1fr))">${tileMarkup || `<span>No content selected</span>`}</div></div></div>`;
     };
     const includedItemsMarkup = (menu?: EchoMenuConfig) => {
       const ids = orderedMenuCameras(menu).concat(menu?.lights || [], menu?.temperatures || [], menu?.lovelace_card_ids || []);
@@ -1184,6 +1213,37 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       #menu-controls .action-library #add-camera-action{min-height:44px!important}
       .camera-visual-layout,.native-visual-layout,.menu-config>.visual-layout:not(.unified-canvas){display:none!important}.menu-preview-panel>.visual-layout,.unified-canvas{display:none!important}.unified-canvas .visual-layout-item{position:relative;overflow:hidden}.unified-canvas .visual-layout-item>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.32;pointer-events:none}.unified-canvas .visual-layout-item>*:not(img){position:relative;z-index:1}.visual-layout-actions{display:flex!important}.preview-tile-actions button:not([data-camera-settings]){display:none!important}.preview-tile-resize{position:absolute;right:3px;bottom:3px;width:16px;height:16px;cursor:nwse-resize;border-right:2px solid #fff;border-bottom:2px solid #fff;opacity:.85;z-index:3}.preview-tile-resize:hover{opacity:1}
       :host{display:block;font-family:Arial,sans-serif;padding:16px;box-sizing:border-box;color:var(--primary-text-color);--builder-line:var(--divider-color,rgba(127,127,127,.35))}
+      /* Home Assistant renders strategy editors inside a narrow Add-dashboard
+         dialog.  Use the host's actual width (rather than the outer viewport)
+         so the builder cannot keep its desktop two-column geometry in that
+         dialog and overlap its fixed footer. */
+      :host(.embedded-community){padding:10px;font-size:14px}
+      :host(.embedded-community) .section-nav{float:none;position:static;width:auto;margin:0 0 10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;overflow:visible}
+      :host(.embedded-community) .section-nav button{width:100%;min-width:0;min-height:40px;padding:7px 5px;white-space:normal;text-align:center;line-height:1.15;font-size:.82rem}
+      :host(.embedded-community) .section{margin:0;padding:12px 0 16px;clear:both}
+      :host(.embedded-community) .quick-start:not([hidden]){display:block}
+      :host(.embedded-community) .quick-steps{grid-template-columns:1fr;gap:5px;padding:10px 4px}
+      :host(.embedded-community) .quick-steps li:not(:last-child)::after{display:none}
+      :host(.embedded-community) .overview-cards,
+      :host(.embedded-community) .overview-rail{grid-template-columns:minmax(0,1fr)}
+      :host(.embedded-community) .overview-rail{margin-top:10px}
+      :host(.embedded-community) .menus-workspace,
+      :host(.embedded-community) .deployment-layout{grid-template-columns:minmax(0,1fr)}
+      :host(.embedded-community) .menu-preview-panel{grid-column:auto;position:static}
+      :host(.embedded-community) .menu-workspace-list{position:static}
+      :host(.embedded-community) .menu-config>.row,
+      :host(.embedded-community) .menu-config .row:has(.menu-default-choice){grid-template-columns:minmax(0,1fr)}
+      :host(.embedded-community) .deployment-layout>.section{margin:0}
+      :host(.embedded-community) .builder-app-header{flex-wrap:wrap;gap:8px;padding:10px 0}
+      :host(.embedded-community) .builder-app-header .header-actions{width:100%;display:flex;flex-wrap:wrap;gap:6px}
+      :host(.embedded-community) .builder-app-header .header-actions button{flex:1 1 120px;min-width:0;white-space:normal}
+      :host(.embedded-community) .section-nav,
+      :host(.embedded-community) .sidebar-menu-panel{float:none;width:100%!important;margin-inline:0!important;box-sizing:border-box}
+      :host(.embedded-community) .section,
+      :host(.embedded-community) .section-nav.collapsed~.section{margin-inline:0!important;min-width:0;transform:none}
+      :host(.embedded-community) #menu-controls:not([hidden]),
+      :host(.embedded-community) .deployment-settings-panel>.row{grid-template-columns:minmax(0,1fr)}
+      :host(.embedded-community) .deployment-settings-panel>.row:has(input[type=checkbox]){grid-template-columns:minmax(0,1fr) auto}
       .section-nav{position:sticky;top:8px;z-index:5;float:left;width:170px;display:flex;flex-direction:column;gap:6px;margin:0 18px 18px 0;padding:8px;background:var(--card-background-color,var(--primary-background-color));border:1px solid var(--builder-line);border-radius:10px}.section-nav button{text-align:left;padding:9px 10px;border:1px solid transparent;border-radius:7px;background:transparent;color:inherit;cursor:pointer;font-size:.9em}.section-nav button:hover,.section-nav button:focus{border-color:var(--primary-color,#03a9f4);background:color-mix(in srgb,var(--primary-color,#03a9f4) 9%,transparent);outline:none}.section{margin-left:200px}.quick-start{border:1px solid var(--builder-line);border-radius:10px}.quick-steps{display:flex;gap:8px;flex-wrap:wrap;padding-left:24px}.quick-steps button{padding:7px 9px;border:1px solid var(--builder-line);border-radius:7px;background:var(--card-background-color,var(--primary-background-color));color:inherit;cursor:pointer}.readiness-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;margin-top:10px}.readiness{padding:7px 9px;border-radius:7px;font-size:.88em}.readiness.ready{background:color-mix(in srgb,#2e9d5b 14%,transparent);color:#19733d}.readiness.needs-attention{background:color-mix(in srgb,#f39c12 15%,transparent);color:#8a5500}.dependency-warning{margin-top:10px;padding:9px 10px;border-left:3px solid #f39c12;background:color-mix(in srgb,#f39c12 10%,transparent)}@media(max-width:700px){.section-nav{float:none;width:auto;position:sticky;top:0;flex-direction:row;overflow:auto;margin:0 0 10px;border-radius:0}.section-nav button{white-space:nowrap}.section{margin-left:0}.quick-steps{display:block}.quick-steps li{margin:6px 0}}
       .section{margin-left:200px;padding:22px 0 24px;border-top:2px solid var(--builder-line)}.section:first-of-type{border-top:0;padding-top:4px}.section[hidden]{display:none}.section-nav button.active{background:color-mix(in srgb,var(--primary-color,#6750d8) 15%,transparent);color:var(--primary-color,#6750d8);font-weight:700}.overview-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:12px 0 18px}.overview-card{padding:16px;border:1px solid var(--builder-line);border-radius:12px;background:var(--card-background-color,var(--primary-background-color));min-width:0}.overview-card span{font-size:.8em;opacity:.72}.overview-card strong{display:block;margin-top:6px;font-size:1.05em;overflow-wrap:anywhere}.quick-start{background:color-mix(in srgb,var(--primary-color,#6750d8) 3%,var(--card-background-color,var(--primary-background-color)))}@media(max-width:700px){.section{margin-left:0}}
       .overview-panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;margin-top:18px}.overview-panel{padding:14px;border:1px solid var(--builder-line);border-radius:10px;background:var(--card-background-color,var(--primary-background-color))}.overview-panel-heading{display:flex;justify-content:space-between;align-items:center;gap:8px}.overview-panel h4{margin:0}.overview-panel ul{list-style:none;margin:10px 0 0;padding:0}.overview-panel li{display:flex;justify-content:space-between;gap:10px;padding:9px 2px;border-top:1px solid var(--builder-line)}.overview-panel small{opacity:.7;white-space:nowrap}.overview-panel button{cursor:pointer}
@@ -1226,7 +1286,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       .menus-workspace{grid-template-columns:minmax(180px,215px) minmax(320px,1fr) minmax(235px,275px);gap:14px;margin-top:16px}.menu-workspace-list,.menu-preview-panel{padding:18px;min-width:0}.menu-workspace-list{top:18px}.panel-heading{display:flex;justify-content:space-between;align-items:center}.panel-heading h4{margin:4px 0 0;font-size:1.1rem}.panel-heading em{padding:3px 7px;margin-left:5px;border-radius:7px;background:#efecff;color:#5038ce;font-style:normal;font-size:.74rem}.menu-workspace-list .hint,.menu-preview-panel .hint{font-size:.83rem}.menu-workspace-list li+li{border-top:0}.menu-workspace-list button[data-menu-focus]{align-items:center;gap:10px;padding:10px;margin:3px 0;border-radius:9px}.menu-number{display:grid;place-items:center;width:26px;height:26px;flex:none;border-radius:7px;background:#f0effa;color:#594aa8;font-size:.82rem;font-weight:800;opacity:1}.menu-list-copy{display:grid;gap:3px}.menu-list-copy strong{font-size:.9rem}.menu-list-copy small{font-size:.72rem;color:var(--builder-muted)}.menu-workspace-list button[data-menu-focus].selected{border-left:0;padding-left:10px;background:#efecff;box-shadow:inset 3px 0 #5e43dc}.menu-workspace-list button[data-menu-focus].selected .menu-number{background:#5e43dc;color:#fff}.secondary-action{width:100%;padding:10px;border:1px dashed #9c90e4;border-radius:9px;background:#f8f7ff;color:#5038ce;font-weight:750}
       .menu-workspace-editor>.menu-config{display:block;margin-bottom:10px;background:#fff;border:1px solid #e1e5f2;border-radius:12px;box-shadow:0 5px 18px #26305a0a}.menu-config>summary{padding:15px 16px;font-weight:750}.menu-config[open]{border-color:#ab9df0}.menu-config[open]>summary{border-bottom:1px solid #e5e7f1;color:#4f35cf}.menu-config>.row,.menu-config>.hint,.menu-config>.content-picker,.menu-config>.card-picker,.menu-config>.visual-layout{margin-left:16px;margin-right:16px}.menu-secondary-settings{padding:15px 17px;background:#fff;border-radius:12px}.menu-secondary-settings>summary{color:#5542bd}.menu-preview-panel{position:sticky;top:18px}.echo-preview-screen{overflow:hidden;margin:16px 0 12px;border:9px solid #252937;border-radius:22px;min-height:240px;background:linear-gradient(135deg,#d8e9fb,#ebe8fc);box-shadow:0 12px 20px #1319312d}.echo-preview-nav{display:grid;grid-template-columns:1fr 1.25fr 1fr;gap:3px;padding:8px 6px;background:#283048;color:#fff;align-items:center}.echo-preview-menu-buttons{display:flex;gap:3px;min-width:0;justify-content:center}.echo-preview-nav span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 3px;text-align:center;font-size:.6rem;border-radius:5px}.echo-preview-menu-buttons span{flex:1;min-width:0}.echo-preview-nav span.active{background:#6248df}.preview-control{opacity:.7;text-align:center}.echo-preview-content{padding:12px}.echo-preview-content>strong{font-size:.9rem}.echo-preview-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:10px}.echo-preview-tiles span{display:grid;place-items:center;min-height:46px;padding:5px;border:1px solid #fff;background:#ffffffde;border-radius:7px;text-align:center;font-size:.67rem;overflow-wrap:anywhere}.echo-preview-content small{display:block;margin-top:6px;color:#59647e}.preview-note{padding:10px;border-radius:8px;background:#f1f3ff;color:#4e5980;font-size:.76rem;line-height:1.4}
       .echo-preview-screen.fit-area{display:flex;flex-direction:column}.echo-preview-screen.fit-area .echo-preview-content{display:flex;flex:1;min-height:0}.echo-preview-screen.fit-area .echo-preview-tiles{flex:1;min-height:0;height:100%;grid-auto-rows:minmax(0,1fr);align-content:stretch}
-      .menu-config[hidden]{display:none}
+      .menu-config[hidden]{display:none}.menu-config .row:has(.menu-default-choice){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:end}.menu-default-choice{display:inline-flex!important;flex:0 1 auto!important;width:auto!important;min-width:0!important;max-width:100%!important;align-items:center;justify-content:flex-start;gap:8px;align-self:end;min-height:38px;white-space:nowrap}.menu-default-choice input{width:auto!important;height:auto!important;margin:0;flex:0 0 auto}
       #menu-controls:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}#menu-controls>h3,#menu-controls>.hint{grid-column:1/-1}#menu-controls>.menu-toggles{padding:18px;min-width:0}#menu-controls h4{margin-top:0}.deployment-settings-panel>.row{display:grid;grid-template-columns:minmax(150px,1fr) minmax(190px,230px);align-items:center;gap:8px}.deployment-settings-panel>.row>select{width:100%;min-width:0}.deployment-settings-panel>.row:has(#echo-idle){grid-template-columns:minmax(150px,1fr) auto}.deployment-settings-panel>.row:has(#echo-idle) label{grid-column:1;grid-row:1}.deployment-settings-panel>.row:has(#echo-idle) #echo-idle{grid-column:2;grid-row:1}.dashcast-settings{margin-top:0;display:grid;gap:8px}.dashcast-settings h4{margin:0}.dashcast-settings label:not(.dashcast-toggle){display:grid;gap:5px}.dashcast-settings input[type=url]{width:100%;box-sizing:border-box}.deployment-history-panel>div:not(:first-child){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:10px 0;border-top:1px solid #e1e5f2}.deployment-history-panel>div:not(:first-child) button{justify-self:end}@media(max-width:700px){.deployment-settings-panel>.row{grid-template-columns:1fr}.deployment-history-panel>div:not(:first-child){grid-template-columns:1fr}.deployment-history-panel>div:not(:first-child) button{justify-self:start}}.deployment-layout{gap:12px}.deployment-settings-panel,.deployment-publish-panel,.deployment-history-panel{padding:14px}.deployment-layout h4{font-size:1.12rem}.deployment-readiness li{font-weight:650}.deployment-actions button{padding:10px 14px;border-radius:8px}.deployment-actions #echo-create-dashboard{border:0;background:#543bd3;color:#fff;font-weight:750}.deployment-history-panel{margin-top:0}#echo-deployment>.deployment-layout{margin:10px 0}#echo-deployment>.section:has(.deployment-history-panel){margin-top:10px;padding-top:0}#echo-deployment>.section:has(.deployment-history-panel) .deployment-history-panel{width:100%;box-sizing:border-box;display:grid;align-content:start;gap:2px;padding:8px;min-height:0}#echo-deployment>.section:has(.deployment-history-panel) .deployment-history-panel>div:not(:first-child){padding:3px 0!important;min-height:0!important;margin:0!important;line-height:1.25}#echo-deployment>.section:has(.deployment-history-panel) .deployment-history-panel>div:first-child{line-height:1.25}
       .preview-control-group{display:flex;gap:3px;min-width:0}.preview-control-group.right{justify-content:flex-end}.preview-control{min-width:0}.echo-preview-tiles{grid-auto-rows:var(--preview-tile-height,auto)}
       @media(max-width:1380px){.menus-workspace{grid-template-columns:minmax(180px,220px) minmax(0,1fr)}.menu-preview-panel{grid-column:1/-1;position:static}.echo-preview-screen{max-width:430px}}
@@ -1323,7 +1383,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       #menu-controls .toggle-config select{width:100%}.menu-card-choice{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--builder-line)}.menu-card-choice:last-of-type{border-bottom:0}.menu-card-choice-copy{display:grid;gap:4px;min-width:0}.menu-card-choice-copy label{display:grid;grid-template-columns:auto minmax(130px,1fr);gap:8px;align-items:center;font-size:.82rem;font-weight:650}.menu-card-choice-copy input{min-width:0}.menu-card-choice small{display:block;color:var(--builder-muted);margin-top:2px}.menu-card-choice button{min-height:44px;white-space:nowrap}
       @media(max-width:900px){.quick-steps{grid-template-columns:repeat(5,minmax(0,1fr))}}
       @media(max-width:560px){.quick-steps{grid-template-columns:1fr}.quick-steps li:not(:last-child)::after{display:none}}
-      .echo-preview-screen{aspect-ratio:16/10;min-height:0;box-sizing:border-box;display:flex;flex-direction:column;background:#fff;border-radius:18px;overflow:hidden}
+      .echo-preview-screen{aspect-ratio:16/10;min-height:0;box-sizing:border-box;display:flex;flex-direction:column;background:#fff;border-radius:18px;overflow:hidden}.echo-preview-screen.preview-show5{aspect-ratio:20/9}
       .echo-preview-nav{flex:none;padding:0;background:#20252b;min-height:calc(46px * var(--preview-scale,.6));display:flex;align-items:stretch}
       .echo-preview-nav span{padding:4px 2px}
       .echo-preview-content.preview-fit{overflow:hidden!important;scrollbar-width:none}.echo-preview-content.preview-fit::-webkit-scrollbar{display:none;width:0;height:0}
@@ -1340,17 +1400,32 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       .icon-preview:not(:has(ha-icon)){font-size:0}
       .icon-preview:not(:has(ha-icon))::after{content:"—";font-size:1rem;color:#8790aa}
       @media(max-width:900px){.section-nav{scrollbar-width:none}.section-nav::-webkit-scrollbar{display:none}}
-      .builder-dialog[hidden]{display:none}.builder-dialog{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:20px;background:#1c214766}.builder-dialog-card{width:min(420px,100%);padding:22px;border:1px solid #dfe3f0;border-radius:14px;background:#fff;box-shadow:0 20px 60px #20264a40}.builder-dialog-card h3{margin:0 0 8px}.builder-dialog-card p{margin:0 0 14px;color:var(--builder-muted);line-height:1.45}.builder-dialog-card input{width:100%;margin:4px 0 6px}.builder-dialog-error{min-height:20px;color:#a23b53;font-size:.82rem}.builder-dialog-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:14px}.builder-dialog-actions button{min-height:38px;padding:8px 13px;border:1px solid #d7dcef;border-radius:8px;background:#fff;color:#5038ce;font:inherit;font-weight:700}.builder-dialog-actions button:last-child{border-color:#523bd7;background:#523bd7;color:#fff}
+      .builder-dialog[hidden]{display:none}.builder-dialog{position:fixed;inset:0;z-index:3000;display:grid;place-items:center;padding:20px;background:#1c214766}.builder-dialog-card{width:min(420px,100%);padding:22px;border:1px solid #dfe3f0;border-radius:14px;background:#fff;box-shadow:0 20px 60px #20264a40}.builder-dialog-card h3{margin:0 0 8px}.builder-dialog-card p{margin:0 0 14px;color:var(--builder-muted);line-height:1.45}.builder-dialog-card input{width:100%;margin:4px 0 6px}.builder-dialog-error{min-height:20px;color:#a23b53;font-size:.82rem}.builder-dialog-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:14px}.builder-dialog-actions button{min-height:38px;padding:8px 13px;border:1px solid #d7dcef;border-radius:8px;background:#fff;color:#5038ce;font:inherit;font-weight:700}.builder-dialog-actions button:last-child{border-color:#523bd7;background:#523bd7;color:#fff}
       .large-preview-card{width:min(960px,96vw);max-height:92vh;overflow:auto;padding:20px;border:1px solid #dfe3f0;border-radius:16px;background:#fff;box-shadow:0 20px 60px #20264a40}.large-preview-card .panel-heading{margin-bottom:12px}.large-preview-card .panel-heading h3{margin:0}.large-preview-card .panel-heading button{border:0;background:transparent;font-size:1.8rem;line-height:1;cursor:pointer}.large-preview-card .echo-preview-screen{width:min(800px,100%);max-width:none;margin:0 auto;aspect-ratio:16/10;min-height:0}.large-preview-card .echo-preview-content{overflow:auto}.large-preview-card .preview-scroll-hint{position:static;background:transparent}
       .menus-workspace>.menu-workspace-list{display:none}.sidebar-menu-panel{float:left;clear:left;width:190px;margin:12px 22px 18px 0;padding:8px;background:color-mix(in srgb,var(--card-background-color,var(--primary-background-color)) 94%,var(--primary-color,#6750d8) 6%);border:1px solid var(--builder-line);border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.05)}.sidebar-menu-panel .menu-workspace-list{position:static;padding:10px;background:transparent;border:0}.sidebar-menu-panel .menu-workspace-list .panel-heading,.sidebar-menu-panel .menu-workspace-list>.hint{display:none}.sidebar-menu-panel .menu-workspace-list ol{margin:6px 0}.card-picker .custom-card-choice{padding:5px 0;border-bottom:1px solid var(--builder-line)}.card-picker .custom-card-choice .camera{font-size:.85rem}.card-picker .card-layout-inline{display:none}
       .section-nav.collapsed + .sidebar-menu-panel{width:54px;padding:6px;margin-right:22px}.section-nav.collapsed + .sidebar-menu-panel .menu-workspace-list{padding:0}.section-nav.collapsed + .sidebar-menu-panel .menu-workspace-list ol{display:flex;flex-direction:column;gap:4px}.section-nav.collapsed + .sidebar-menu-panel .menu-workspace-list button[data-menu-focus]{justify-content:center;padding:8px 4px}.section-nav.collapsed + .sidebar-menu-panel .menu-list-copy{display:none}.section-nav.collapsed + .sidebar-menu-panel .menu-number{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px}
       .visual-layout-grid{grid-auto-rows:86px}.visual-layout-name{width:100%;text-align:center;font-weight:700}.card-picker{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.card-picker>strong,.card-picker>.hint{grid-column:1/-1}.custom-card-choice{min-width:0}.content-picker{max-height:260px;overflow:auto}.content-picker>.camera{display:inline-flex;width:calc(33.333% - 8px);min-height:30px;vertical-align:top;padding:4px 6px;box-sizing:border-box}@media(max-width:700px){.visual-layout-grid{grid-auto-rows:minmax(150px,auto)!important}.visual-layout-item{min-height:140px}.visual-layout-actions{flex-wrap:wrap;justify-content:center}}
       .visual-layout-grid{grid-auto-rows:120px}.visual-layout-item{min-height:112px}.visual-layout-name{line-height:1.25;overflow:visible;text-overflow:clip}@media(max-width:700px){.visual-layout-grid{grid-auto-rows:minmax(150px,auto)!important}.visual-layout-item{min-height:140px}}
-      .visual-layout-name{flex-shrink:0;line-height:1.25;overflow:visible;text-overflow:clip}.menu-settings-panel>.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));align-items:start;gap:12px}.menu-settings-panel>.row>label{display:grid;gap:5px;align-content:start}.menu-settings-panel>.row input,.menu-settings-panel>.row select{width:100%;box-sizing:border-box}.content-picker[open]{max-height:none;overflow:visible}.camera-choice{padding:5px 0;border-bottom:1px solid var(--builder-line)}
-      .camera-settings-modal{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:18px;background:rgba(11,18,32,.48)}.camera-settings-modal[hidden]{display:none}.camera-settings-dialog{width:min(680px,calc(100vw - 32px));max-height:min(90vh,720px);overflow:auto;padding:16px;background:var(--card-background-color,#fff);border:1px solid #d7dcef;border-radius:12px;box-shadow:0 18px 50px rgba(15,25,50,.28)}.camera-settings-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.camera-settings-dialog h3{margin:0;color:var(--primary-text-color,#1d2540);font-size:1.05rem}.camera-settings-close{min-width:34px!important;width:34px;height:34px;padding:0!important;border:1px solid #d7dcef;border-radius:7px;background:#fff;color:#5038ce;font-size:1.2rem;cursor:pointer}.camera-settings-dialog .camera-appearance{margin:0!important;border:0!important;background:transparent!important;padding:0!important}.camera-settings-dialog .camera-appearance>summary{display:none}.camera-settings-dialog .camera-settings-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.camera-settings-dialog .camera-settings-row>label{display:grid;gap:5px;align-content:start}.camera-settings-dialog .camera-settings-row input,.camera-settings-dialog .camera-settings-row select{width:100%;min-width:0;box-sizing:border-box}
+      .visual-layout-name{flex-shrink:0;line-height:1.25;overflow:visible;text-overflow:clip}.menu-settings-panel{padding-bottom:14px}.menu-settings-panel>.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:12px;margin:0 0 12px}.menu-settings-panel>.row>label{display:grid;gap:5px;align-content:start;min-width:0}.menu-settings-panel>.row input,.menu-settings-panel>.row select{width:100%;box-sizing:border-box}.menu-settings-panel .icon-control{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:7px;align-items:center}.menu-settings-panel .icon-control .icon-picker{grid-column:1/-1;width:100%;min-width:0}.menu-settings-panel .menu-default-choice{display:flex;align-items:center;gap:8px;min-height:40px}.menu-settings-panel .menu-default-choice input{width:auto}.menu-settings-panel>[data-remove-menu]{margin-top:2px;border-color:#d98a9a;color:#a23b53;background:#fff7f8;font-weight:700}.menu-settings-panel>[data-remove-menu]:hover{background:#a23b53;color:#fff}.content-picker[open]{max-height:none;overflow:visible}.camera-choice{padding:5px 0;border-bottom:1px solid var(--builder-line)}
+      .camera-settings-modal{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:18px;background:rgba(11,18,32,.48)}.camera-settings-modal[hidden]{display:none}.camera-settings-dialog{width:min(680px,calc(100vw - 32px));max-height:min(90vh,720px);overflow:auto;padding:16px;background:var(--card-background-color,#fff);border:1px solid #d7dcef;border-radius:12px;box-shadow:0 18px 50px rgba(15,25,50,.28)}.camera-settings-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.camera-settings-dialog h3{margin:0;color:var(--primary-text-color,#1d2540);font-size:1.05rem}.camera-settings-close{min-width:34px!important;width:34px;height:34px;padding:0!important;border:1px solid #d7dcef;border-radius:7px;background:#fff;color:#5038ce;font-size:1.2rem;cursor:pointer}.camera-settings-dialog .camera-appearance{margin:0!important;border:0!important;background:transparent!important;padding:0!important}.camera-settings-dialog .camera-appearance>summary{display:none}.camera-settings-dialog .camera-settings-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.camera-settings-dialog .camera-settings-row>label{display:grid;gap:5px;align-content:start}.camera-settings-dialog .camera-settings-row input,.camera-settings-dialog .camera-settings-row select{width:100%;min-width:0;box-sizing:border-box}.camera-settings-dialog .icon-control{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px;align-items:center}.camera-settings-dialog .icon-picker[open]{position:relative;top:auto;right:auto;grid-column:1/-1;width:100%;max-width:none;box-sizing:border-box;margin-top:6px;box-shadow:none}.camera-settings-dialog .icon-picker[open] .icon-options{max-height:260px;overflow:auto}
       .content-picker>summary{width:100%;box-sizing:border-box;display:flex!important;justify-content:space-between!important}.camera-choice{display:flex;align-items:center;flex-wrap:wrap}.camera-choice>.camera{flex:1 1 auto;min-width:0}.camera-choice>.camera-appearance{display:block;width:30px;flex:0 0 30px;margin:0 0 0 8px!important;padding:0!important;border:0!important;border-radius:0!important;background:transparent!important}.camera-choice>.camera-appearance>summary{display:flex;justify-content:center;align-items:center;min-height:0;width:30px;height:28px;padding:0!important;border:0!important;background:transparent!important;color:var(--builder-muted);font-size:.78rem}.camera-choice>.camera-appearance>summary::after{content:"⌄";margin:0;font-size:1.15em}.camera-choice>.camera-appearance[open]>summary::after{transform:rotate(180deg)}.camera-choice>.camera-appearance[open]{display:block;width:100%;flex:1 0 100%;margin:6px 0 2px!important;padding:8px 10px!important;border:1px solid #e1e6f3!important;border-radius:10px!important;background:#f7f9fd!important}.camera-choice>.camera-appearance[open]>summary{display:flex;width:30px;margin-left:auto}
       @media(min-width:701px){.content-picker[open]:has(> .camera-choice){display:block}.content-picker[open]:has(> .camera-choice)>summary,.content-picker[open]:has(> .camera-choice)>.hint{display:block;width:100%}.content-picker[open]>.camera-choice{display:inline-block;vertical-align:top;width:calc(50% - 9px);margin-right:14px;min-width:0;box-sizing:border-box}.content-picker[open]>.camera-choice:nth-of-type(2n+1){margin-right:0}.content-picker[open]>.camera-choice>.camera-appearance[open]{margin:6px 0 2px}}
       @media(max-width:700px){.camera-visual-layout .visual-layout-grid,.native-visual-layout .visual-layout-grid{display:flex;flex-direction:column}.camera-visual-layout .visual-layout-item,.native-visual-layout .visual-layout-item{width:100%;min-height:105px}.camera-visual-layout .visual-layout-actions,.native-visual-layout .visual-layout-actions{flex-wrap:wrap}}
+      .menu-bar-item-settings-modal{box-sizing:border-box;min-height:0}
+      .menu-bar-item-settings-modal .camera-settings-dialog{width:min(620px,100%);max-height:calc(100dvh - 36px);min-height:0;padding:18px}
+      .menu-bar-item-settings-modal .menu-bar-item-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:12px 16px;margin:0}
+      .menu-bar-item-fields>label{display:grid;gap:5px;min-width:0;margin:0}
+      .menu-bar-item-fields input:not([hidden]),.menu-bar-item-fields select{margin:0;min-width:0;width:100%;box-sizing:border-box}
+      .menu-bar-item-fields input[type=color]:not([hidden]){width:52px;height:38px}
+      .menu-bar-item-fields .icon-control{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:6px;margin:0}
+      .menu-bar-item-fields .icon-picker>summary{white-space:nowrap}
+      .menu-bar-item-fields .icon-picker[open]{grid-column:1/-1;margin-top:0}
+      .menu-bar-item-fields .icon-field:has(.icon-picker[open]){grid-column:1/-1;grid-row:auto}
+      .menu-bar-item-fields .icon-picker[open] .icon-options{max-height:none;overflow:visible}
+      .menu-bar-item-settings-modal .menu-bar-item-fields+.row{margin:14px 0 0;padding-top:12px;border-top:1px solid var(--builder-line)}
+      .menu-bar-item-settings-modal [data-remove-menu-bar-item]{min-height:38px;padding:7px 12px;border:1px solid #eacbd2;border-radius:8px;background:#fff7f8;color:#a23b53;font:inherit;font-weight:700;cursor:pointer}
+      .menu-bar-item-settings-modal [data-remove-menu-bar-item]:hover{background:#fbe9ed}
+      @media(max-width:560px){.menu-bar-item-settings-modal{place-items:start center;padding:8px;overflow:auto}.menu-bar-item-settings-modal .menu-bar-item-fields{grid-template-columns:minmax(0,1fr)}.menu-bar-item-settings-modal .camera-settings-dialog{width:100%;max-height:calc(100dvh - 16px);overflow:auto;padding:14px}.menu-bar-item-settings-modal .icon-field,.menu-bar-item-settings-modal .icon-control{min-width:0;width:100%}.menu-bar-item-settings-modal .icon-control{grid-template-columns:34px minmax(0,1fr);align-items:start}.menu-settings-panel .icon-picker[open],.menu-bar-item-settings-modal .icon-picker[open]{position:fixed!important;display:block;inset:8px 8px auto 8px;grid-column:auto!important;width:auto!important;max-width:none!important;min-width:0;max-height:calc(100dvh - 16px);overflow:auto;box-sizing:border-box;margin:0;padding:10px;z-index:2000}.menu-settings-panel .icon-picker[open] .icon-options,.menu-bar-item-settings-modal .icon-picker[open] .icon-options{max-height:none;overflow:visible}}
       .menu-bar-preview-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:8px 0}
       .menu-bar-preview-tools>label{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0}
       .menu-bar-preview-tools>[data-preview-save-draft]{margin-inline-start:auto}
@@ -1390,7 +1465,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       <div class="section" id="echo-deployment"><h3>Echo Assignment and Deployment</h3><div class="save-explainer">Save Dash stores this named Dash in the library. Apply Dash to Echo saves it, creates or replaces the selected Echo dashboard, and attaches it to that device.</div><div class="hint">Your setups are saved in this builder and previewed here. Applying one creates its Echo dashboard; the previous dashboard made here for that Echo is removed after the new one is attached. The builder stays available for editing and preview.</div>
         <div class="deployment-layout"><div class="deployment-settings-panel"><h4>Device &amp; presentation</h4>
         <div class="row"><label for="echo-target">Echo Show</label><select id="echo-target" size="${Math.min(Math.max(targets.length + 1, 2), 5)}">${targets.length ? `<option value="">Select a device</option>${targets.map((target: any) => { const ready = target.canAttach && (!backendDashcastAvailable || target.hasServerService !== false); return `<option value="${target.key}" ${target.key === selectedTarget ? "selected" : ""}>${escapeHtml(target.label)}${ready ? "" : " — setup needed"}</option>`; }).join("")}` : `<option value="">No TECHO5 devices discovered</option>`}</select></div>
-        <div class="row"><label for="echo-mode">Presentation</label><select id="echo-mode"><option ${selectedMode === "Streamed" ? "selected" : ""}>Streamed</option><option ${selectedMode === "Drawn on the device" ? "selected" : ""}>Drawn on the device</option></select></div>
+        <div class="row"><label>Presentation</label><div class="fixed-setting" role="status">Streamed <span class="hint">(required for EchoShowDashBuilder)</span></div></div>
         <div class="row"><input id="echo-idle" type="checkbox" ${selectedIdle ? "checked" : ""}><label for="echo-idle">Dashboard when idle</label></div>${presentationControlMarkup}
         <div class="row"><label for="kiosk-mode">Kiosk on this Echo</label><select id="kiosk-mode"><option value="enabled" ${selectedKioskMode === "enabled" ? "selected" : ""}>Enabled</option><option value="disabled" ${selectedKioskMode === "disabled" ? "selected" : ""}>Disabled</option><option value="inherit" ${selectedKioskMode === "inherit" ? "selected" : ""}>Inherit</option></select></div><div class="hint">This setting is used only when applying this Dash to an Echo. It never changes the builder dashboard.</div></div><div class="dashcast-settings"><h4>DashCast connection</h4><div class="hint">DashCast server settings are managed centrally in <strong>Settings → Devices &amp; services → Echo Dash Builder</strong>. The server address and encrypted key are never edited or displayed in this Dash.</div>${backendDashcastAvailable ? `<div class="dashcast-backend-status" role="status">Central server profile available. Choose <strong>Streamed</strong> and save this Dash to use it.</div>` : `<div class="dashcast-backend-status" role="status">Central management is not loaded yet. Install or reload the Echo Dash Builder integration in Home Assistant, then reload this builder.</div>`}</div><div class="deployment-publish-panel"><h4>Readiness &amp; publish</h4><ul class="deployment-readiness">${readinessItems.map((item) => `<li class="${item.ok ? "ready" : "needs-attention"}">${item.ok ? "✓" : "!"} ${escapeHtml(item.label)}</li>`).join("")}</ul>
         <div class="row deployment-actions"><button id="save-profile" type="button" ${selectedProfileId ? "" : "disabled"}>Save Dash</button><button id="echo-create-dashboard" type="button" ${dependencyIssues.length ? 'aria-describedby="deployment-troubleshooting-title"' : ""} ${canApplyDash ? "" : "disabled"}>Apply Dash to Echo</button><div class="action-feedback hint" aria-live="polite"><span id="save-profile-status"></span><span id="echo-create-status"></span></div></div>
@@ -1403,7 +1478,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
     const menuBarCanvas = root.querySelector<HTMLElement & { setConfig?: (config: unknown) => void; hass?: unknown }>("#menu-bar-layout-canvas");
     if (menuBarCanvas?.setConfig) {
       menuBarCanvas.setConfig({
-        items: menuBarItems.map((item) => ({ ...item, layout: menuBarPositions[item.id] })),
+        items: menuBarItems.map((item) => ({ ...item, layout: { ...menuBarPositions[item.id], ...((item as any).layout || {}) } })),
         columns: menuBarColumns, rows: menuBarRows, layout_mode: "manual",
         content_overflow: menuBarLayout.overflow === "scroll" ? "scroll" : "fit",
         builder_controls: true, header_grid: true, cell_height: 46, max_item_height: MENU_BAR_MAX_ROWS, gap: 4,
@@ -1449,7 +1524,16 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
               : `[data-status-card="${CSS.escape(itemId.replace(/^status:/, ""))}"]`;
           const detail = root.querySelector<HTMLElement>(detailsSelector);
           const summaryText = detail?.querySelector('summary')?.textContent?.trim() || itemLabel;
-          modal.innerHTML = `<section class="camera-settings-dialog"><header><div><span class="eyebrow">MENU BAR ITEM</span><h3>${escapeHtml(summaryText)}</h3></div><button type="button" class="camera-settings-close" aria-label="Close settings">×</button></header><p class="hint">Edit this item in its full settings section, or remove it from the menu bar.</p><div class="row"><button type="button" data-open-item-settings>Open full settings</button><button type="button" class="danger-action" data-remove-menu-bar-item>${removeLabel}</button></div></section>`;
+          const layout = currentConfig.menu_bar_layout?.item_layouts?.[itemId] || {};
+          const sourceItem: any = itemKind === 'menu-heading' ? menuProfiles.find((entry) => `menu:${entry.id}` === itemId) : itemKind === 'menu-toggle' ? menuToggles.find((entry) => `toggle:${entry.id}` === itemId) : menuStatuses.find((entry) => `status:${entry.id}` === itemId);
+          const alignment = sourceItem?.icon_placement || layout.alignment || "left";
+          const fontSize = Number(layout.font_size) || 18;
+          const color = /^#[0-9a-f]{6}$/i.test(String(layout.color || "")) ? layout.color : "#f5f7fa";
+          const iconValue = String(sourceItem?.icon || "");
+          const iconEntity = String(sourceItem?.icon_entity || "");
+          const activeColor = String(layout.active_color || "");
+          const activeColorMode = /^#[0-9a-f]{6}$/i.test(activeColor) ? "custom" : "default";
+          modal.innerHTML = `<section class="camera-settings-dialog"><header><div><span class="eyebrow">MENU BAR ITEM</span><h3>${escapeHtml(summaryText)}</h3></div><button type="button" class="camera-settings-close" aria-label="Close settings">×</button></header><div class="row menu-bar-item-fields"><label>Label <input type="text" data-menu-bar-field="label" value="${escapeHtml(sourceItem?.label || itemLabel)}"></label><label class="icon-field">Icon <span class="icon-control"><span class="icon-preview" data-menu-bar-icon-preview>${iconValue ? `<ha-icon icon="${escapeHtml(iconValue)}"></ha-icon>` : "No icon"}</span><input type="text" data-menu-bar-field="icon" value="${escapeHtml(iconValue)}" placeholder="mdi:view-dashboard"><details class="icon-picker"><summary>Choose icon</summary><label>Icon follows state (optional)<input type="text" list="menu-bar-icon-state-entities" data-menu-bar-field="icon_entity" value="${escapeHtml(iconEntity)}" placeholder="Search by name or entity ID"></label><input type="search" data-menu-bar-icon-search placeholder="Search all Material Design icons"><div class="icon-options">${MENU_ICON_CHOICES.map(([value, label]) => iconChoiceMarkup(value, label)).join("")}</div><div class="icon-search-status hint"></div></details></span></label><label>Alignment <select data-menu-bar-field="alignment"><option value="left" ${alignment === "left" ? "selected" : ""}>Left</option><option value="center" ${alignment === "center" ? "selected" : ""}>Centre</option><option value="right" ${alignment === "right" ? "selected" : ""}>Right</option></select></label><label>Font size <select data-menu-bar-field="font_size"><option value="14" ${fontSize === 14 ? "selected" : ""}>14 px</option><option value="16" ${fontSize === 16 ? "selected" : ""}>16 px</option><option value="18" ${fontSize === 18 ? "selected" : ""}>18 px</option><option value="20" ${fontSize === 20 ? "selected" : ""}>20 px</option><option value="22" ${fontSize === 22 ? "selected" : ""}>22 px</option></select></label><label>Text colour <input type="color" data-menu-bar-field="color" value="${color}"></label><label>Active colour <select data-menu-bar-field="active_color_mode"><option value="default" ${activeColorMode === "default" ? "selected" : ""}>Default from System Setup</option><option value="custom" ${activeColorMode === "custom" ? "selected" : ""}>Select colour</option></select><input type="color" data-menu-bar-field="active_color" value="${/^#[0-9a-f]{6}$/i.test(activeColor) ? activeColor : "#03a9f4"}" ${activeColorMode === "default" ? "disabled hidden" : ""}></label></div><div class="row"><button type="button" class="danger-action" data-remove-menu-bar-item>${removeLabel}</button></div>${iconStateOptions("menu-bar-icon-state-entities")}</section>`;
           root.append(modal);
           const dialog = modal.querySelector<HTMLElement>('.camera-settings-dialog');
           const placeholder = detail && itemKind !== 'menu-heading' ? document.createComment('menu-bar-item-settings-placeholder') : null;
@@ -1457,15 +1541,74 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
           const close = () => { if (detail && placeholder) { placeholder.parentNode?.insertBefore(detail, placeholder.nextSibling); placeholder.remove(); } modal.remove(); };
           modal.querySelector('.camera-settings-close')?.addEventListener('click', close);
           modal.addEventListener('click', (click) => { if (click.target === modal) close(); });
-          modal.querySelector('[data-open-item-settings]')?.addEventListener('click', () => {
-            close();
+          const updateMenuBarIconPreview = (icon: string) => {
+            const preview = modal.querySelector<HTMLElement>("[data-menu-bar-icon-preview]");
+            if (preview) preview.innerHTML = icon ? `<ha-icon icon="${escapeHtml(icon)}"></ha-icon>` : "No icon";
+          };
+          const commitMenuBarIcon = (icon: string) => {
+            const input = modal.querySelector<HTMLInputElement>('[data-menu-bar-field="icon"]');
+            if (input) input.value = icon;
+            updateMenuBarIconPreview(icon);
+            const layoutCurrent = this.getCurrentConfig().menu_bar_layout || {};
             if (itemKind === 'menu-heading') {
-              const menuId = itemId.replace(/^menu:/, ''); this.selectedMenuId = menuId; this.rememberSelectedMenu(); this.activeWorkspacePage = 'menus'; this.render();
-              setTimeout(() => { const card = this.shadowRoot?.querySelector<HTMLElement>(`[data-menu-card="${CSS.escape(menuId)}"]`); if (card) { card.setAttribute('open', ''); card.scrollIntoView({ behavior: 'smooth', block: 'center' }); } }, 0);
+              const menuId = itemId.replace(/^menu:/, '');
+              this.emit({ menus: this.getCurrentConfig().menus.map((entry: any) => entry.id === menuId ? { ...entry, icon } : entry) }, true);
+            } else if (itemKind === 'menu-toggle') {
+              const toggleId = itemId.replace(/^toggle:/, '');
+              this.emit({ menu_toggles: (this.getCurrentConfig().menu_toggles || []).map((entry: any) => entry.id === toggleId ? { ...entry, icon } : entry) }, true);
             } else {
-              const card = root.querySelector<HTMLDetailsElement>(detailsSelector); if (card) { card.open = true; card.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+              const statusId = itemId.replace(/^status:/, '');
+              this.emit({ menu_statuses: (this.getCurrentConfig().menu_statuses || []).map((entry: any) => entry.id === statusId ? { ...entry, icon } : entry) }, true);
             }
+            this.emit({ menu_bar_layout: { ...layoutCurrent, item_layouts: { ...(layoutCurrent.item_layouts || {}), [itemId]: { ...(layoutCurrent.item_layouts?.[itemId] || {}), icon } } } }, true);
+          };
+          modal.querySelector<HTMLInputElement>('[data-menu-bar-field="icon"]')?.addEventListener('input', (event) => updateMenuBarIconPreview((event.target as HTMLInputElement).value.trim()));
+          modal.querySelector<HTMLElement>(".icon-picker")?.addEventListener("click", (event) => {
+            const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-menu-icon-choice]");
+            if (!button) return;
+            commitMenuBarIcon(button.dataset.menuIconChoice || "");
+            modal.querySelector<HTMLDetailsElement>(".icon-picker")?.removeAttribute("open");
           });
+          modal.querySelector<HTMLInputElement>("[data-menu-bar-icon-search]")?.addEventListener("input", async (event) => {
+            const input = event.target as HTMLInputElement;
+            const picker = input.closest<HTMLElement>(".icon-picker");
+            const options = picker?.querySelector<HTMLElement>(".icon-options");
+            const status = picker?.querySelector<HTMLElement>(".icon-search-status");
+            if (!options || !status) return;
+            const query = input.value.trim().toLowerCase();
+            const names = await this.loadMdiIconNames();
+            if (input.value.trim().toLowerCase() !== query) return;
+            const matches = (query ? names.filter((name) => name.includes(query)) : MENU_ICON_CHOICES.map(([value]) => value)).slice(0, 48);
+            options.innerHTML = matches.map((name) => iconChoiceMarkup(name, name.slice(4))).join("");
+            status.textContent = query ? `${matches.length} matching icons shown.` : "";
+            options.querySelectorAll<HTMLButtonElement>("[data-menu-icon-choice]").forEach((button) => button.addEventListener("click", () => {
+              commitMenuBarIcon(button.dataset.menuIconChoice || "");
+              picker?.removeAttribute("open");
+            }));
+          });
+          modal.querySelectorAll<HTMLElement>('[data-menu-bar-field]').forEach((field) => field.addEventListener('change', (event) => {
+            const key = field.dataset.menuBarField || ""; const value = (event.target as HTMLInputElement | HTMLSelectElement).value;
+            if (itemKind === 'menu-heading') {
+              const menuId = itemId.replace(/^menu:/, ''); const menus = this.getCurrentConfig().menus.map((entry: any) => entry.id === menuId ? { ...entry, ...(key === "label" ? { label: value } : key === "icon" ? { icon: value } : key === "alignment" ? { icon_placement: value } : {}) } : entry); this.emit({ menus }, true);
+            } else if (itemKind === 'menu-toggle') {
+              const id = itemId.replace(/^toggle:/, ''); const menu_toggles = (this.getCurrentConfig().menu_toggles || []).map((entry: any) => entry.id === id ? { ...entry, ...(key === "label" ? { label: value } : key === "icon" ? { icon: value } : key === "alignment" ? { icon_placement: value } : {}) } : entry); this.emit({ menu_toggles }, true);
+            } else {
+              const id = itemId.replace(/^status:/, ''); const menu_statuses = (this.getCurrentConfig().menu_statuses || []).map((entry: any) => entry.id === id ? { ...entry, ...(key === "label" ? { label: value } : key === "icon" ? { icon: value } : key === "alignment" ? { alignment: value } : {}) } : entry); this.emit({ menu_statuses }, true);
+            }
+            if (key === "icon_entity") {
+              const updateIconEntity = (entry: any) => ({ ...entry, icon_entity: value });
+              if (itemKind === 'menu-heading') { const id = itemId.replace(/^menu:/, ''); this.emit({ menus: this.getCurrentConfig().menus.map((entry: any) => entry.id === id ? updateIconEntity(entry) : entry) }, true); }
+              else if (itemKind === 'menu-toggle') { const id = itemId.replace(/^toggle:/, ''); this.emit({ menu_toggles: (this.getCurrentConfig().menu_toggles || []).map((entry: any) => entry.id === id ? updateIconEntity(entry) : entry) }, true); }
+              else { const id = itemId.replace(/^status:/, ''); this.emit({ menu_statuses: (this.getCurrentConfig().menu_statuses || []).map((entry: any) => entry.id === id ? updateIconEntity(entry) : entry) }, true); }
+            }
+            if (key === "active_color_mode" || key === "active_color") {
+              const layoutCurrent = this.getCurrentConfig().menu_bar_layout || {};
+              const item_layouts = { ...(layoutCurrent.item_layouts || {}), [itemId]: { ...(layoutCurrent.item_layouts?.[itemId] || {}), active_color: key === "active_color_mode" && value === "default" ? "" : key === "active_color" ? value : layoutCurrent.item_layouts?.[itemId]?.active_color || "" } };
+              this.emit({ menu_bar_layout: { ...layoutCurrent, item_layouts } }, true);
+              if (key === "active_color_mode") { const input = modal.querySelector<HTMLInputElement>('[data-menu-bar-field="active_color"]'); if (input) input.disabled = value !== "custom"; }
+            }
+            if (["font_size", "color", "alignment"].includes(key)) { const layoutCurrent = this.getCurrentConfig().menu_bar_layout || {}; const item_layouts = { ...(layoutCurrent.item_layouts || {}), [itemId]: { ...(layoutCurrent.item_layouts?.[itemId] || {}), ...(key === "font_size" ? { font_size: Number(value) } : key === "color" ? { color: value } : { alignment: value }) } }; this.emit({ menu_bar_layout: { ...layoutCurrent, item_layouts } }, true); }
+          }));
           modal.querySelector('[data-remove-menu-bar-item]')?.addEventListener('click', async () => {
             if (await openBuilderDialog({ title: `Remove “${itemLabel}” from the menu bar?`, message: 'This removes the item from this Dash configuration. It does not delete the underlying menu or sensor.', kind: 'confirm', confirmLabel: 'Remove item' }) !== true) return;
             const next = itemKind === 'menu-heading'
@@ -1484,6 +1627,10 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
         openMenuBarItemModal(String(id), kind);
       });
     }
+    root.querySelectorAll<HTMLSelectElement>("[data-menu-bar-columns]").forEach((select) => select.querySelectorAll<HTMLOptionElement>("option").forEach((option) => {
+      const value = Number(option.value);
+      if (Number.isFinite(value) && value > 0) option.textContent = `${value} ${value === 1 ? "column" : "columns"}`;
+    }));
     root.querySelectorAll<HTMLSelectElement>("[data-menu-bar-columns], [data-menu-bar-rows], [data-menu-bar-overflow]").forEach((select) => select.addEventListener("change", () => {
       const current = this.getCurrentConfig().menu_bar_layout || {};
       const next: EchoMenuBarLayout = { ...current };
@@ -1561,11 +1708,30 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
     // image containment, labels, detection presentation and native tile sizing
     // come from the same component used by the generated dashboard.
     let previewGeneration = 0;
+    const previewSettingsStyle = document.createElement("style");
+    previewSettingsStyle.textContent = `
+      .phone-preview-tile-settings { display:none }
+      @media (max-width:601px) {
+        .phone-preview-tile-settings { display:block; margin:12px 0 }
+        .phone-preview-tile-settings > summary { display:flex; align-items:center; min-height:44px; cursor:pointer }
+        .phone-preview-tile-settings > summary::after { content:"+"; margin-left:auto }
+        .phone-preview-tile-settings[open] > summary::after { content:"−" }
+        .phone-preview-tile-settings button {
+          display:block; inline-size:100%; min-height:44px; margin-bottom:4px;
+          text-align:start; white-space:normal; overflow-wrap:anywhere
+        }
+        .camera-settings-modal label:has(:is([data-camera-tile-width], [data-camera-tile-height], [data-canvas-width], [data-canvas-height])),
+        .canvas-tile-settings-modal .row:has([data-canvas-move]),
+        .canvas-tile-settings-modal .row:has([data-canvas-width]) { display:none }
+      }
+    `;
+    if (previewPanel) root.append(previewSettingsStyle);
     const mountRuntimePreview = async (menu: EchoMenuConfig | undefined) => {
       const generation = ++previewGeneration;
       const runtimePreview = menuSection?.querySelector<HTMLElement>("[data-menu-preview]");
       const runtimeHost = runtimePreview?.querySelector<HTMLElement>(".echo-preview-content");
       const runtimeScreen = runtimePreview?.querySelector<HTMLElement>(".echo-preview-screen");
+      runtimePreview?.querySelector(".phone-preview-tile-settings")?.remove();
       const runtimeCameras = orderedMenuCameras(menu).map((id) => { const camera = cameras.find((item) => item.entityId === id); return camera ? { entity: camera.entityId, label: camera.label, span: this.config.camera_spans?.[id], height: this.config.camera_heights?.[id], position: this.config.camera_positions?.[id], fit: this.config.camera_overlays?.[id]?.fit || 'adaptive', zoom: this.config.camera_overlays?.[id]?.zoom || 100, name_overlay: this.config.camera_overlays?.[id], refresh_interval: this.config.camera_refresh_intervals?.[id] || this.config.camera_refresh_interval || 3000, detections: this.config.camera_detections?.[id] || [] } : null; }).filter(Boolean);
       const runtimeRows = Math.max(0, Math.min(MAX_CONTENT_GRID_ROWS, Number(menu?.rows) || Number(runtimePreview?.querySelector<HTMLSelectElement>("[data-preview-rows]")?.value) || 0));
       if (!runtimeHost || !runtimeScreen) return;
@@ -1656,6 +1822,26 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
         card.setConfig(canvasConfig);
         card.hass = this._hass;
         runtimeContent.append(card);
+        if (canvasConfig.items.length) {
+          const settings = document.createElement("details");
+          settings.className = "phone-preview-tile-settings";
+          const summary = document.createElement("summary");
+          summary.textContent = "Tile settings";
+          settings.append(summary);
+          for (const item of canvasConfig.items) {
+            const label = String(item.camera?.label || item.light?.label || item.sensor?.label
+              || cardLibrary.find((entry) => entry.id === item.card?.id)?.name || item.id);
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = label;
+            button.setAttribute("aria-label", `Open ${label} settings`);
+            button.addEventListener("click", () => runtimeHost.dispatchEvent(new CustomEvent(
+              "echo-builder-canvas-settings", { detail: { id: item.id, kind: item.kind } },
+            )));
+            settings.append(button);
+          }
+          runtimeScreen.after(settings);
+        }
       }
       if (!runtimeHost.dataset.builderCanvasLayout) {
         runtimeHost.dataset.builderCanvasLayout = '1';
@@ -1823,6 +2009,8 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
               dialog.append(heading, details); modal.append(dialog); root.append(modal); details.open = true;
               const close = () => { placeholder.parentNode?.insertBefore(details, placeholder.nextSibling); placeholder.remove(); modal.remove(); };
               heading.querySelector('.camera-settings-close')?.addEventListener('click', close);
+              // Keep the modal open while changing Show name so the user can
+              // verify the camera-specific state before moving to another tile.
               heading.querySelector<HTMLButtonElement>('[data-remove-camera-from-menu]')?.addEventListener('click', async () => {
                 if (await openBuilderDialog({ title: `Remove “${entity}” from this menu?`, message: 'This removes the camera tile from the selected menu. It does not delete the Home Assistant camera.', kind: 'confirm', confirmLabel: 'Remove camera' }) !== true) return;
                 const menus = this.getCurrentConfig().menus.map((menu: any) => menu.id === this.selectedMenuId ? { ...menu, cameras: (menu.cameras || []).filter((value: string) => value !== entity), canvas_order: (menu.canvas_order || []).filter((value: string) => value !== `camera:${entity}`), canvas_layouts: Object.fromEntries(Object.entries(menu.canvas_layouts || {}).filter(([key]) => key !== `camera:${entity}`)) } : menu);
@@ -1839,7 +2027,8 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
     const runtimeContentPlaceholder = (host: HTMLElement, node: HTMLElement) => { host.append(node); };
     queueMicrotask(() => void mountRuntimePreview(selectedMenu));
     function scalePreviewScreens(scope: ParentNode = root) { scope.querySelectorAll<HTMLElement>(".echo-preview-screen").forEach((screen) => {
-      const scale = Math.min(1, Math.max(.2, screen.clientWidth / 1280));
+      const virtualWidth = screen.dataset.previewPreset === "show5" ? PREVIEW_PRESETS.show5.width : PREVIEW_WIDTH;
+      const scale = Math.min(1, Math.max(.2, screen.clientWidth / virtualWidth));
       screen.style.setProperty("--preview-scale", String(scale));
       const virtual = Number(screen.dataset.virtualTileHeight || 0);
       const tiles = screen.querySelector<HTMLElement>(".echo-preview-tiles");
@@ -1857,6 +2046,16 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
     const selectedMenuCard = menuEditor?.querySelector<HTMLDetailsElement>(`[data-menu-card="${CSS.escape(this.selectedMenuId)}"]`);
     const menuHeading = menuSection?.querySelector("h3");
     if (menuHeading) menuHeading.textContent = `Menus & Content (${menuProfiles.length})`;
+    const systemSetup = root.querySelector<HTMLElement>("#system-setup");
+    if (systemSetup && !systemSetup.querySelector("[data-menu-bar-active-color]")) {
+      const defaults = document.createElement("div");
+      defaults.className = "system-setup-card menu-bar-defaults";
+      defaults.innerHTML = `<h4>Menu bar defaults</h4><div class="row"><label>Active menu button colour <input type="color" data-menu-bar-active-color value="${escapeHtml(/^#[0-9a-f]{6}$/i.test(this.config.menu_bar_active_color || "") ? this.config.menu_bar_active_color : "#03a9f4")}"></label></div><p class="hint">Used when the current menu is highlighted in the menu bar. Individual item styling is available from each menu-bar item’s cog.</p>`;
+      systemSetup.insertBefore(defaults, systemSetup.firstElementChild?.nextElementSibling || null);
+      defaults.querySelector<HTMLInputElement>("[data-menu-bar-active-color]")?.addEventListener("change", (event) => {
+        this.emit({ menu_bar_active_color: (event.target as HTMLInputElement).value }, true);
+      });
+    }
     const deploymentHeading = root.querySelector<HTMLElement>("#echo-deployment h3");
     if (deploymentHeading) deploymentHeading.textContent = "Deployment";
     root.querySelector<HTMLElement>(".deployment-publish-panel")?.insertAdjacentHTML("beforebegin", `<aside class="deployment-preview-panel deployment-context-panel"><div class="panel-heading"><div><span class="eyebrow">DEPLOYMENT CONTEXT</span><h4>${escapeHtml(activeTarget?.label || "No Echo selected")}</h4></div></div><dl class="deployment-context-list"><div><dt>Saved Dash</dt><dd>${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "None selected")}</dd></div><div><dt>Presentation</dt><dd>${escapeHtml(selectedMode)}</dd></div><div><dt>Applied dashboard</dt><dd>${managedPreview ? "Available" : "Not applied yet"}</dd></div></dl>${managedPreview ? `<button type="button" id="open-applied-preview" data-dashboard-path="/${escapeHtml(managedPreview.url_path)}/home">Open applied dashboard</button>` : `<p class="hint">Apply this Dash to create or replace the managed Echo dashboard.</p>`}</aside>`);
@@ -1874,7 +2073,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
     const overview = root.querySelector<HTMLElement>("#quick-start");
     if (overview && !overview.querySelector(".overview-cards")) {
       overview.insertAdjacentHTML("afterbegin", `<div class="overview-cards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:8px 0 14px"><div class="overview-card" style="padding:10px;border:1px solid var(--builder-line);border-radius:8px"><span>Dash</span><strong style="display:block;margin-top:4px">${escapeHtml(savedProfiles.find((profile: any) => profile.id === selectedProfileId)?.name || "Not selected")}</strong></div><div class="overview-card" style="padding:10px;border:1px solid var(--builder-line);border-radius:8px"><span>Echo target</span><strong style="display:block;margin-top:4px">${escapeHtml(activeTarget?.label || "Not selected")}</strong></div><div class="overview-card" style="padding:10px;border:1px solid var(--builder-line);border-radius:8px"><span>Menus</span><strong style="display:block;margin-top:4px">${menuProfiles.length}</strong></div><div class="overview-card" style="padding:10px;border:1px solid var(--builder-line);border-radius:8px"><span>Controls &amp; status</span><strong style="display:block;margin-top:4px">${menuToggles.length + menuStatuses.length}</strong></div><div class="overview-card" style="padding:10px;border:1px solid var(--builder-line);border-radius:8px"><span>Deployment</span><strong style="display:block;margin-top:4px">${selectedProfileId && selectedTarget && !dependencyIssues.length ? "Ready" : "Needs setup"}</strong></div></div>`);
-      overview.insertAdjacentHTML("beforeend", `<div class="overview-panels"><div class="overview-panel"><div class="overview-panel-heading"><h4>Dashboard structure</h4><button type="button" data-section-target="menus">Edit menus</button></div>${menuProfiles.length ? `<ul>${menuProfiles.map((menu, index) => `<li><span>${index + 1}. ${escapeHtml(menu.label)}</span><small>${menu.action === "navigate" ? "Navigation" : `${(menu.cameras?.length || 0) + (menu.lights?.length || 0) + (menu.temperatures?.length || 0) + (menu.lovelace_card_ids?.length || 0)} tiles`}</small></li>`).join("")}</ul>` : `<p class="hint">No menus configured yet.</p>`}</div><div class="overview-panel"><div class="overview-panel-heading"><h4>Controls &amp; status</h4><button type="button" data-section-target="controls">Manage</button></div><ul><li><span>Menu-bar toggles</span><small>${menuToggles.length}</small></li><li><span>Status displays</span><small>${menuStatuses.length}</small></li></ul></div></div>`);
+      overview.insertAdjacentHTML("beforeend", `<div class="overview-panels"><div class="overview-panel"><div class="overview-panel-heading"><h4>Dashboard structure</h4><button type="button" data-section-target="menus">Edit menus</button></div>${menuProfiles.length ? `<ul>${menuProfiles.map((menu, index) => `<li><span>${index + 1}. ${escapeHtml(menu.label)}</span><small>${menu.action === "navigate" ? "Navigation" : tileCountLabel((menu.cameras?.length || 0) + (menu.lights?.length || 0) + (menu.temperatures?.length || 0) + (menu.lovelace_card_ids?.length || 0))}</small></li>`).join("")}</ul>` : `<p class="hint">No menus configured yet.</p>`}</div><div class="overview-panel"><div class="overview-panel-heading"><h4>Controls &amp; status</h4><button type="button" data-section-target="controls">Manage</button></div><ul><li><span>Menu-bar toggles</span><small>${menuToggles.length}</small></li><li><span>Status displays</span><small>${menuStatuses.length}</small></li></ul></div></div>`);
       overview.querySelectorAll<HTMLElement>(".overview-cards, .overview-card, .overview-card strong").forEach((item) => item.removeAttribute("style"));
       overview.insertAdjacentHTML("afterbegin", `<div class="overview-hero"><div><span class="eyebrow">OVERVIEW</span><h2>${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "Build your Echo dashboard")}</h2><p>${escapeHtml(activeTarget?.label || "No Echo selected")} · ${menuProfiles.length} menus · ${menuToggles.length + menuStatuses.length} controls and status displays</p></div><span class="hero-state ${selectedProfileId && selectedTarget && !dependencyIssues.length ? "ready" : "draft"}">${selectedProfileId && selectedTarget && !dependencyIssues.length ? "Ready to apply" : "Setup in progress"}</span></div>`);
       const quickSteps = overview.querySelector<HTMLElement>(".quick-steps");
@@ -1889,7 +2088,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       main.className = "overview-main";
       while (overview.firstChild) main.appendChild(overview.firstChild);
       overview.appendChild(main);
-      overview.insertAdjacentHTML("beforeend", `<aside class="overview-rail"><div class="rail-card"><div class="panel-heading"><div><span class="eyebrow">DEVICE</span><h4>Device &amp; presentation</h4></div></div><dl><div><dt>Echo assignment</dt><dd>${escapeHtml(activeTarget?.label || "No device selected")}</dd></div><div><dt>Presentation</dt><dd>${escapeHtml(selectedMode)}</dd></div><div><dt>Kiosk mode</dt><dd>${escapeHtml(selectedKioskMode)}</dd></div></dl><button type="button" data-section-target="deployment">Configure device →</button></div><div class="rail-card"><div class="panel-heading"><div><span class="eyebrow">PUBLISH</span><h4>Publish status</h4></div></div><div class="rail-status ${selectedProfileId && selectedTarget && !dependencyIssues.length ? "ready" : "draft"}">${selectedProfileId && selectedTarget && !dependencyIssues.length ? "Ready to apply" : "Needs setup"}</div><p>${selectedProfileId && selectedTarget ? "Your saved Dash can be applied to the selected Echo." : "Choose a Dash and Echo to prepare a deployment."}</p><button type="button" data-section-target="deployment">Review deployment →</button></div></aside>`);
+      overview.insertAdjacentHTML("beforeend", `<aside class="overview-rail"><div class="rail-card"><div class="panel-heading"><div><span class="eyebrow">DEVICE</span><h4>Device &amp; presentation</h4></div></div><dl><div><dt>Echo assignment</dt><dd>${escapeHtml(activeTarget?.label || "No device selected")}</dd></div><div><dt>Presentation</dt><dd>${escapeHtml(selectedMode)}</dd></div><div><dt>Kiosk mode</dt><dd>${escapeHtml(selectedKioskMode)}</dd></div></dl><button type="button" data-section-target="deployment">Configure device →</button></div><div class="rail-card"><div class="panel-heading"><div><span class="eyebrow">PUBLISH</span><h4>Publish status</h4></div></div><div class="rail-status ${selectedProfileId && selectedTarget && !dependencyIssues.length ? "ready" : "draft"}">${selectedProfileId && selectedTarget && !dependencyIssues.length ? "Ready to apply" : "Needs setup"}</div><p>${!selectedProfileId || !selectedTarget ? "Choose a Dash and Echo to prepare a deployment." : dependencyIssues.length ? "Resolve the missing card references before applying this Dash." : "Your saved Dash can be applied to the selected Echo."}</p><button type="button" data-section-target="deployment">Review deployment →</button></div></aside>`);
     }
     root.querySelector<HTMLElement>("#setup-library h3")?.insertAdjacentHTML("afterend", `<div class="dash-library-grid">${savedProfiles.map((profile) => `<button type="button" data-profile-tile="${escapeHtml(profile.id)}" class="dash-library-tile ${profile.id === selectedProfileId ? "current" : ""}"><span class="dash-tile-icon">▣</span><strong>${escapeHtml(profile.name)}</strong>${profile.id === selectedProfileId ? `<small>Current</small>` : ""}</button>`).join("")}<button type="button" id="new-dash-tile" class="dash-library-tile add-tile"><span>＋</span><strong>New Dash</strong></button></div>`);
     root.querySelectorAll<HTMLDetailsElement>("[data-menu-card]").forEach((card) => card.addEventListener("toggle", () => {
@@ -2243,8 +2442,34 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
     // Text fields commit on change (blur/Enter), not every keystroke.  Emitting
     // config-changed while typing makes Home Assistant recreate this editor and
     // returns its scroll position to the top.
-    root.querySelectorAll<HTMLInputElement>("[data-overlay-show]").forEach((input) => input.addEventListener("change", () => this.emitCurrentConfig()));
-    root.querySelectorAll<HTMLSelectElement>("[data-menu-order], [data-menu-action], [data-menu-destination], [data-menu-source], [data-menu-icon-placement], [data-menu-content-overflow], [data-menu-columns], [data-menu-rows], [data-preview-content-overflow], [data-preview-columns], [data-preview-rows], [data-preview-layout-mode], [data-order], [data-overlay-h], [data-overlay-v], [data-span], [data-camera-fit], [data-camera-refresh], #camera-refresh-default, #kiosk-mode").forEach((input) => input.addEventListener("change", () => { const changedColumns = input.matches("[data-preview-columns]") ? Math.max(0, Math.min(6, Number(input.value) || 0)) : undefined; const changedRows = input.matches("[data-preview-rows]") ? Math.max(0, Math.min(MAX_CONTENT_GRID_ROWS, Number(input.value) || 0)) : undefined; this.emitCurrentConfig(); if (input.matches("[data-camera-fit], [data-menu-columns], [data-menu-rows], [data-menu-content-overflow], [data-preview-columns], [data-preview-rows], [data-preview-content-overflow], [data-preview-layout-mode]")) { const current = this.getCurrentConfig().menus.find((menu: EchoMenuConfig) => menu.id === this.selectedMenuId); if (current) { if (changedColumns !== undefined) current.columns = changedColumns || undefined; if (changedRows !== undefined) current.rows = changedRows || undefined; void mountRuntimePreview(current); } } }));
+    // Camera label visibility is committed by the per-camera overlay handler
+    // below. Do not also commit the whole form here: the duplicate listener
+    // can race the per-camera update and restore another camera's checkbox.
+    const refreshPreviewDevicePreset = (input: HTMLSelectElement) => {
+      const next = input.value as PreviewPreset;
+      if (next !== "all" && next !== "show8" && next !== "show5") return;
+      this.previewPreset = next;
+      // This is a transient reference-device choice; do not emit or persist it.
+      // Replace only the preview markup so each successive selection updates
+      // the same workspace instead of relying on a full editor redraw.
+      const preview = menuSection?.querySelector<HTMLElement>("[data-menu-preview]");
+      const current = this.getCurrentConfig().menus.find((menu: EchoMenuConfig) => menu.id === this.selectedMenuId);
+      if (preview) {
+        preview.innerHTML = menuPreviewMarkup(current);
+        extendPreviewColumnOptions(preview);
+        // Rebind the newly-rendered selector. Replacing the preview markup
+        // also replaces the select element, so a one-time listener would make
+        // only the first preset change work.
+        bindPreviewDevicePreset(preview);
+        void mountRuntimePreview(current);
+        scalePreviewScreens(preview);
+      }
+    };
+    const bindPreviewDevicePreset = (scope: ParentNode) => scope.querySelectorAll<HTMLSelectElement>("[data-preview-device-preset]").forEach((input) => input.addEventListener("change", () => refreshPreviewDevicePreset(input)));
+    bindPreviewDevicePreset(root);
+    root.querySelectorAll<HTMLInputElement>("[data-menu-default]").forEach((input) => input.addEventListener("change", () => { const menus = readMenuProfiles(); const menuId = input.closest<HTMLElement>("[data-menu-card]")?.dataset.menuCard || ""; const default_menu_id = input.checked ? menuId : (menus[0]?.id || ""); this.emit({ menus, default_menu_id }, true); }));
+    root.querySelectorAll<HTMLSelectElement>("[data-menu-order]").forEach((input) => input.addEventListener("change", () => { const menus = readMenuProfiles(); const menuId = input.closest<HTMLElement>("[data-menu-card]")?.dataset.menuCard || ""; const from = menus.findIndex((menu) => menu.id === menuId); const to = Math.max(0, Math.min(menus.length - 1, Number(input.value) - 1)); if (from < 0 || from === to) return; const [moved] = menus.splice(from, 1); menus.splice(to, 0, moved); this.emit({ menus }, true); }));
+    root.querySelectorAll<HTMLSelectElement>("[data-menu-action], [data-menu-destination], [data-menu-source], [data-menu-icon-placement], [data-menu-content-overflow], [data-menu-columns], [data-menu-rows], [data-preview-content-overflow], [data-preview-columns], [data-preview-rows], [data-preview-layout-mode], [data-order], [data-overlay-h], [data-overlay-v], [data-span], [data-camera-fit], [data-camera-refresh], #camera-refresh-default, #kiosk-mode").forEach((input) => input.addEventListener("change", () => { const changedColumns = input.matches("[data-preview-columns]") ? Math.max(0, Math.min(10, Number(input.value) || 0)) : undefined; const changedRows = input.matches("[data-preview-rows]") ? Math.max(0, Math.min(MAX_CONTENT_GRID_ROWS, Number(input.value) || 0)) : undefined; this.emitCurrentConfig(); if (input.matches("[data-camera-fit], [data-menu-columns], [data-menu-rows], [data-menu-content-overflow], [data-preview-columns], [data-preview-rows], [data-preview-content-overflow], [data-preview-layout-mode]")) { const current = this.getCurrentConfig().menus.find((menu: EchoMenuConfig) => menu.id === this.selectedMenuId); if (current) { if (changedColumns !== undefined) current.columns = changedColumns || undefined; if (changedRows !== undefined) current.rows = changedRows || undefined; void mountRuntimePreview(current); } } }));
     root.querySelectorAll<HTMLSelectElement>("[data-preview-content-overflow]").forEach((input) => input.addEventListener("change", () => {
       const rows = input.closest<HTMLElement>("[data-preview-settings]")?.querySelector<HTMLSelectElement>("[data-preview-rows]");
       const warning = input.closest<HTMLElement>("[data-preview-settings]")?.querySelector<HTMLElement>(".preview-row-warning");
@@ -2724,8 +2949,9 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       } catch (error) { if (status) status.textContent = `Could not sync the card library: ${String(error)}`; }
     });
     root.querySelectorAll<HTMLButtonElement>("[data-remove-menu]").forEach((button) => button.addEventListener("click", () => {
-      const next = readMenuProfiles().filter((menu) => menu.id !== button.closest<HTMLElement>("[data-menu-card]")?.dataset.menuCard);
-      if (next.length) { this.selectedMenuId = next[0].id; this.emit({ menus: next }, true); }
+      const removedId = button.closest<HTMLElement>("[data-menu-card]")?.dataset.menuCard;
+      const next = readMenuProfiles().filter((menu) => menu.id !== removedId);
+      if (next.length) { this.selectedMenuId = next[0].id; const default_menu_id = this.config.default_menu_id === removedId ? next[0].id : this.config.default_menu_id || next[0].id; this.emit({ menus: next, default_menu_id }, true); }
     }));
     root.querySelector<HTMLButtonElement>("#add-menu")?.addEventListener("click", () => {
       const next = readMenuProfiles();
@@ -2733,7 +2959,17 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       while (next.some((menu) => menu.id === `menu-${index}`)) index += 1;
       next.push({ id: `menu-${index}`, label: `Menu ${index}`, icon: "mdi:view-dashboard", cameras: [], lights: [], temperatures: [], action: "view", destination: "" });
       this.selectedMenuId = `menu-${index}`;
-      this.emit({ menus: next }, true);
+      EchoShowEditor.openMenuCards[`menu-${index}`] = true;
+      this.emit({ menus: next, default_menu_id: this.config.default_menu_id || next[0]?.id }, true);
+      // The new menu is selected immediately; keep its settings visible even
+      // if the render cycle captured the previously open menu first.
+      setTimeout(() => {
+        const card = this.shadowRoot?.querySelector<HTMLDetailsElement>(`[data-menu-card="${CSS.escape(`menu-${index}`)}"]`);
+        if (card) {
+          card.open = true;
+          EchoShowEditor.openMenuCards[`menu-${index}`] = true;
+        }
+      }, 0);
     });
     const readMenuToggles = () => normaliseMenuToggles(this.getCurrentConfig().menu_toggles);
     const readMenuStatuses = () => this.getCurrentConfig().menu_statuses || [];
@@ -2843,11 +3079,26 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
     root.querySelectorAll<HTMLSelectElement>("[data-toggle-state], [data-toggle-icon-placement], [data-toggle-on-target], [data-toggle-off-target]").forEach((input) => input.addEventListener("change", () => this.emit({ menu_toggles: readMenuToggles() }, false)));
     root.querySelectorAll<HTMLSelectElement>("[data-toggle-type]").forEach((input) => input.addEventListener("change", () => this.emit({ menu_toggles: readMenuToggles() }, true)));
     const updateOverlay = (entity: string) => {
-      const next = { ...(this.config.camera_overlays || {}) };
+      const currentConfig = this.getCurrentConfig();
+      const next = { ...(currentConfig.camera_overlays || {}) };
+      const previous = { ...(next[entity] || {}) };
       const show = root.querySelector<HTMLInputElement>(`[data-overlay-show="${entity}"]`)?.checked !== false;
-      next[entity] = { show, horizontal: root.querySelector<HTMLSelectElement>(`[data-overlay-h="${entity}"]`)?.value || "left", vertical: root.querySelector<HTMLSelectElement>(`[data-overlay-v="${entity}"]`)?.value || "bottom", fit: root.querySelector<HTMLSelectElement>(`[data-camera-fit="${entity}"]`)?.value || "adaptive" };
+      next[entity] = { ...previous, show, horizontal: root.querySelector<HTMLSelectElement>(`[data-overlay-h="${entity}"]`)?.value || previous.horizontal || "left", vertical: root.querySelector<HTMLSelectElement>(`[data-overlay-v="${entity}"]`)?.value || previous.vertical || "bottom", fit: root.querySelector<HTMLSelectElement>(`[data-camera-fit="${entity}"]`)?.value || previous.fit || "adaptive" };
       root.querySelectorAll<HTMLElement>(`[data-overlay-h="${entity}"], [data-overlay-v="${entity}"]`).forEach((select) => select.closest(".overlay-position")?.classList.toggle("overlay-position-hidden", !show));
-      this.emit({ camera_overlays: next }, true);
+      // Commit the per-camera change without rebuilding the editor. A full
+      // render would destroy the open settings modal before the user can
+      // verify the toggle or edit the next camera.
+      this.emit({ camera_overlays: next }, false);
+      const previewTile = root.querySelector<HTMLElement>(`[data-camera-tile="${CSS.escape(entity)}"]`);
+      if (previewTile) {
+        let label = previewTile.querySelector<HTMLElement>("b");
+        if (show && !label) {
+          label = document.createElement("b");
+          label.textContent = cameras.find((camera) => camera.entityId === entity)?.label || entity;
+          previewTile.prepend(label);
+        }
+        if (label) label.hidden = !show;
+      }
     };
     root.querySelectorAll<HTMLInputElement>("[data-overlay-show]").forEach((input) => input.addEventListener("change", () => updateOverlay(input.dataset.overlayShow || "")));
     root.querySelectorAll<HTMLSelectElement>("[data-overlay-h], [data-overlay-v]").forEach((input) => input.addEventListener("change", () => updateOverlay((input.dataset.overlayH || input.dataset.overlayV || ""))));
@@ -3034,7 +3285,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       this.deploymentError = "";
       this.emit({
         echo_target: key,
-        echo_mode: target ? String(this._hass?.states[target.dashboard]?.state || "Streamed") : "Streamed",
+        echo_mode: "Streamed",
         echo_dashboard_when_idle: Boolean(target && this._hass?.states[target.idle]?.state === "on"),
       });
     });
@@ -3062,7 +3313,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       try {
         const dashboard = this.standardDashboards.find((item) => item.title === title);
         if (!dashboard?.url_path) throw new Error(`The selected dashboard “${title}” no longer exists.`);
-        const mode = root.querySelector<HTMLSelectElement>("#echo-mode")?.value || "Streamed";
+        const mode = "Streamed";
         const idle = root.querySelector<HTMLInputElement>("#echo-idle")?.checked || false;
         await this._hass?.callService?.("select", "select_option", { entity_id: target.dashboard, option: mode });
         await this._hass?.callService?.("switch", idle ? "turn_on" : "turn_off", { entity_id: target.idle });
@@ -3189,11 +3440,11 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
           camera_detections: currentConfig.camera_detections,
           echo_target: target.key,
           echo_dashboard: title,
-          echo_mode: currentConfig.echo_mode || "Streamed",
+          echo_mode: "Streamed",
           echo_dashboard_when_idle: currentConfig.echo_dashboard_when_idle,
         };
         await this.callWS({ type: "lovelace/config/save", url_path: urlPath, config: { strategy: strategyConfig } });
-        const mode = root.querySelector<HTMLSelectElement>("#echo-mode")?.value || "Streamed";
+        const mode = "Streamed";
         const idle = root.querySelector<HTMLInputElement>("#echo-idle")?.checked || false;
         if (!this._hass?.callService) throw new Error("Home Assistant device controls are unavailable.");
         await this._hass.callService("select", "select_option", { entity_id: target.dashboard, option: mode });
@@ -3281,7 +3532,6 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
         if (currentButton === button) button.disabled = !canApplyDash;
       }
     });
-    root.querySelector<HTMLSelectElement>("#echo-mode")?.addEventListener("change", (event) => this.emit({ echo_mode: (event.target as HTMLSelectElement).value }));
     root.querySelector<HTMLInputElement>("#dashcast-enabled")?.addEventListener("change", (event) => this.emit({ dashcast_enabled: (event.target as HTMLInputElement).checked }, false));
     root.querySelector<HTMLInputElement>("#dashcast-url")?.addEventListener("change", (event) => {
       const address = (event.target as HTMLInputElement).value.trim().replace(/^https?:\/\//i, "");

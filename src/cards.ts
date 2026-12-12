@@ -1,9 +1,10 @@
 import { MAX_CONTENT_GRID_ROWS, tileRowSpan } from "./grid-size";
 import { MENU_BAR_MAX_COLUMNS, menuBarGrid } from "./menu-bar-grid";
 
-import { echoCallDevices } from "./echo-call";
+import { echoCallAvailability, echoCallDevices, matchesEchoCallNode } from "./echo-call";
 
-type Hass = { services?: Record<string, Record<string, unknown>>; states: Record<string, any>; hassUrl?: string; callWS?: (msg: any) => Promise<any>; callService?: (domain: string, service: string, data: Record<string, unknown>) => Promise<unknown> };
+type HassCallEvent = { data?: { kind?: string; direction?: string; device?: string; peer?: string; event?: string; reason?: string } };
+type Hass = { services?: Record<string, Record<string, unknown>>; states: Record<string, any>; hassUrl?: string; callWS?: (msg: any) => Promise<any>; callService?: (domain: string, service: string, data: Record<string, unknown>) => Promise<unknown>; connection?: { subscribeEvents?: (callback: (event: HassCallEvent) => void, type: string) => Promise<() => void> } };
 
 const styles = `:host{display:block;color:var(--primary-text-color,#fff);font-family:var(--paper-font-body1_-_font-family,Arial,sans-serif)}*{box-sizing:border-box}.menu-bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,1.25fr) minmax(0,1fr);gap:6px;align-items:stretch;max-width:100%;margin:0 auto 4px;padding:0 4px}.menu,.toggle-group{display:flex;gap:6px;min-width:0}.menu{display:grid;grid-template-columns:repeat(var(--menu-count,1),minmax(0,1fr));min-width:0}.toggle-group{min-width:0}.toggle-group.right{justify-content:flex-start}.menu button,.toggle-group button{display:flex;align-items:center;gap:6px;min-width:0;min-height:46px;border:0;border-radius:10px;padding:8px 10px;background:var(--ha-card-background,#20252b);color:#f5f7fa;font:inherit;font-size:clamp(12px,2vw,18px);white-space:nowrap;cursor:pointer}.menu button{width:100%}.menu button.icon-left,.toggle-group button.icon-left{justify-content:flex-start}.menu button.icon-center,.toggle-group button.icon-center{justify-content:center}.menu button.icon-right,.toggle-group button.icon-right{justify-content:flex-end}.menu button.active{background:var(--primary-color,#03a9f4);color:#fff}.toggle-group button.active{background:var(--toggle-active,var(--success-color,#4caf50));color:#fff}.toggle-group button{flex:1 1 0;max-width:none;overflow:hidden;text-overflow:ellipsis}.toggle-group button span{display:grid;gap:1px;line-height:1.1;min-width:0;overflow:hidden;text-overflow:ellipsis}.toggle-group button small{font-size:.68em;opacity:.82}@media(max-width:700px){.menu-bar{grid-template-columns:1fr 1fr}.menu{grid-column:1/-1;order:-1}.toggle-group{min-width:0}}@media(max-width:420px){.menu-bar{grid-template-columns:1fr}.menu{grid-column:auto}.toggle-group{width:100%}}.wall{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));gap:var(--gap,6px)}.wall.compact .tile{max-width:var(--tile-max-width);margin-inline:auto}.tile{min-width:0;width:100%;position:relative;background:#090b0d;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;aspect-ratio:16/9;height:var(--tile-height,auto);cursor:pointer}.tile img{display:block;width:100%;height:100%;object-fit:contain}.tile.person-detected{outline:3px solid var(--person-glow,#ffc107);outline-offset:-3px;box-shadow:0 0 16px 3px var(--person-glow,#ffc107);z-index:1}.tile[data-detection-animation="soft-pulse"].person-detected{animation:echo-person-pulse 1.8s ease-in-out infinite}.tile[data-detection-animation="beacon"].person-detected{animation:echo-person-pulse .75s ease-in-out infinite}.tile[data-detection-animation="corner"].person-detected{outline:none;box-shadow:none}.person-badge{position:absolute;top:7px;right:7px;padding:3px 7px;border-radius:999px;background:var(--person-glow,#ffc107);color:#111;font-size:clamp(10px,1.3vw,13px);font-weight:700;box-shadow:0 1px 4px #0008}.person-badge[hidden]{display:none}.builder-tile-actions{position:absolute;top:5px;right:5px;z-index:4;display:flex;gap:2px;padding:3px;border-radius:5px;background:rgba(8,15,22,.78);pointer-events:auto}.builder-tile-resize{position:absolute;right:4px;bottom:4px;width:18px;height:18px;z-index:4;cursor:nwse-resize;border-right:2px solid #fff;border-bottom:2px solid #fff;filter:drop-shadow(0 1px 1px #000);opacity:.85}.builder-tile-resize:hover{opacity:1}.builder-tile-actions button{width:22px;height:22px;min-width:22px;padding:0;border:1px solid rgba(255,255,255,.7);border-radius:3px;background:#18232c;color:#fff;font:600 12px/1 Arial;cursor:pointer}.builder-tile-actions button:hover,.builder-tile-actions button:focus-visible{background:#078caf;outline:2px solid #fff;outline-offset:1px}@keyframes echo-person-pulse{50%{outline-color:color-mix(in srgb,var(--person-glow,#ffc107) 35%,transparent);box-shadow:0 0 6px 1px var(--person-glow,#ffc107)}}.label{position:absolute;left:0;right:0;color:#fff;padding:5px 8px;background:linear-gradient(transparent,rgba(0,0,0,.8));font-size:clamp(11px,1.6vw,15px);text-shadow:0 1px 2px #000}.label.top{top:0;bottom:auto;background:linear-gradient(rgba(0,0,0,.8),transparent)}.label.bottom{bottom:0}.label.left{text-align:left}.label.center{text-align:center}.label.right{text-align:right}.label[hidden]{display:none}.empty{padding:16px;text-align:center;opacity:.7}`;
 
@@ -62,6 +63,8 @@ function fitMenuBarLabels(grid: HTMLElement, selector: string) {
 class EchoMenu extends HTMLElement {
   private config: any = {}; private _hass?: Hass; private running = new Set<string>(); private holdTimers = new Map<string, number>();
   private labelResizeObserver?: ResizeObserver;
+  private refreshCallAvailability?: () => void;
+  private stopCallTracking?: () => void;
   setConfig(config: any) {
     this.config = config || {};
     const items = Array.isArray(this.config.items) ? this.config.items : [];
@@ -72,62 +75,147 @@ class EchoMenu extends HTMLElement {
     }
     this.render();
   }
-  set hass(value: Hass) { this._hass = value; if (!this.shadowRoot?.querySelector("dialog[open]")) this.render(); }
+  set hass(value: Hass) {
+    this._hass = value;
+    if (this.shadowRoot?.querySelector("dialog[open]")) this.refreshCallAvailability?.();
+    else this.render();
+  }
   connectedCallback() { this.render(); }
-  disconnectedCallback() { this.labelResizeObserver?.disconnect(); }
-  private showCall(item: { call_type?: string; call_device?: string }, trigger: HTMLElement) {
+  disconnectedCallback() { this.labelResizeObserver?.disconnect(); this.stopCallTracking?.(); }
+  private async showCall(item: { call_type?: string; call_device?: string }, trigger: HTMLElement) {
     const devices = echoCallDevices(this._hass?.services?.esphome);
     const sourceKey = String(this.config.call_source || "");
     const normalizedSource = sourceKey.toLowerCase().replace(/-/g, "_");
     const source = devices.find((device) => device.id.toLowerCase() === normalizedSource)
       || devices.find((device) => normalizedSource.endsWith(`_${device.id.toLowerCase()}`));
-    const peers = devices.filter((device) => device.id !== source?.id);
-    const fixedKey = String(item.call_device || "").toLowerCase().replace(/-/g, "_");
-    const fixed = peers.find((device) => device.id.toLowerCase() === fixedKey);
     const dialog = document.createElement("dialog");
     dialog.setAttribute("aria-label", "Call an Echo");
-    dialog.style.cssText = "color:#f5f7fa;background:#20252b;border:1px solid #64748b;border-radius:12px;padding:16px;max-width:min(320px,85vw);";
+    dialog.className = "echo-call-dialog";
+    dialog.style.setProperty("width", "600px");
+    dialog.style.setProperty("min-width", "600px");
+    dialog.style.setProperty("max-width", "calc(100% - 24px)");
+    dialog.style.setProperty("box-sizing", "border-box");
+    const dialogStyle = document.createElement("style");
+    dialogStyle.textContent = `
+      .echo-call-dialog { box-sizing:border-box; width:600px; min-width:600px; max-width:none; max-height:calc(100% - 24px); margin:auto; padding:12px; overflow-y:auto; color:#f5f7fa; background:#20252b; border:1px solid #64748b; border-radius:12px; font-size:28px; }
+      @media (max-width:564px) { .echo-call-dialog { width:calc(100% - 24px); min-width:0; } }
+      .echo-call-dialog::backdrop { background:#0c1019b3; }
+      .echo-call-dialog h2 { margin:0 0 12px; font-size:40px; line-height:1.15; }
+      .echo-call-dialog [role="status"] { margin:0 0 16px; font-size:28px; line-height:1.35; }
+      .echo-call-options { display:grid; gap:6px; }
+      .echo-call-dialog button { display:block; width:100%; min-height:72px; padding:12px 16px; border:1px solid #718197; border-radius:7px; background:#313c49; color:inherit; font:inherit; font-size:30px; text-align:left; overflow-wrap:anywhere; cursor:pointer; touch-action:manipulation; }
+      .echo-call-dialog button small { display:block; margin-top:4px; color:#ffe0a3; font-size:24px; }
+      .echo-call-dialog button small[hidden] { display:none; }
+      .echo-call-dialog button:hover:not(:disabled) { background:#3b4b5c; }
+      .echo-call-dialog button:focus-visible { outline:3px solid #9ddcf5; outline-offset:2px; }
+      .echo-call-dialog button:disabled { background:#262d35; cursor:default; }
+      .echo-call-dialog .echo-call-close { width:auto; min-width:136px; min-height:72px; margin-top:16px; background:transparent; font-size:28px; text-align:center; }
+    `;
+    const heading = document.createElement("h2");
+    heading.textContent = "Call an Echo";
     const status = document.createElement("div");
     status.setAttribute("role", "status");
-    status.style.marginBottom = "8px";
-    const choices = item.call_device ? (fixed ? [fixed] : []) : peers;
-    status.textContent = item.call_type === "video" ? "Video calls are unavailable."
-      : !source ? "Voice calling is unavailable on this Echo."
-      : choices.length ? "Call an Echo" : "No matching Echo is available.";
-    const addButton = (label: string, action: () => void) => {
+    const options = document.createElement("div");
+    options.className = "echo-call-options";
+    const createButton = (label: string, action: () => void) => {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = label;
-      button.style.cssText = "display:block;width:100%;min-height:44px;margin-top:6px;";
       button.addEventListener("click", action);
-      dialog.append(button);
       return button;
     };
-    dialog.append(status);
-    const buttons: HTMLButtonElement[] = [];
-    if (source && item.call_type !== "video") {
-      for (const peer of choices) {
-        buttons.push(addButton(peer.name, () => { void call(peer.id); }));
-      }
-    }
-    addButton("Close", () => dialog.close());
-    const call = async (device: string) => {
-      if (!source || !this._hass?.callService) return;
-      buttons.forEach((button) => { button.disabled = true; });
-      const target = peers.find((peer) => peer.id === device);
-      status.textContent = `Calling ${target?.name || device}…`;
-      try {
-        await this._hass.callService("esphome", source.service, { device });
-        if (dialog.open) dialog.close();
-      } catch {
-        status.textContent = `Could not call ${target?.name || device}. Try again.`;
-        buttons.forEach((button) => { button.disabled = false; });
-      }
-    };
-    dialog.addEventListener("close", () => { dialog.remove(); trigger.focus(); }, { once: true });
+    const close = createButton("Close", () => dialog.close());
+    close.className = "echo-call-close";
+    dialog.append(dialogStyle, heading, status, options, close);
+    dialog.addEventListener("close", () => {
+      this.stopCallTracking?.();
+      this.refreshCallAvailability = undefined;
+      dialog.remove();
+      trigger.focus();
+    }, { once: true });
     this.shadowRoot!.append(dialog);
     dialog.showModal();
-    if (source && item.call_type !== "video" && fixed) void call(fixed.id);
+    if (item.call_type === "video" || !source) {
+      status.textContent = item.call_type === "video" ? "Video calls are unavailable." : "Voice calling is unavailable on this Echo.";
+      return;
+    }
+    status.textContent = "Finding Echos…";
+    const registry = await this._hass?.callWS?.({ type: "config/device_registry/list" }).catch(() => []);
+    if (!dialog.open || !dialog.isConnected) return;
+    const peers = echoCallDevices(this._hass?.services?.esphome, Array.isArray(registry) ? registry : []).filter((device) => device.id !== source.id);
+    const fixedKey = String(item.call_device || "").toLowerCase().replace(/-/g, "_");
+    const fixed = peers.find((device) => device.id.toLowerCase() === fixedKey);
+    const choices = item.call_device ? (fixed ? [fixed] : []) : peers;
+    status.textContent = choices.length ? "Choose an Echo to call." : "No matching Echo is available.";
+    const rows: Array<{ peer: (typeof peers)[number]; button: HTMLButtonElement; note: HTMLElement }> = [];
+    let pending = false;
+    const updateAvailability = () => {
+      for (const { peer, button, note } of rows) {
+        const availability = echoCallAvailability(this._hass?.states || {}, peer.id);
+        button.disabled = pending || availability.blocked;
+        note.hidden = !availability.label;
+        note.textContent = availability.label;
+      }
+    };
+    this.refreshCallAvailability = updateAvailability;
+    const call = async (target: (typeof peers)[number]) => {
+      const hass = this._hass;
+      if (!hass?.callService || pending) return;
+      const availability = echoCallAvailability(hass.states, target.id);
+      if (availability.blocked) {
+        status.textContent = `${target.name}: ${availability.label}.`;
+        updateAvailability();
+        return;
+      }
+      pending = true;
+      updateAvailability();
+      status.textContent = `Calling ${target.name}…`;
+      let unsub: (() => void) | undefined;
+      let timeout: number | undefined;
+      const stop = () => {
+        if (timeout !== undefined) window.clearTimeout(timeout);
+        unsub?.();
+        if (this.stopCallTracking === stop) this.stopCallTracking = undefined;
+      };
+      const finish = (message: string) => {
+        stop();
+        pending = false;
+        status.textContent = message;
+        updateAvailability();
+      };
+      this.stopCallTracking = stop;
+      try {
+        unsub = await hass.connection?.subscribeEvents?.(({ data }) => {
+          if (!data || data.kind !== "intercom" || data.direction !== "outgoing" ||
+            !matchesEchoCallNode(data.device, source.id) || !matchesEchoCallNode(data.peer, target.id)) return;
+          if (data.event === "ringing") status.textContent = `${target.name} is ringing…`;
+          if (data.event === "answered") dialog.close();
+          if (data.event === "not_answered" || data.event === "declined" || data.event === "ended") {
+            const reason = data.reason;
+            const detail = reason === "do not disturb" ? "Do Not Disturb is on"
+              : reason === "busy" ? "Echo is busy"
+              : reason === "declined" || data.event === "declined" ? "Declined or unanswered"
+              : reason === "failed" ? "Echo could not be reached" : "Call ended without an answer";
+            finish(`${target.name}: ${detail}.`);
+          }
+        }, "esphome.techo5_phone").catch(() => undefined);
+        if (!dialog.open || !dialog.isConnected) { stop(); return; }
+        timeout = window.setTimeout(() => finish(`No call result received for ${target.name}.`), 45000);
+        await hass.callService("esphome", source.service, { device: target.name });
+      } catch {
+        if (dialog.open && pending) finish(`Could not call ${target.name}. Check that the Echo is online and accepting calls.`);
+      }
+    };
+    for (const peer of choices) {
+      const button = createButton(peer.name, () => { void call(peer); });
+      const note = document.createElement("small");
+      button.append(note);
+      rows.push({ peer, button, note });
+      options.append(button);
+    }
+    updateAvailability();
+    if (fixed) void call(fixed);
+    else rows.find(({ button }) => !button.disabled)?.button.focus();
   }
   private render() {
     const items = Array.isArray(this.config.items) ? this.config.items : [];
@@ -141,7 +229,8 @@ class EchoMenu extends HTMLElement {
       const layout = positions[id];
       const column = `${layout.column} / span ${layout.width}`;
       const row = `${layout.row} / span ${layout.height}`;
-      return `<div class="header-grid-item kind-${kind}" data-header-item="${escapeAttribute(id)}" style="grid-column:${column};grid-row:${row}">${content}</div>`;
+      const readingOrder = (layout.row - 1) * columns + layout.column;
+      return `<div class="header-grid-item kind-${kind}" data-header-item="${escapeAttribute(id)}" style="grid-column:${column};grid-row:${row};--header-reading-order:${readingOrder}">${content}</div>`;
     };
     const statusMarkup = statuses.map((status: any) => {
       const value = status.type === "call" ? "" : status.type === "time" ? new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Perth", hour: "numeric", minute: "2-digit", hour12: status.time_format !== "24" }).format(new Date()) : String(this._hass?.states?.[status.entity]?.state || "—");
@@ -152,9 +241,11 @@ class EchoMenu extends HTMLElement {
     }).join("");
     const menuMarkup = items.map((item: any) => {
       const iconPlacement = item.icon_placement === "center" || item.icon_placement === "right" ? item.icon_placement : "left";
+      const itemLayout = statsLayout.item_layouts?.[`menu:${item.path}`] || {};
       const icon = stateIcon(item.icon, item.icon_entity, this._hass);
       const active = item.action !== "navigate" && item.path === this.config.active_path;
-      const content = `<button type="button" data-path="${escapeAttribute(item.path)}" data-action="${item.action || "view"}" data-destination="${escapeAttribute(item.destination)}" class="${active ? "active " : ""}icon-${iconPlacement}">${icon ? `<ha-icon icon="${escapeAttribute(icon)}"></ha-icon>` : ""}<span>${escapeAttribute(item.label || item.path)}</span></button>`;
+      const style = `font-size:${Math.max(12, Math.min(28, Number(itemLayout.font_size) || 18))}px;color:${/^#[0-9a-f]{6}$/i.test(String(itemLayout.color || "")) ? itemLayout.color : "#f5f7fa"};${itemLayout.alignment ? `justify-content:${itemLayout.alignment === "center" ? "center" : itemLayout.alignment === "right" ? "flex-end" : "flex-start"};` : ""}`;
+      const content = `<button type="button" data-path="${escapeAttribute(item.path)}" data-action="${item.action || "view"}" data-destination="${escapeAttribute(item.destination)}" class="${active ? "active " : ""}icon-${iconPlacement}" style="${style}">${icon ? `<ha-icon icon="${escapeAttribute(icon)}"></ha-icon>` : ""}<span>${escapeAttribute(item.label || item.path)}</span></button>`;
       return headerCell(`menu:${item.path}`, "menu", content);
     }).join("");
     const toggleMarkup = toggles.map((toggle: any) => {
@@ -170,9 +261,31 @@ class EchoMenu extends HTMLElement {
     }).join("");
     const scrolling = statsLayout.overflow === "scroll";
     const gridHeight = rows * 46 + Math.max(0, rows - 1) * 4;
-    root.innerHTML = `<style>${styles}${scrolling ? menuBarScrollbar(".header-grid") : ""}.menu-bar{display:block}.header-grid{display:grid;grid-template-columns:repeat(${columns},minmax(0,1fr));grid-template-rows:repeat(${rows},46px);grid-auto-rows:46px;gap:4px;width:100%;max-height:${gridHeight}px;overflow-y:${scrolling ? "auto" : "hidden"};overflow-x:hidden;scrollbar-width:${scrolling ? "auto" : "none"};align-content:start}.header-grid-item{position:relative;display:flex;align-items:stretch;min-width:0;min-height:0;height:100%;overflow:hidden}.header-grid-item>button{box-sizing:border-box;display:flex;align-items:center;align-self:stretch;gap:6px;min-width:0;width:100%;height:100%;min-height:0;margin:0;padding:8px 10px;border:0;border-radius:10px;background:var(--ha-card-background,#20252b);color:#f5f7fa;font:inherit;font-size:clamp(12px,2vw,18px);line-height:1.2;white-space:nowrap;justify-content:flex-start;overflow:hidden;cursor:pointer}.header-grid-item>button>ha-icon,.header-grid-item>button>span{align-self:center}.header-grid-item>button>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.header-grid-item.kind-status>button{background:var(--ha-card-background,#20252b);padding-left:14px;gap:8px}.header-grid-item.kind-menu>button.active{background:var(--primary-color,#03a9f4)}.header-grid-item.kind-toggle>button{background:var(--ha-card-background,#20252b)}.header-grid-item.kind-toggle>button.active{background:var(--toggle-active,var(--success-color,#4caf50))}</style><div class="menu-bar"><div class="header-grid" style="--header-columns:${columns};--header-rows:${rows}" aria-label="Menu bar stats and headings">${statusMarkup}<nav class="menu" aria-label="Dashboard navigation" style="display:contents">${menuMarkup}</nav>${toggleMarkup}</div></div>`;
+    root.innerHTML = `<style>${styles}${scrolling ? menuBarScrollbar(".header-grid") : ""}.menu-bar{display:block}.header-grid{display:grid;grid-template-columns:repeat(${columns},minmax(0,1fr));grid-template-rows:repeat(${rows},46px);grid-auto-rows:46px;gap:4px;width:100%;max-height:${gridHeight}px;overflow-y:${scrolling ? "auto" : "hidden"};overflow-x:hidden;scrollbar-width:${scrolling ? "auto" : "none"};align-content:start}.header-grid-item{position:relative;display:flex;align-items:stretch;min-width:0;min-height:0;height:100%;overflow:hidden}.header-grid-item>button{box-sizing:border-box;display:flex;align-items:center;align-self:stretch;gap:6px;min-width:0;width:100%;height:100%;min-height:0;margin:0;padding:8px 10px;border:0;border-radius:10px;background:var(--ha-card-background,#20252b);color:#f5f7fa;font:inherit;font-size:clamp(12px,2vw,18px);line-height:1.2;white-space:nowrap;justify-content:flex-start;overflow:hidden;cursor:pointer}.header-grid-item>button>ha-icon,.header-grid-item>button>span{align-self:center}.header-grid-item>button>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.header-grid-item.kind-status>button{background:var(--ha-card-background,#20252b);padding-left:14px;gap:8px}.header-grid-item.kind-menu>button.active{background:${/^#[0-9a-f]{6}$/i.test(String(this.config.active_color || "")) ? this.config.active_color : "var(--primary-color,#03a9f4)"}}.header-grid-item.kind-toggle>button{background:var(--ha-card-background,#20252b)}.header-grid-item.kind-toggle>button.active{background:var(--toggle-active,var(--success-color,#4caf50))}</style><div class="menu-bar"><div class="header-grid" style="--header-columns:${columns};--header-rows:${rows}" aria-label="Menu bar stats and headings">${statusMarkup}<nav class="menu" aria-label="Dashboard navigation" style="display:contents">${menuMarkup}</nav>${toggleMarkup}</div></div>`;
     const compactMenuStyles = document.createElement("style");
       compactMenuStyles.textContent = `.header-grid-item{container-type:inline-size}@container (max-width:64px){.header-grid-item>button{flex-direction:row;justify-content:center;gap:2px;padding:1px;white-space:normal;text-align:center}.header-grid-item>button>ha-icon{width:12px;height:12px}.header-grid-item>button>span{display:-webkit-box;flex:1 1 0%;min-width:0;max-width:100%;white-space:normal;overflow:hidden;text-overflow:clip;overflow-wrap:anywhere;word-break:normal;text-align:center;font-size:8px;line-height:1.05;-webkit-box-orient:vertical;-webkit-line-clamp:3}}`;
+    compactMenuStyles.textContent += `
+      @media (max-width:601px) {
+        .header-grid {
+          display:flex; max-height:none; overflow-x:auto; overflow-y:hidden;
+          align-items:stretch; scrollbar-width:thin;
+        }
+        .header-grid-item {
+          order:var(--header-reading-order); container-type:normal;
+          flex:1 0 auto; height:46px; overflow:visible;
+        }
+        .header-grid-item > button,
+        .header-grid-item.kind-status > button {
+          gap:4px; padding:4px 6px; justify-content:center; font-size:13px!important;
+        }
+        .header-grid-item > button > ha-icon {
+          --mdc-icon-size:16px; flex:none; width:16px; height:16px;
+        }
+        .header-grid-item > button > span {
+          flex:none; font-size:inherit!important; white-space:nowrap;
+        }
+      }
+    `;
     root.appendChild(compactMenuStyles);
     this.labelResizeObserver?.disconnect();
     const menu = root.querySelector<HTMLElement>(".header-grid")!;
@@ -189,7 +302,7 @@ class EchoMenu extends HTMLElement {
         void this.runToggle(toggle, active); return;
       }
       const calledStatus = statuses.find((status: any) => String(status.id) === String(element.dataset.statusId || ""));
-      if (calledStatus?.type === "call") { this.showCall(calledStatus, element); return; }
+      if (calledStatus?.type === "call") { void this.showCall(calledStatus, element); return; }
       if (element.dataset.statusAction === "navigate") { const destination=localPath(element.dataset.destination); if(destination) window.location.assign(destination); return; }
       if (element.dataset.statusAction === "service") { const [domain,service]=String(element.dataset.service||"").split("."); if(domain&&service) void this._hass?.callService?.(domain,service,{}); return; }
       const path = element.dataset.path || '';
@@ -282,6 +395,14 @@ class EchoCameraTile extends HTMLElement {
       .tile.offline{background:#171a1f}
       .tile.offline img,.tile.offline .label{display:none}
       .tile.offline::after{content:'Offline';position:absolute;top:4px;left:6px;color:#c7cbd1;font-size:clamp(10px,1.2vw,16px);font-weight:600}
+      @media (max-width:601px) {
+        .tile {container-type:inline-size}
+        .tile .label {padding:4px 2px; font-size:11px; line-height:1.15; overflow-wrap:anywhere}
+        .tile.offline .label:not([hidden]) {display:block}
+        @container (max-width:56px) {
+          .tile .label {font-size:10px}
+        }
+      }
     </style>`;
     const overlay = camera.name_overlay || {};
     const fit = camera.fit || overlay.fit;
@@ -647,9 +768,11 @@ class EchoMenuCanvas extends HTMLElement {
       const status = item?.status;
       const label = tile.querySelector<HTMLElement>(".header-canvas-tile > span");
       if (!status || !label) return;
-      const value = status.type === "time" ? new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Perth", hour: "numeric", minute: "2-digit", hour12: status.time_format !== "24" }).format(new Date()) : String(this._hass?.states?.[status.entity]?.state || "—");
+      const isCallStatus = status.type === "call" || Object.prototype.hasOwnProperty.call(status, "call_device") || /^call(?:\s|$)/i.test(String(status.label || item.label || "").trim());
+      const value = isCallStatus ? "" : status.type === "time" ? new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Perth", hour: "numeric", minute: "2-digit", hour12: status.time_format !== "24" }).format(new Date()) : String(this._hass?.states?.[status.entity]?.state || "—");
       const unit = status.type === "entity" ? String(this._hass?.states?.[status.entity]?.attributes?.unit_of_measurement || "") : "";
       label.textContent = `${status.label ? `${status.label} ` : ""}${value}${unit ? ` ${unit}` : ""}`;
+      if (isCallStatus) label.textContent = label.textContent.replace(/\s*[—-]\s*$/, "");
     });
   }
   connectedCallback() { this.render(); }
@@ -716,6 +839,15 @@ class EchoMenuCanvas extends HTMLElement {
     }
     if (this.config.builder_controls) {
       placementStyle.textContent += `.canvas .item .canvas-move-handle{left:calc(50% - 26px)!important;right:auto!important;opacity:1!important;visibility:visible!important;pointer-events:auto!important}.canvas .item .canvas-settings-cog{left:calc(50% + 2px)!important;right:auto!important;opacity:1!important;visibility:visible!important;pointer-events:auto!important}.canvas .item[data-canvas-selected-move="true"],.canvas .item[data-canvas-selected-resize="true"]{outline:3px solid #03a9f4!important;box-shadow:inset 0 0 0 2px #03a9f4,0 0 18px 3px rgba(3,169,244,.75)!important}.canvas{background-image:repeating-linear-gradient(to right,rgba(3,169,244,.28) 0,rgba(3,169,244,.28) 1px,transparent 1px,transparent calc(100% / ${columns})),repeating-linear-gradient(to bottom,rgba(3,169,244,.28) 0,rgba(3,169,244,.28) 1px,transparent 1px,transparent ${rowHeight}px);background-origin:content-box;background-clip:content-box}`;
+    }
+    if (this.config.builder_controls && !this.config.header_grid) {
+      placementStyle.textContent += `
+        @media (max-width:601px) {
+          .canvas .item > :is(.canvas-move-handle, .canvas-settings-cog, .canvas-resize-handle) {
+            display:none;
+          }
+        }
+      `;
     }
     if (this.config.header_grid && this.config.builder_controls) {
       placementStyle.textContent += `
@@ -805,6 +937,10 @@ class EchoMenuCanvas extends HTMLElement {
         child = document.createElement("div");
         child.className = `header-canvas-tile ${item.kind === "menu-stat" ? "kind-stat" : item.kind === "menu-heading" ? "kind-heading" : "kind-toggle"}${item.icon || (item.kind === "menu-stat" && item.status?.type === "time") ? " has-icon" : ""}${item.active ? " active" : ""}`;
         if (item.activeColor) child.style.setProperty("--toggle-active", String(item.activeColor));
+        const itemStyle = item.layout || {};
+        if (Number(itemStyle.font_size) > 0) child.style.fontSize = `${Math.max(12, Math.min(28, Number(itemStyle.font_size)))}px`;
+        if (/^#[0-9a-f]{6}$/i.test(String(itemStyle.color || ""))) child.style.color = String(itemStyle.color);
+        if (["left", "center", "right"].includes(String(itemStyle.alignment || ""))) child.style.justifyContent = String(itemStyle.alignment) === "center" ? "center" : String(itemStyle.alignment) === "right" ? "flex-end" : "flex-start";
         if (item.kind === "menu-stat" && item.status?.type === "time") {
           const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
           icon.setAttribute("viewBox", "0 0 24 24"); icon.setAttribute("width", "18"); icon.setAttribute("height", "18"); icon.setAttribute("aria-hidden", "true");
@@ -824,12 +960,12 @@ class EchoMenuCanvas extends HTMLElement {
         const label = document.createElement("span");
         if (item.kind === "menu-stat" && item.status) {
           const status = item.status;
-          const isCallStatus = status.type === "call" || Object.prototype.hasOwnProperty.call(status, "call_device") || String(item.label || "").trim().toLowerCase() === "call";
+          const isCallStatus = status.type === "call" || Object.prototype.hasOwnProperty.call(status, "call_device") || /^call(?:\s|$)/i.test(String(status.label || item.label || "").trim());
           const value = isCallStatus ? "" : status.type === "time" ? new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Perth", hour: "numeric", minute: "2-digit", hour12: status.time_format !== "24" }).format(new Date()) : String(this._hass?.states?.[status.entity]?.state || "—");
           const unit = status.type === "entity" ? String(this._hass?.states?.[status.entity]?.attributes?.unit_of_measurement || "") : "";
           label.textContent = `${status.label ? `${status.label} ` : ""}${value}${unit ? ` ${unit}` : ""}`;
         } else label.textContent = String(item.label || "");
-        if (item.kind === "menu-stat" && (item.status?.type === "call" || String(item.label || "").trim().toLowerCase() === "call")) {
+        if (item.kind === "menu-stat" && (item.status?.type === "call" || /^call(?:\s|$)/i.test(String(item.status?.label || item.label || "").trim()))) {
           label.textContent = label.textContent.replace(/\s*[—-]\s*$/, "");
         }
         child.appendChild(label);

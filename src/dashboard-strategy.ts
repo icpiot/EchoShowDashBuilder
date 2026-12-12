@@ -9,12 +9,16 @@ export interface EchoDashboardConfig {
   active_profile_id?: string;
   min_tile_width?: number;
   menus?: EchoMenuConfig[];
+  /** Menu opened first when the Dash loads. Falls back to the first menu. */
+  default_menu_id?: string;
   /** Stateful controls shown alongside the menu buttons. */
   menu_toggles?: EchoMenuToggleConfig[];
   /** Read-only menu-bar values, optionally tappable. */
   menu_statuses?: EchoMenuStatusConfig[];
   /** Shared grid used to arrange menu headings, stats, and toggles in the header. */
   menu_bar_layout?: EchoMenuBarLayout;
+  /** Default active colour for the selected menu heading. */
+  menu_bar_active_color?: string;
   included_cameras?: string[];
   included_lights?: string[];
   included_temperatures?: string[];
@@ -81,9 +85,11 @@ export interface EchoSavedDashboardProfile {
   /** Complete per-Dash configuration. Older profiles use the legacy fields below. */
   settings?: Partial<EchoDashboardConfig>;
   menus: EchoMenuConfig[];
+  default_menu_id?: string;
   menu_toggles?: EchoMenuToggleConfig[];
   menu_statuses?: EchoMenuStatusConfig[];
   menu_bar_layout?: EchoMenuBarLayout;
+  menu_bar_active_color?: string;
   camera_order?: string[];
   camera_layout_mode?: "auto" | "manual";
   camera_positions?: Record<string, { row: number; column: number }>;
@@ -173,7 +179,7 @@ export interface EchoMenuBarLayout {
   columns?: number;
   rows?: number;
   overflow?: "fixed" | "scroll";
-  item_layouts?: Record<string, { row?: number; column?: number; width?: number; height?: number }>;
+  item_layouts?: Record<string, { row?: number; column?: number; width?: number; height?: number; font_size?: number; color?: string; alignment?: "left" | "center" | "right" }>;
 }
 
 export type KioskModeSetting = "enabled" | "disabled" | "inherit";
@@ -293,6 +299,8 @@ export function generateEchoDashboard(config: EchoDashboardConfig, hass: HomeAss
     action: menu.action === "navigate" ? "navigate" : "view",
     destination: menu.action === "navigate" ? localDashboardPath(menu.destination) : undefined,
   }));
+  const landingMenu = menus.find((menu) => menu.action !== "navigate" && menu.id === config.default_menu_id)
+    || menus.find((menu) => menu.action !== "navigate");
   const menuToggles = (Array.isArray(config.menu_toggles) ? config.menu_toggles : [])
     .filter((toggle: any) => String(toggle?.state_entity || "").trim())
     .map((toggle: any, index: number) => ({
@@ -323,9 +331,9 @@ export function generateEchoDashboard(config: EchoDashboardConfig, hass: HomeAss
   const menuStatuses = (Array.isArray(config.menu_statuses) ? config.menu_statuses : []).map((status: any, index: number) => ({ id: String(status.id || `status-${index + 1}`), label: String(status.label || ""), icon: String(status.icon || ""), icon_entity: String(status.icon_entity || ""), type: status.type === "time" ? "time" : "entity", sensor_kind: status.sensor_kind === "temperature" ? "temperature" : status.sensor_kind === "sensor" ? "sensor" : undefined, time_format: status.time_format === "24" ? "24" : "12", entity: String(status.entity || ""), placement: status.placement === "right" ? "right" : "left", alignment: status.alignment === "center" || status.alignment === "right" ? status.alignment : "left", order: Math.max(1, Number(status.order) || index + 1), action: status.action === "navigate" ? "navigate" : status.action === "service" ? "service" : "none", destination: localDashboardPath(status.destination), service: String(status.service || "") }));
   menuStatuses.forEach((status: any, index: number) => {
     const raw = Array.isArray(config.menu_statuses) ? config.menu_statuses[index] : undefined;
-    if (raw?.type === "call") Object.assign(status, { type: "call", call_device: String(raw.call_device || ""), call_type: raw.call_type === "video" ? "video" : "voice" });
+    if (raw?.type === "call" || String(raw?.label || "").trim().toLowerCase() === "call") Object.assign(status, { type: "call", call_device: String(raw?.call_device || ""), call_type: raw?.call_type === "video" ? "video" : "voice" });
   });
-  const menuCard = (active_path: string) => ({ type: "custom:echo-menu", items: menuItems, toggles: menuToggles, statuses: menuStatuses, stats_layout: config.menu_bar_layout || {}, call_source: config.echo_target, active_path });
+  const menuCard = (active_path: string) => ({ type: "custom:echo-menu", items: menuItems, toggles: menuToggles, statuses: menuStatuses, stats_layout: { ...(config.menu_bar_layout || {}), active_color: config.menu_bar_active_color }, call_source: config.echo_target, active_path });
   const view = (title: string, path: string, content: Record<string, unknown>[] = []) => ({
     title,
     path,
@@ -405,7 +413,7 @@ export function generateEchoDashboard(config: EchoDashboardConfig, hass: HomeAss
   });
   const dashboard: Record<string, any> = {
     title: config.title || "Echo Show",
-    views: [{ title: config.title || "Echo Show", path: "home", type: "panel", cards: [{ type: "vertical-stack", cards: [menuCard(localMenus[0]?.id || ""), ...singleViewContent] }] }],
+    views: [{ title: config.title || "Echo Show", path: "home", type: "panel", cards: [{ type: "vertical-stack", cards: [menuCard(landingMenu?.id || localMenus[0]?.id || ""), ...singleViewContent] }] }],
   };
   // The master builder is always a normal Home Assistant dashboard. Kiosk
   // settings are honoured only on a generated, Echo-managed dashboard.

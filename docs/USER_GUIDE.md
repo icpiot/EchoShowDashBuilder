@@ -54,7 +54,7 @@ Under **System Setup → Saved card library**, open **Custom Card Holder**, add 
 Open **Deployment** from the builder sidebar.
 
 1. Choose the destination **Echo Show**. Check the device name before applying.
-2. Choose **Presentation**, **Dashboard when idle**, and **Kiosk on this Echo**. The kiosk choice affects the generated Echo dashboard, not the builder.
+2. Confirm the selected Echo, then configure **Dashboard when idle** and **Kiosk on this Echo**. EchoShowDashBuilder always applies the dashboard in **Streamed** mode; DashCast is required.
 3. Press **Save Dash** to store the selected named setup for later. It does not change an Echo.
 4. Press **Apply Dash to Echo** to save that setup, create or replace this Echo's builder-created dashboard, and attach it. The library copy remains available.
 

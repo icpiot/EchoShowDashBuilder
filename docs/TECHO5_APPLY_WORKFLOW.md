@@ -6,7 +6,7 @@ The editor's **Apply to Echo Show** section uses the TECHO5 entities already exp
 
 For each TECHO5 device, the editor discovers:
 
-- `select.<device>_dashboard` for the presentation mode (`Streamed`, `Drawn on the device`, and other integration-provided options)
+- `select.<device>_dashboard` for the presentation mode. EchoShowDashBuilder always selects `Streamed`.
 - `select.<device>_dashboard_to_show` for the dashboard selection
 - `switch.<device>_dashboard_when_idle` for idle presentation
 
@@ -21,6 +21,6 @@ At discovery time, the Echo 8 exposed `Echo Show Dash Builder Dev` in its dashbo
 
 ## Safety and rollback
 
-The editor only calls standard Home Assistant `select.select_option`, `switch.turn_on`, and `switch.turn_off` services after the user presses **Apply to Echo Show**. No assignment was invoked during development validation. To roll back a test assignment, select the previous dashboard and mode, then restore the prior idle switch state; existing production dashboards and resources are not modified by this project.
+The editor only calls standard Home Assistant `select.select_option` (with `Streamed`), `switch.turn_on`, and `switch.turn_off` services after the user presses **Apply to Echo Show**. No assignment was invoked during development validation. To roll back a test assignment, select the previous dashboard and restore the prior idle switch state; existing production dashboards and resources are not modified by this project.
 
 Streamed mode remains dependent on the TECHO5 Dashcast configuration. Dashcast server details and keys are not displayed or stored by this card.

@@ -66,7 +66,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 await hass.services.async_call("esphome", server_action, {"address": profile[ATTR_ADDRESS], "key": profile[ATTR_KEY]}, blocking=True)
                 dashboard_entity = call.data.get("dashboard_entity")
                 if dashboard_entity:
-                    await hass.services.async_call("select", "select_option", {"entity_id": dashboard_entity, "option": call.data.get(ATTR_MODE, "Streamed")}, blocking=True)
+                    await hass.services.async_call("select", "select_option", {"entity_id": dashboard_entity, "option": "Streamed"}, blocking=True)
                 await hass.services.async_call("esphome", path_action, {"path": "/" + str(call.data[ATTR_DASHBOARD_PATH]).lstrip("/")}, blocking=True)
                 await hass.services.async_call("esphome", show_action, {}, blocking=True)
             except Exception as err:

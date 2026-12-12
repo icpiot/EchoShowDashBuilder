@@ -59,7 +59,7 @@ A saved setup defines menus and visual settings without being bound to an Echo. 
 
 - Keep one PC builder dashboard out of kiosk mode so the owner can edit it easily.
 - Store reusable, named dashboard setups in the master dashboard. Selecting one loads its settings into the builder.
-- In the builder, select an Echo Show and set its presentation mode and dashboard-when-idle preference.
+- In the builder, select an Echo Show and set its dashboard-when-idle preference. EchoShowDashBuilder always uses Streamed presentation.
 - Applying a setup creates a kiosk-mode dashboard from its menus, cameras, lights, order, and appearance settings, then attaches it to the selected Echo Show. After the new dashboard is attached successfully, any older dashboards made by this builder for that same Echo are deleted. There is no archive of prior applied copies.
 - Saved setups remain in the builder independently of Echo devices. The builder and its preview remain available on the PC; an unapplied setup does not create a separate dashboard in Home Assistant.
 - The builder lists currently applied dashboards it created and lets the owner remove them without affecting the Echo device. Dashboards for other Echo devices are untouched when applying a setup.
