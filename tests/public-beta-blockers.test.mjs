@@ -4,6 +4,7 @@ import fs from "node:fs";
 
 const cards = fs.readFileSync("src/cards.ts", "utf8");
 const integration = fs.readFileSync("custom_components/echo_dash_builder/__init__.py", "utf8");
+const editor = fs.readFileSync("src/editor.ts", "utf8");
 
 test("light labels are escaped before insertion into tile HTML", () => {
   assert.match(cards, /const safeLabel = escapeAttribute\(light\.label \|\| light\.entity\)/);
