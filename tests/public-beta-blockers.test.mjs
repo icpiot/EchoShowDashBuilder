@@ -21,3 +21,9 @@ test("deployment records failure without claiming configuration sent", () => {
   assert.match(integration, /metadata\["last_deploy"\] = \{"device": device, "stage": "failed"/);
   assert.match(integration, /metadata\["last_deploy"\] = \{"device": device, "stage": "configuration_sent"/);
 });
+
+test("deployment rollback captures and restores presentation controls", () => {
+  assert.match(editor, /presentation:\s*Object\.fromEntries\(\(target\.presentationControls/);
+  assert.match(editor, /priorDeviceState\.presentation\?\./);
+  assert.match(editor, /presentationControls \|\| \[\]\).*callService/);
+});

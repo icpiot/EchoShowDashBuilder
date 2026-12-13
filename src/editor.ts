@@ -3361,6 +3361,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
         dashboard: this._hass?.states?.[target.dashboard]?.state,
         idle: this._hass?.states?.[target.idle]?.state,
         dashboardToShow: this._hass?.states?.[target.dashboardToShow]?.state,
+        presentation: Object.fromEntries((target.presentationControls || []).map((control: any) => [control.entity, this._hass?.states?.[control.entity]?.state])),
       };
       let priorManagedDashboards: Array<{ id: string; title: string; url_path: string; target: string }> = [];
       try {
@@ -3520,6 +3521,13 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
             if (priorDeviceState.dashboard) await this._hass.callService("select", "select_option", { entity_id: target.dashboard, option: priorDeviceState.dashboard });
             if (priorDeviceState.idle) await this._hass.callService("switch", priorDeviceState.idle === "on" ? "turn_on" : "turn_off", { entity_id: target.idle });
             if (target.attachMode !== "service" && priorDeviceState.dashboardToShow) await this._hass.callService("select", "select_option", { entity_id: target.dashboardToShow, option: priorDeviceState.dashboardToShow });
+            for (const control of target.presentationControls || []) {
+              const previous = priorDeviceState.presentation?.[control.entity];
+              if (previous === undefined || previous === null || previous === "unknown" || previous === "unavailable") continue;
+              if (control.domain === "switch") await this._hass.callService("switch", previous === "on" ? "turn_on" : "turn_off", { entity_id: control.entity });
+              else if (control.domain === "select") await this._hass.callService("select", "select_option", { entity_id: control.entity, option: previous });
+              else if (control.domain === "number" || control.domain === "input_number") await this._hass.callService(control.domain, "set_value", { entity_id: control.entity, value: Number(previous) });
+            }
           } catch (rollbackControlsError) {
             this.deploymentError += ` Rollback of device presentation also failed: ${String(rollbackControlsError)}`;
           }
