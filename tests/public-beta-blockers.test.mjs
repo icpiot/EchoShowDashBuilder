@@ -28,3 +28,13 @@ test("deployment rollback captures and restores presentation controls", () => {
   assert.match(editor, /priorDeviceState\.presentation\?\./);
   assert.match(editor, /for \(const control of target\.presentationControls \|\| \[\]\)/);
 });
+
+test("deployment rollback attempts every device restoration independently", () => {
+  assert.match(editor, /const rollbackErrors: string\[\] = \[\]/);
+  assert.match(editor, /const restore = async \(label: string, operation: \(\) => Promise<unknown>\)/);
+  assert.match(editor, /await restore\("dashboard mode"/);
+  assert.match(editor, /await restore\("idle switch"/);
+  assert.match(editor, /await restore\("dashboard selection"/);
+  assert.match(editor, /await restore\(control\.label/);
+  assert.match(editor, /rollbackErrors\.join\("; "\)/);
+});
