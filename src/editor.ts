@@ -3099,6 +3099,17 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
         }
         if (label) label.hidden = !show;
       }
+      // The live preview is rendered by echo-menu-canvas, not by the static
+      // layout markup above. Refresh only this camera item so the checkbox is
+      // immediately reflected without closing the settings modal.
+      const liveCanvas = root.querySelector<HTMLElement & { config?: any; setConfig?: (config: any) => void }>("[data-menu-preview] echo-menu-canvas");
+      if (liveCanvas?.config && liveCanvas.setConfig) {
+        const nextItems = (liveCanvas.config.items || []).map((item: any) => item.kind === "camera" && item.camera?.entity === entity
+          ? { ...item, camera: { ...item.camera, name_overlay: next[entity] } }
+          : item);
+        liveCanvas.setConfig({ ...liveCanvas.config, items: nextItems });
+        liveCanvas.hass = this._hass;
+      }
     };
     root.querySelectorAll<HTMLInputElement>("[data-overlay-show]").forEach((input) => input.addEventListener("change", () => updateOverlay(input.dataset.overlayShow || "")));
     root.querySelectorAll<HTMLSelectElement>("[data-overlay-h], [data-overlay-v]").forEach((input) => input.addEventListener("change", () => updateOverlay((input.dataset.overlayH || input.dataset.overlayV || ""))));
