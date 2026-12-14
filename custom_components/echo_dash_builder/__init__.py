@@ -11,7 +11,7 @@ from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.components import frontend
 from homeassistant.components.lovelace import LOVELACE_DATA
 from homeassistant.components.lovelace.dashboard import DashboardsCollection
-from homeassistant.http import StaticPathConfig
+from homeassistant.components.http import StaticPathConfig
 
 from .const import *
 
