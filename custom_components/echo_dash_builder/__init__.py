@@ -9,6 +9,8 @@ import voluptuous as vol
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.components import frontend
+from homeassistant.components.lovelace import LOVELACE_DATA
+from homeassistant.components.lovelace.dashboard import DashboardsCollection
 from homeassistant.http import StaticPathConfig
 
 from .const import *
@@ -97,7 +99,45 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         async_register_admin_service(hass, DOMAIN, SERVICE_TEST, test, vol.Schema({vol.Optional(ATTR_PROFILE): cv.string}))
         async_register_admin_service(hass, DOMAIN, SERVICE_DEPLOY, deploy, vol.Schema({vol.Required(ATTR_DEVICE): cv.string, vol.Required(ATTR_DASHBOARD_PATH): cv.string, vol.Optional(ATTR_MODE, default="Streamed"): cv.string, vol.Optional("dashboard_entity"): cv.string, vol.Optional(ATTR_PROFILE): cv.string}))
         hass.data[DOMAIN]["services_registered"] = True
+    # Create the builder dashboard the first time the integration is loaded.
+    # This keeps a new install out of the generic blank-dashboard flow: users
+    # get the same full-page builder entry that existing installations use.
+    if not hass.data[DOMAIN].get("builder_dashboard_task"):
+        hass.data[DOMAIN]["builder_dashboard_task"] = hass.async_create_task(
+            _ensure_builder_dashboard(hass)
+        )
     return True
+
+
+async def _ensure_builder_dashboard(hass: HomeAssistant) -> None:
+    """Create and seed the user-facing builder dashboard once."""
+    try:
+        lovelace = hass.data.get(LOVELACE_DATA)
+        if lovelace is None:
+            return
+        collection = DashboardsCollection(hass)
+        await collection.async_load()
+        if any(str(item.get("url_path")) == "echo-show-dash-builder" for item in collection.async_items()):
+            return
+        await collection.async_create_item({
+            "allow_single_word": True,
+            "icon": "mdi:view-dashboard",
+            "title": "Echo Show Dash Builder",
+            "url_path": "echo-show-dash-builder",
+            "show_in_sidebar": True,
+            "require_admin": False,
+        })
+        store = lovelace.dashboards.get("echo-show-dash-builder")
+        if store is not None:
+            await store.async_save({
+                "strategy": {
+                    "type": "custom:echo-show",
+                    "title": "Echo Show Dash Builder",
+                    "echo_managed": False,
+                }
+            })
+    except Exception as err:  # pragma: no cover - HA version-dependent startup
+        hass.data.setdefault(DOMAIN, {})["builder_dashboard_error"] = str(err)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
