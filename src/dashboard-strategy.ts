@@ -241,7 +241,10 @@ export function generateEchoDashboard(config: EchoDashboardConfig, hass: HomeAss
   // The master is a purpose-built application, not a configuration card living
   // inside Home Assistant's shared editor.  Its own Save/Apply/Close controls
   // are therefore the only workflow controls the user sees.
-  if (config.echo_managed === false) {
+  // A newly created Community dashboard has no Echo target yet. Treat that
+  // unassigned state as the master builder too, so first-time users land on
+  // the full configuration workspace instead of a rendered camera view.
+  if (config.echo_managed === false || (String(config.title || "") === "Echo Show Dash Builder" && !String(config.echo_target || "").trim())) {
     return {
       title: config.title || "Echo Show Dash Builder",
       views: [{

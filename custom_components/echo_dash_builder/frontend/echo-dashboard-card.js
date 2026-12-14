@@ -94,7 +94,7 @@ function localDashboardPath(value) {
   }
 }
 function generateEchoDashboard(config, hass) {
-  if (config.echo_managed === false) {
+  if (config.echo_managed === false || String(config.title || "") === "Echo Show Dash Builder" && !String(config.echo_target || "").trim()) {
     return {
       title: config.title || "Echo Show Dash Builder",
       views: [{
