@@ -79,6 +79,10 @@ If the Echo still shows an old page, verify its selection and current assignment
 | Toggle text or colour stays unchanged | Check that its state entity changes after the action. |
 | Content is cut off | Try **Fit to remaining area** or **Scrollable below menu**. |
 | Echo shows an earlier Dash | Verify the device selection, then apply the saved Dash again. |
+| Builder is not in the sidebar | Confirm both Marketplace packages are installed, restart Home Assistant once, then reload the browser. Check **Settings → Dashboards → Resources** for the Marketplace JavaScript module. |
+| Deployment says no Echo or no attach actions | Confirm the TECHO5 Echo is connected to Home Assistant and that its dashboard, dashboard-to-show, and dashboard-when-idle entities are available. |
+| Streamed presentation is unavailable | Configure the DashCast server and key in the Echo Dash Builder integration, then reopen Deployment and confirm **DashCast connection** reports a central server profile. |
+| A selected card is missing | Restore the card in the Custom Card Holder and run **Sync saved cards**, or remove the missing-card reference from the menu after confirming. |
 
 For installation and builds, see the [README](../README.md) and [development deployment guide](PERMANENT_DEV_DEPLOYMENT.md).
 # Camera image sizing

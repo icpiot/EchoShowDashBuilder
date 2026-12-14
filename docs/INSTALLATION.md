@@ -20,6 +20,8 @@ Node.js and npm are only needed for [building from source](DEVELOPER_SETUP.md).
 2. Add `https://github.com/icpiot/EchoShowDashBuilderDashboard` and choose **Dashboard**.
 3. Open the repository, choose **Install**, and reload Home Assistant when prompted.
 
+Do not install a second copy from `/config/www`. The Marketplace package adds and updates the dashboard resource for you.
+
 ## 2. Install the backend integration
 
 1. Return to **Settings → Marketplace → Custom repositories → Add from link**.
@@ -36,6 +38,8 @@ The integration automatically creates the **Echo Show Dash Builder** dashboard a
 1. Reload Home Assistant in your desktop browser.
 2. Open **Echo Show Dash Builder** from the Home Assistant sidebar.
 3. You should see **Overview**, **Menus & Content**, **Menu Bar**, **System Setup**, and **Deployment**.
+
+The first load should show an empty or named Dash library. This is expected: the integration creates the builder dashboard, but it does not invent a Dash or select an Echo for you.
 
 If the strategy is missing, check **Settings → Dashboards → ⋮ → Resources** with Advanced Mode enabled in your Home Assistant profile. The installed `echo-dashboard-card.js` resource should be a **JavaScript module**. Reload the browser after confirming the entry.
 
@@ -63,3 +67,5 @@ The [user guide](USER_GUIDE.md) covers camera settings, saved cards, menu-bar co
 ## Updates
 
 Update the dashboard plugin through your installer and reload the browser. If release notes mention an integration update, replace the integration folder with the one from the same release tag and restart your Home Assistant instance. Reopen the builder and reapply the Dash if the Echo needs to load the update.
+
+After an update, verify the Dashboard package and Integration versions come from the same release. If the sidebar entry or DashCast profile is missing, confirm the integration is loaded under **Settings → Devices & services**, then restart Home Assistant once and reload the browser.

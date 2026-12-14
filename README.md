@@ -25,6 +25,10 @@ For the controls and illustrated steps, see the [user guide](docs/USER_GUIDE.md)
 - **Dashcast for Streamed presentation.** It renders the Home Assistant dashboard for the Echo, including custom Lovelace cards. TECHO5's Drawn presentation does not render this project's custom cards as designed. See [TECHO5's dashboard guide](https://github.com/HuskerMinion/techo5/blob/main/docs/dashboards.md).
 - **Any optional custom Lovelace cards** you select in the builder must already be installed and working in Home Assistant.
 
+### Dependency checklist
+
+The builder has two installable parts and both are required: the **Echo Show Dash Builder Dashboard** (the frontend strategy/card) and the **Echo Show Dash Builder** (the backend integration). The backend integration needs an administrator account during setup so it can register its services and create the builder dashboard. A TECHO5 Echo and ESPHome entities are only required when you want to apply a Dash to an Echo; editing and previewing a Dash works without a device. DashCast is required only for the **Streamed** presentation mode. Camera, light, temperature, sensor, or custom-card entities are optional and only needed for the content you choose.
+
 Node.js and the packages in `package.json` are needed only by a developer building the JavaScript from source. They are not runtime dependencies on the Echo.
 
 ## Install
@@ -32,3 +36,5 @@ Node.js and the packages in `package.json` are needed only by a developer buildi
 Install **Echo Show Dash Builder Dashboard** as a Dashboard package, then install **Echo Show Dash Builder** as an Integration. The [illustrated installation guide](docs/INSTALLATION.md) covers Marketplace, first launch, and Streamed deployment. The [developer setup](docs/DEVELOPER_SETUP.md) covers source builds.
 
 After installation, the integration automatically creates the **Echo Show Dash Builder** dashboard and adds it to the sidebar. Open it directly from the sidebar; if it is not present, restart Home Assistant once so the integration can finish creating it.
+
+If the dashboard is still missing after the restart, reload the browser and check **Settings → Dashboards → Resources** for the installed JavaScript module. The resource should be supplied by Marketplace; do not add a second manual `/local/` copy.
