@@ -20,7 +20,7 @@ For the controls and illustrated steps, see the [user guide](docs/USER_GUIDE.md)
 
 ## What you need
 
-- **Home Assistant 2026.5 or newer**, with HACS or Home Assistant Marketplace to install the dashboard plugin.
+- **Home Assistant 2026.5 or newer**, with Home Assistant Marketplace. Install the frontend Dashboard package and backend Integration separately.
 - **A TECHO5 Echo Show connected to Home Assistant** to assign a Dash to a device and open its native camera viewer from a camera tile. Camera menus also need camera entities available in Home Assistant.
 - **Dashcast for Streamed presentation.** It renders the Home Assistant dashboard for the Echo, including custom Lovelace cards. TECHO5's Drawn presentation does not render this project's custom cards as designed. See [TECHO5's dashboard guide](https://github.com/HuskerMinion/techo5/blob/main/docs/dashboards.md).
 - **Any optional custom Lovelace cards** you select in the builder must already be installed and working in Home Assistant.
@@ -29,4 +29,4 @@ Node.js and the packages in `package.json` are needed only by a developer buildi
 
 ## Install
 
-Add **Echo Show Dash Builder** as a custom dashboard repository in HACS or Home Assistant Marketplace. The [illustrated installation guide](docs/INSTALLATION.md) covers both installers, first launch, and Streamed deployment. The [developer setup](docs/DEVELOPER_SETUP.md) covers source builds.
+Install **Echo Show Dash Builder Dashboard** as a Dashboard package, then install **Echo Show Dash Builder** as an Integration. The [illustrated installation guide](docs/INSTALLATION.md) covers Marketplace, first launch, and Streamed deployment. The [developer setup](docs/DEVELOPER_SETUP.md) covers source builds.
