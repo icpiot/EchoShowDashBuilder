@@ -2016,7 +2016,6 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
     scalePreviewScreens();
     menuSection?.querySelectorAll<HTMLDetailsElement>("[data-menu-card]").forEach((card) => {
       card.hidden = card.dataset.menuCard !== this.selectedMenuId;
-      if (!card.hidden) card.open = true;
     });
     const menuEditor = menuSection?.querySelector<HTMLElement>(".menu-workspace-editor");
     menuEditor?.insertAdjacentHTML("afterbegin", `<div class="selected-menu-heading" data-selected-menu-heading><div><span class="eyebrow">EDITING MENU</span><h4>${escapeHtml(selectedMenu?.label || "Choose a menu")}</h4><p>Configure the button and the content it shows on the Echo.</p></div><span class="editing-badge">Editing</span></div>`);
@@ -3079,7 +3078,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       // The live preview is rendered by echo-menu-canvas, not by the static
       // layout markup above. Refresh only this camera item so the checkbox is
       // immediately reflected without closing the settings modal.
-      const liveCanvas = root.querySelector<HTMLElement & { config?: any; setConfig?: (config: any) => void }>("[data-menu-preview] echo-menu-canvas");
+      const liveCanvas = root.querySelector<HTMLElement & { config?: any; setConfig?: (config: any) => void; hass?: any }>("[data-menu-preview] echo-menu-canvas");
       if (liveCanvas?.config && liveCanvas.setConfig) {
         const nextItems = (liveCanvas.config.items || []).map((item: any) => item.kind === "camera" && item.camera?.entity === entity
           ? { ...item, camera: { ...item.camera, name_overlay: next[entity] } }
