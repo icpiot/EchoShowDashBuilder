@@ -21,7 +21,7 @@ A saved Dash is a set of builder settings. It does not create a separate Home As
 
 Open **Menus & Content**. Press **Add menu** for another top-bar button. Expand a menu with its down arrow. **Menu settings** controls the button. **Dash contents** controls the tiles it opens.
 
-![A menu's main editing controls](images/menu-editor-map.svg)
+The editor is split into two live sections: **Menu settings** controls the top-bar button, while **Dash contents** controls the tiles shown by that menu. The exact fields vary with the selected action and content type; use the live builder as the source of truth rather than relying on a static mock-up.
 
 1. Set **Menu name** and optionally choose an icon and a state entity for a changing icon. Arrange the menu buttons under **Menu Bar**.
 2. Set **Action** to **Show this menu** for local content or **Navigate to Dashboard** to open another local Home Assistant view. Choose the destination from the list.
