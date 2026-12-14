@@ -31,4 +31,4 @@ Node.js and the packages in `package.json` are needed only by a developer buildi
 
 Install **Echo Show Dash Builder Dashboard** as a Dashboard package, then install **Echo Show Dash Builder** as an Integration. The [illustrated installation guide](docs/INSTALLATION.md) covers Marketplace, first launch, and Streamed deployment. The [developer setup](docs/DEVELOPER_SETUP.md) covers source builds.
 
-After installation, create the builder once from **Settings → Dashboards → Add dashboard → Community dashboards → Echo Show Dash Builder**. Marketplace installs the resource but does not create a Lovelace dashboard automatically.
+After installation, the integration automatically creates the **Echo Show Dash Builder** dashboard and adds it to the sidebar. Open it directly from the sidebar; if it is not present, restart Home Assistant once so the integration can finish creating it.
