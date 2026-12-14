@@ -1883,33 +1883,23 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
           const currentMenu = this.getCurrentConfig().menus.find((entry: any) => entry.id === this.selectedMenuId);
           if (!currentMenu) return;
           root.querySelector('.canvas-tile-settings-modal')?.remove();
-          const order = [...(currentMenu.canvas_order || [])];
-          const visibleIds = Array.from(runtimeHost.querySelector('echo-menu-canvas')?.shadowRoot?.querySelectorAll<HTMLElement>('[data-canvas-item]') || [], (tile) => tile.dataset.canvasItem || '').filter(Boolean);
-          for (const tileId of visibleIds) if (!order.includes(tileId)) order.push(tileId);
-          const index = order.indexOf(String(id));
           const entity = String(id).replace(/^[^:]+:/, '');
           const initial = currentMenu.canvas_layouts?.[id] || currentMenu.item_layouts?.[entity] || currentMenu.lovelace_card_layouts?.[entity] || {};
           const modal = document.createElement('div');
           modal.className = 'camera-settings-modal canvas-tile-settings-modal';
           modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true');
-          modal.innerHTML = `<section class="camera-settings-dialog"><header><h3>${escapeHtml(entity)} tile settings</h3><button type="button" class="camera-settings-close" aria-label="Close tile settings">×</button></header><div class="row"><label>Tile width <select data-canvas-width>${[1,2,3,4,5,6].map((n) => `<option value="${n}" ${n === (Number(initial.width) || 1) ? 'selected' : ''}>${n} wide</option>`).join('')}</select></label><label>Tile height <select data-canvas-height>${tileHeightOptions(initial.height)}</select></label></div><div class="row"><button type="button" data-canvas-move="earlier" ${index <= 0 ? 'disabled' : ''}>Move earlier</button><button type="button" data-canvas-move="later" ${index < 0 || index >= order.length - 1 ? 'disabled' : ''}>Move later</button></div><button type="button" class="danger-action" data-canvas-remove>Remove from this menu</button></section>`;
+          modal.innerHTML = `<section class="camera-settings-dialog"><header><h3>${escapeHtml(entity)} tile settings</h3><button type="button" class="camera-settings-close" aria-label="Close tile settings">×</button></header><div class="row"><label>Tile width <select data-canvas-width>${[1,2,3,4,5,6].map((n) => `<option value="${n}" ${n === (Number(initial.width) || 1) ? 'selected' : ''}>${n} wide</option>`).join('')}</select></label><label>Tile height <select data-canvas-height>${tileHeightOptions(initial.height)}</select></label></div><button type="button" class="danger-action" data-canvas-remove>Remove from this menu</button></section>`;
           root.append(modal);
           const close = () => modal.remove();
           modal.querySelector('.camera-settings-close')?.addEventListener('click', close);
           modal.addEventListener('click', (click) => { if (click.target === modal) close(); });
-          const save = (nextOrder = order) => {
+          const save = () => {
             const width = Number(modal.querySelector<HTMLSelectElement>('[data-canvas-width]')?.value) || 1;
             const height = Number(modal.querySelector<HTMLSelectElement>('[data-canvas-height]')?.value) || 1;
             const layouts = { ...(currentMenu.canvas_layouts || {}), [id]: { ...(currentMenu.canvas_layouts?.[id] || {}), width, height } };
-            this.emit({ menus: this.getCurrentConfig().menus.map((entry: any) => entry.id === currentMenu.id ? { ...entry, canvas_order: nextOrder, canvas_layouts: layouts } : entry) }, true);
+            this.emit({ menus: this.getCurrentConfig().menus.map((entry: any) => entry.id === currentMenu.id ? { ...entry, canvas_layouts: layouts } : entry) }, true);
           };
           modal.querySelectorAll('select').forEach((select) => select.addEventListener('change', () => { save(); close(); }));
-          modal.querySelectorAll<HTMLButtonElement>('[data-canvas-move]').forEach((button) => button.addEventListener('click', () => {
-            const nextOrder = [...order]; const next = index + (button.dataset.canvasMove === 'earlier' ? -1 : 1);
-            if (index < 0 || next < 0 || next >= nextOrder.length) return;
-            [nextOrder[index], nextOrder[next]] = [nextOrder[next], nextOrder[index]];
-            save(nextOrder); close();
-          }));
           modal.querySelector<HTMLButtonElement>('[data-canvas-remove]')?.addEventListener('click', async () => {
             if (await openBuilderDialog({ title: `Remove “${entity}” from this menu?`, message: 'This removes the selected tile from this Dash menu. It does not delete the Home Assistant entity or saved card.', kind: 'confirm', confirmLabel: 'Remove tile' }) !== true) return;
             const cleanId = String(id);
