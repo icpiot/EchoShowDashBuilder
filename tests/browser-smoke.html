@@ -83,7 +83,10 @@
       blocked.some((button) => button.textContent.includes("Echo unavailable")), "Blocked Echos were not labelled and disabled");
     const rect = dialog.getBoundingClientRect();
     const viewportWidth = document.documentElement.clientWidth;
-    check(Math.abs(rect.width - Math.min(240, viewportWidth - 24)) < 2 && rect.right <= viewportWidth, "Chooser does not fit its compact width");
+    // The call chooser is intentionally enlarged for Echo readability. Keep
+    // it contained on narrow screens while matching the approved 600px desktop
+    // presentation.
+    check(Math.abs(rect.width - Math.min(600, viewportWidth - 24)) < 2 && rect.right <= viewportWidth, "Chooser does not fit its readable width");
     check(target.getBoundingClientRect().height >= 44, "Recipient touch target is too short");
     if (!location.hash.includes("preview")) {
       blocked.forEach((button) => button.click());
