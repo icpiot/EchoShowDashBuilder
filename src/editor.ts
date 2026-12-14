@@ -1962,18 +1962,16 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
                 const makeOffset = (axis: 'x' | 'y') => {
                   const label = document.createElement('label'); label.className = 'camera-offset-field';
                   const heading = document.createElement('span'); heading.textContent = `Offset ${axis.toUpperCase()}`;
-                  const value = document.createElement('output'); value.className = 'camera-offset-value'; value.setAttribute('aria-live', 'polite');
                   const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'camera-offset-reset'; reset.textContent = 'Reset'; reset.setAttribute('aria-label', `Reset offset ${axis.toUpperCase()}`);
-                  label.append(heading, value, reset);
+                  label.append(heading, reset);
                   const input = document.createElement('input'); input.type = 'number'; input.inputMode = 'numeric'; input.min = '-100'; input.max = '100'; input.step = '1';
                   input.dataset[axis === 'x' ? 'cameraOffsetX' : 'cameraOffsetY'] = entity;
                   input.setAttribute('aria-label', `Move frame ${axis === 'x' ? 'horizontally' : 'vertically'}`);
                   input.value = String(Math.max(-100, Math.min(100, Number(this.config.camera_overlays?.[entity]?.[`offset_${axis}`] || 0))));
-                  const updateValue = () => { value.textContent = `${input.value}%`; };
-                  const applyOffset = () => { const next = { ...(this.config.camera_overlays || {}) }; const offset = Math.max(-100, Math.min(100, Number(input.value) || 0)); input.value = String(offset); next[entity] = { ...(next[entity] || {}), [`offset_${axis}`]: offset }; updateValue(); this.emit({ camera_overlays: next }, false); void refreshPreview(); };
+                  const applyOffset = () => { const next = { ...(this.config.camera_overlays || {}) }; const offset = Math.max(-100, Math.min(100, Number(input.value) || 0)); input.value = String(offset); next[entity] = { ...(next[entity] || {}), [`offset_${axis}`]: offset }; this.emit({ camera_overlays: next }, false); void refreshPreview(); };
                   input.addEventListener('input', applyOffset); input.addEventListener('change', applyOffset);
                   reset.addEventListener('click', () => { input.value = '0'; input.dispatchEvent(new Event('change', { bubbles: true })); });
-                  updateValue(); settingsRow?.append(label); label.append(input);
+                  settingsRow?.append(label); label.append(input);
                 };
                 makeOffset('x'); makeOffset('y');
               }
