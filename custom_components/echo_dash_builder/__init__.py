@@ -4,7 +4,7 @@ import asyncio
 from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import EVENT_HOMEASSISTANT_STARTED, HomeAssistant, ServiceCall
 import voluptuous as vol
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
@@ -102,10 +102,16 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     # Create the builder dashboard the first time the integration is loaded.
     # This keeps a new install out of the generic blank-dashboard flow: users
     # get the same full-page builder entry that existing installations use.
-    if not hass.data[DOMAIN].get("builder_dashboard_task"):
-        hass.data[DOMAIN]["builder_dashboard_task"] = hass.async_create_task(
-            _ensure_builder_dashboard(hass)
+    if not hass.data[DOMAIN].get("builder_dashboard_listener"):
+        async def create_builder_on_start(_event: object) -> None:
+            await _ensure_builder_dashboard(hass)
+        hass.data[DOMAIN]["builder_dashboard_listener"] = hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STARTED, create_builder_on_start
         )
+        if hass.is_running:
+            hass.data[DOMAIN]["builder_dashboard_task"] = hass.async_create_task(
+                _ensure_builder_dashboard(hass)
+            )
     return True
 
 
