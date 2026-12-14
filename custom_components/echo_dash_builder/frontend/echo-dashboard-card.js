@@ -94,7 +94,8 @@ function localDashboardPath(value) {
   }
 }
 function generateEchoDashboard(config, hass) {
-  if (config.echo_managed === false || String(config.title || "") === "Echo Show Dash Builder" && !String(config.echo_target || "").trim()) {
+  const title = String(config.title || "").trim();
+  if (config.echo_managed === false || !String(config.echo_target || "").trim() && (title === "Echo Show" || title === "Echo Show Dash Builder")) {
     return {
       title: config.title || "Echo Show Dash Builder",
       views: [{
@@ -178,8 +179,8 @@ function generateEchoDashboard(config, hass) {
     if (raw?.type === "call" || String(raw?.label || "").trim().toLowerCase() === "call") Object.assign(status, { type: "call", call_device: String(raw?.call_device || ""), call_type: raw?.call_type === "video" ? "video" : "voice" });
   });
   const menuCard = (active_path) => ({ type: "custom:echo-menu", items: menuItems, toggles: menuToggles, statuses: menuStatuses, stats_layout: { ...config.menu_bar_layout || {}, active_color: config.menu_bar_active_color }, call_source: config.echo_target, active_path });
-  const view = (title, path, content = []) => ({
-    title,
+  const view = (title2, path, content = []) => ({
+    title: title2,
     path,
     type: "panel",
     cards: [{ type: "vertical-stack", cards: [menuCard(path), ...content] }]
