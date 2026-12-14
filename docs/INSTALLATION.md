@@ -31,6 +31,8 @@ See the official [Marketplace instructions](https://www.home-assistant.io/integr
 
 ## 3. Create the builder dashboard
 
+Marketplace installs the frontend resource but does not create a Lovelace dashboard automatically. Home Assistant requires this one-time dashboard creation step so you can choose its name and whether it appears in the sidebar.
+
 1. Reload Home Assistant in your desktop browser.
 2. Open **Settings → Dashboards → Add dashboard**.
 3. Under **Community dashboards**, choose **Echo Show Dash Builder**.
