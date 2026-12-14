@@ -1,6 +1,7 @@
 """Secure server-side DashCast configuration and deployment services."""
 from __future__ import annotations
 import asyncio
+import logging
 from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
@@ -14,6 +15,8 @@ from homeassistant.components.lovelace.dashboard import DashboardsCollection
 from homeassistant.components.http import StaticPathConfig
 
 from .const import *
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[str] = ["sensor"]
 FRONTEND_URL = "/echo_dash_builder/echo-dashboard-card.js"
@@ -117,24 +120,30 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
 async def _ensure_builder_dashboard(hass: HomeAssistant) -> None:
     """Create and seed the user-facing builder dashboard once."""
-    try:
-        lovelace = hass.data.get(LOVELACE_DATA)
-        if lovelace is None:
-            return
-        collection = DashboardsCollection(hass)
-        await collection.async_load()
-        if any(str(item.get("url_path")) == "echo-show-dash-builder" for item in collection.async_items()):
-            return
-        await collection.async_create_item({
-            "allow_single_word": True,
-            "icon": "mdi:view-dashboard",
-            "title": "Echo Show Dash Builder",
-            "url_path": "echo-show-dash-builder",
-            "show_in_sidebar": True,
-            "require_admin": False,
-        })
-        store = lovelace.dashboards.get("echo-show-dash-builder")
-        if store is not None:
+    for attempt in range(5):
+        try:
+            lovelace = hass.data.get(LOVELACE_DATA)
+            if lovelace is None:
+                raise RuntimeError("Lovelace is not ready")
+            collection = DashboardsCollection(hass)
+            await collection.async_load()
+            item = next(
+                (entry for entry in collection.async_items()
+                 if str(entry.get("url_path")) == "echo-show-dash-builder"),
+                None,
+            )
+            if item is None:
+                await collection.async_create_item({
+                    "allow_single_word": True,
+                    "icon": "mdi:view-dashboard",
+                    "title": "Echo Show Dash Builder",
+                    "url_path": "echo-show-dash-builder",
+                    "show_in_sidebar": True,
+                    "require_admin": False,
+                })
+            store = lovelace.dashboards.get("echo-show-dash-builder")
+            if store is None:
+                raise RuntimeError("Builder dashboard store was not created")
             await store.async_save({
                 "strategy": {
                     "type": "custom:echo-show",
@@ -142,8 +151,13 @@ async def _ensure_builder_dashboard(hass: HomeAssistant) -> None:
                     "echo_managed": False,
                 }
             })
-    except Exception as err:  # pragma: no cover - HA version-dependent startup
-        hass.data.setdefault(DOMAIN, {})["builder_dashboard_error"] = str(err)
+            hass.data.setdefault(DOMAIN, {})["builder_dashboard_ready"] = True
+            return
+        except Exception as err:  # pragma: no cover - HA version-dependent startup
+            hass.data.setdefault(DOMAIN, {})["builder_dashboard_error"] = str(err)
+            _LOGGER.warning("Unable to create Echo Show Dash Builder dashboard (attempt %s): %s", attempt + 1, err)
+            if attempt < 4:
+                await asyncio.sleep(2)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
