@@ -799,20 +799,9 @@ class EchoShowEditor extends HTMLElement {
       const hasServices = hasPathAndShow(actionPrefix);
       const hasServerService = hasServices && Boolean(esphomeServices[`${actionPrefix}_dashboard_server`]);
       const hasDashboardEntities = Boolean(states[dashboard] && states[dashboardToShow] && Array.isArray(states[dashboardToShow]?.attributes?.options));
-      const controlEntity = (patterns: string[]) => Object.keys(states).find((entity) => {
-        const lower = entity.toLowerCase();
-        return (lower.startsWith(`switch.${key}_`) || lower.startsWith(`select.${key}_`) || lower.startsWith(`number.${key}_`) || lower.startsWith(`input_number.${key}_`)) && patterns.some((pattern) => lower.includes(pattern));
-      });
-      const presentationControls = [
-        ["clock-return", "Dashboard returns to clock after", ["returns_to_clock", "return_to_clock", "clock_after"]],
-        ["dim-idle", "Dim after idle", ["dim_after_idle", "idle_dim", "dim_idle"]],
-        ["gestures", "Gestures", ["gestures", "gesture"]],
-        ["intercom-dnd", "Intercom do not disturb", ["intercom_do_not_disturb", "do_not_disturb", "intercom_dnd"]],
-      ].flatMap(([controlKey, label, patterns]) => {
-        const entity = controlEntity(patterns as string[]);
-        return entity ? [{ key: controlKey as string, label: label as string, entity, domain: entity.split(".")[0] }] : [];
-      });
-      return { key, actionPrefix, label: friendly.replace(/ dashboard to show$/i, ""), dashboard, dashboardToShow, idle, canAttach: hasServices || hasDashboardEntities, attachMode: (hasServices ? "service" : "entities") as "service" | "entities", hasServices, hasServerService, presentationControls };
+      // TECHO5 does not expose these optional presentation controls reliably
+      // across devices. Do not render unavailable/dead inputs in Deployment.
+      return { key, actionPrefix, label: friendly.replace(/ dashboard to show$/i, ""), dashboard, dashboardToShow, idle, canAttach: hasServices || hasDashboardEntities, attachMode: (hasServices ? "service" : "entities") as "service" | "entities", hasServices, hasServerService, presentationControls: [] };
     }).filter((target) => states[target.dashboard] || states[target.dashboardToShow]);
   }
   private async loadMdiIconNames(): Promise<string[]> {
