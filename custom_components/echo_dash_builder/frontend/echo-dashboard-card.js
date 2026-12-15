@@ -1203,8 +1203,35 @@ var EchoMenuCanvas = class extends HTMLElement {
     const tile = this.shadowRoot?.querySelector(`.item[data-canvas-item="${CSS.escape(id)}"]`);
     if (!existing || !tile) return;
     const columns = Math.max(1, Math.min(this.config.header_grid ? MENU_BAR_MAX_COLUMNS : 10, Number(this.config.columns) || 3));
-    const nextWidth = Math.max(1, Math.min(columns, Math.round(width) || 1));
-    const nextHeight = tileRowSpan(height, this.config.max_item_height);
+    const requestedWidth = Math.max(1, Math.min(columns, Math.round(width) || 1));
+    const requestedHeight = tileRowSpan(height, this.config.max_item_height);
+    const startColumn = Math.max(1, Number(tile.style.gridColumn.match(/^(\d+)\s*\//)?.[1]) || Number(existing.layout?.column) || 1);
+    const startRow = Math.max(1, Number(tile.style.gridRow.match(/^(\d+)\s*\//)?.[1]) || Number(existing.layout?.row) || 1);
+    const overlaps = (a, b) => a.column < b.column + b.width && a.column + a.width > b.column && a.row < b.row + b.height && a.row + a.height > b.row;
+    const siblingPositions = Array.from(this.shadowRoot?.querySelectorAll(".canvas > .item") || []).filter((candidate) => candidate !== tile).map((candidate) => ({
+      row: Math.max(1, Number(candidate.style.gridRow.match(/^(\d+)\s*\//)?.[1]) || Number(items.find((item) => String(item?.id || "") === candidate.dataset.canvasItem)?.layout?.row) || 1),
+      column: Math.max(1, Number(candidate.style.gridColumn.match(/^(\d+)\s*\//)?.[1]) || Number(items.find((item) => String(item?.id || "") === candidate.dataset.canvasItem)?.layout?.column) || 1),
+      width: Math.max(1, Number(candidate.dataset.canvasWidth) || 1),
+      height: Math.max(1, Number(candidate.dataset.canvasHeight) || 1)
+    }));
+    let nextWidth = requestedWidth;
+    let nextHeight = requestedHeight;
+    if (siblingPositions.some((position) => overlaps({ row: startRow, column: startColumn, width: nextWidth, height: nextHeight }, position))) {
+      let found;
+      for (let candidateHeight = requestedHeight; candidateHeight >= 1 && !found; candidateHeight--) {
+        for (let candidateWidth = requestedWidth; candidateWidth >= 1; candidateWidth--) {
+          const candidate = { row: startRow, column: startColumn, width: candidateWidth, height: candidateHeight };
+          if (!siblingPositions.some((position) => overlaps(candidate, position))) {
+            found = { width: candidateWidth, height: candidateHeight };
+            break;
+          }
+        }
+      }
+      if (found) {
+        nextWidth = found.width;
+        nextHeight = found.height;
+      }
+    }
     const nextItem = { ...existing, width: nextWidth, height: nextHeight, layout: { ...existing.layout || {}, width: nextWidth, height: nextHeight } };
     this.config = { ...this.config, items: items.map((item) => item === existing ? nextItem : item) };
     tile.dataset.canvasWidth = String(nextWidth);
@@ -1226,6 +1253,7 @@ var EchoMenuCanvas = class extends HTMLElement {
         child.hass = this._hass;
       }
     }
+    return { width: nextWidth, height: nextHeight };
   }
   set hass(value) {
     this._hass = value;
@@ -2684,20 +2712,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       const hasServices = hasPathAndShow(actionPrefix);
       const hasServerService = hasServices && Boolean(esphomeServices[`${actionPrefix}_dashboard_server`]);
       const hasDashboardEntities = Boolean(states[dashboard] && states[dashboardToShow] && Array.isArray(states[dashboardToShow]?.attributes?.options));
-      const controlEntity = (patterns) => Object.keys(states).find((entity) => {
-        const lower = entity.toLowerCase();
-        return (lower.startsWith(`switch.${key}_`) || lower.startsWith(`select.${key}_`) || lower.startsWith(`number.${key}_`) || lower.startsWith(`input_number.${key}_`)) && patterns.some((pattern) => lower.includes(pattern));
-      });
-      const presentationControls = [
-        ["clock-return", "Dashboard returns to clock after", ["returns_to_clock", "return_to_clock", "clock_after"]],
-        ["dim-idle", "Dim after idle", ["dim_after_idle", "idle_dim", "dim_idle"]],
-        ["gestures", "Gestures", ["gestures", "gesture"]],
-        ["intercom-dnd", "Intercom do not disturb", ["intercom_do_not_disturb", "do_not_disturb", "intercom_dnd"]]
-      ].flatMap(([controlKey, label, patterns]) => {
-        const entity = controlEntity(patterns);
-        return entity ? [{ key: controlKey, label, entity, domain: entity.split(".")[0] }] : [];
-      });
-      return { key, actionPrefix, label: friendly.replace(/ dashboard to show$/i, ""), dashboard, dashboardToShow, idle, canAttach: hasServices || hasDashboardEntities, attachMode: hasServices ? "service" : "entities", hasServices, hasServerService, presentationControls };
+      return { key, actionPrefix, label: friendly.replace(/ dashboard to show$/i, ""), dashboard, dashboardToShow, idle, canAttach: hasServices || hasDashboardEntities, attachMode: hasServices ? "service" : "entities", hasServices, hasServerService, presentationControls: [] };
     }).filter((target) => states[target.dashboard] || states[target.dashboardToShow]);
   }
   async loadMdiIconNames() {
@@ -3081,12 +3096,32 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     };
     const managedPreview = this.managedDashboards.find((dashboard) => dashboard.target === selectedTarget);
     root.innerHTML = `<style>
+      :host{--primary-color:#13cde5!important;--builder-accent:#0876d1;--builder-cyan:#13cde5;--builder-navy:#062653;--builder-soft:#e8faff}
+      .section-nav{background:color-mix(in srgb,var(--card-background-color,var(--primary-background-color)) 92%,#13cde5 8%)!important}
+      .section-nav button.active{background:#e8faff!important;color:#075bb0!important}
+      .section-nav button:hover,.section-nav button:focus{border-color:#13cde5!important;background:color-mix(in srgb,#13cde5 12%,transparent)!important}
+      .section-nav.collapsed .section-nav-toggle{color:#0876d1!important}
+      .quick-start{background:color-mix(in srgb,#13cde5 5%,var(--card-background-color,var(--primary-background-color)))!important}
+      .visual-layout,.menu-editor-group,.menu-content-source,.camera-appearance,.toggle-config{background:color-mix(in srgb,#13cde5 5%,var(--card-background-color,var(--primary-background-color)))!important}
+      .save-explainer,.dash-contents-panel{border-left-color:#13cde5!important;background:color-mix(in srgb,#13cde5 6%,var(--card-background-color,var(--primary-background-color)))!important}
+      .primary-action,#save-profile,#header-save-profile,#menu-controls .menu-bar-preview-tools>.primary-action{background:#0876d1!important;border-color:#0876d1!important;color:#fff!important}
+      .primary-action:hover,#save-profile:hover,#header-save-profile:hover{background:#075bb0!important}
+      .builder-app-header{border-bottom-color:rgba(19,205,229,.28)!important;background:linear-gradient(135deg,#062653 0%,#0a3970 62%,#0876d1 100%)!important;color:#fff!important;box-shadow:0 8px 24px rgba(6,38,83,.18)}
+      .builder-app-header small,.builder-app-header .header-dash-name{color:rgba(255,255,255,.78)!important}
+      .builder-app-header button:not(.primary-action){border-color:rgba(255,255,255,.28)!important;background:rgba(255,255,255,.1)!important;color:#fff!important}
+      .builder-app-header button:not(.primary-action):hover{background:rgba(19,205,229,.22)!important;border-color:#13cde5!important}
+      .section,.overview-card,.deployment-panel,.menu-workspace-list,.menu-secondary-settings,.deployment-history-panel{border-color:rgba(8,118,209,.22)!important;box-shadow:0 4px 16px rgba(6,38,83,.06)}
+      button.primary-action,#save-profile,#header-save-profile{border-radius:8px!important;box-shadow:0 4px 12px rgba(8,118,209,.22)}
+      input:focus,select:focus,textarea:focus{border-color:#13cde5!important;box-shadow:0 0 0 2px rgba(19,205,229,.18)!important;outline:none!important}
+      .brand-mark{position:relative;display:grid!important;grid-template-columns:repeat(2,1fr);grid-template-rows:repeat(2,1fr);gap:3px;width:34px!important;height:34px!important;padding:4px;border-radius:8px;background:#062653!important;box-shadow:0 0 0 4px rgba(19,205,229,.16),0 6px 16px rgba(8,118,209,.25)}.brand-mark span{border-radius:3px;background:linear-gradient(145deg,#13cde5,#0876d1)!important;opacity:1!important}
+      .builder-app-header button:not(.primary-action),.section-nav button,.menu-config button:not(.visual-layout-actions button),#setup-library .row button,.menu-secondary-settings button,.deployment-history-panel button,.builder-dialog-actions button,.camera-settings-close{color:#075bb0!important}.section-nav button.active,.sidebar-menu-panel .menu-workspace-list button[data-menu-focus].selected{background:#e8faff!important;color:#075bb0!important}.section-nav button.active{border-left-color:#13cde5!important}.quick-steps button::before{background:#e8faff!important;color:#075bb0!important}.item-order{color:#0876d1!important}.builder-dialog-actions button:last-child,#echo-deployment #echo-create-dashboard{background:#0876d1!important;border-color:#0876d1!important}.builder-dialog-actions button:last-child:hover,#echo-deployment #echo-create-dashboard:hover{background:#075bb0!important}
+      .overview-card strong,.dash-apply-context strong{color:#062653}
       .tile-add-warning{margin:6px 0;padding:8px 10px;border:1px solid #d9a25d;border-radius:8px;background:#fff4e4;color:#664315;font-size:.86rem}.preview-save-feedback{grid-column:1/-1;font-size:.84rem}.preview-save-feedback:empty{display:none}
       .preview-layout-settings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}.preview-layout-settings label{display:grid;gap:4px;font-size:.82rem;font-weight:650;color:var(--builder-muted)}.preview-layout-settings select{width:100%}.echo-preview-screen.rows-fixed,.echo-preview-screen.fit-area{min-height:360px}.echo-preview-screen.rows-fixed .echo-preview-content,.echo-preview-screen.fit-area .echo-preview-content{display:flex;min-height:0}.echo-preview-screen.rows-fixed .echo-preview-tiles,.echo-preview-screen.fit-area .echo-preview-tiles{flex:1;min-height:0;height:100%}.echo-preview-screen.fit-area .echo-preview-tiles{grid-auto-rows:minmax(0,1fr)}.echo-preview-screen.fit-area .echo-preview-tiles span{aspect-ratio:auto}.echo-preview-screen.fit-area .runtime-preview-wall{height:100%;flex:1;display:block}.echo-preview-screen.rows-fixed:not(.fit-area) .echo-preview-content{overflow:auto!important}.echo-preview-screen.rows-fixed:not(.fit-area) .runtime-preview-wall{height:auto;display:block}.echo-preview-screen.rows-fixed .echo-preview-tiles{grid-template-rows:repeat(var(--preview-rows),minmax(0,1fr));grid-auto-rows:minmax(0,1fr);align-content:stretch}@media(max-width:600px){.preview-layout-settings{grid-template-columns:1fr}.preview-layout-settings label{font-size:.78rem}}
       .echo-preview-screen.fit-area{scrollbar-width:none}.echo-preview-screen.fit-area .echo-preview-content,.echo-preview-screen.fit-area .runtime-preview-content{overflow:visible!important;overflow-y:visible!important;overflow-x:visible!important}.echo-preview-screen.fit-area *::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}
       #menu-controls .action-library #add-camera-action{min-height:44px!important}
       .camera-visual-layout,.native-visual-layout,.menu-config>.visual-layout:not(.unified-canvas){display:none!important}.menu-preview-panel>.visual-layout,.unified-canvas{display:none!important}.unified-canvas .visual-layout-item{position:relative;overflow:hidden}.unified-canvas .visual-layout-item>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.32;pointer-events:none}.unified-canvas .visual-layout-item>*:not(img){position:relative;z-index:1}.visual-layout-actions{display:flex!important}.preview-tile-actions button:not([data-camera-settings]){display:none!important}.preview-tile-resize{position:absolute;right:3px;bottom:3px;width:16px;height:16px;cursor:nwse-resize;border-right:2px solid #fff;border-bottom:2px solid #fff;opacity:.85;z-index:3}.preview-tile-resize:hover{opacity:1}
-      :host{display:block;font-family:Arial,sans-serif;padding:16px;box-sizing:border-box;color:var(--primary-text-color);--builder-line:var(--divider-color,rgba(127,127,127,.35))}
+      :host{display:block;font-family:Arial,sans-serif;padding:16px;box-sizing:border-box;color:var(--primary-text-color);--builder-line:var(--divider-color,rgba(127,127,127,.35));--builder-accent:#0876d1;--builder-cyan:#13cde5;--builder-navy:#062653;--builder-soft:#e8faff}
       /* Home Assistant renders strategy editors inside a narrow Add-dashboard
          dialog.  Use the host's actual width (rather than the outer viewport)
          so the builder cannot keep its desktop two-column geometry in that
@@ -3118,10 +3153,15 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       :host(.embedded-community) #menu-controls:not([hidden]),
       :host(.embedded-community) .deployment-settings-panel>.row{grid-template-columns:minmax(0,1fr)}
       :host(.embedded-community) .deployment-settings-panel>.row:has(input[type=checkbox]){grid-template-columns:minmax(0,1fr) auto}
-      .section-nav{position:sticky;top:8px;z-index:5;float:left;width:170px;display:flex;flex-direction:column;gap:6px;margin:0 18px 18px 0;padding:8px;background:var(--card-background-color,var(--primary-background-color));border:1px solid var(--builder-line);border-radius:10px}.section-nav button{text-align:left;padding:9px 10px;border:1px solid transparent;border-radius:7px;background:transparent;color:inherit;cursor:pointer;font-size:.9em}.section-nav button:hover,.section-nav button:focus{border-color:var(--primary-color,#03a9f4);background:color-mix(in srgb,var(--primary-color,#03a9f4) 9%,transparent);outline:none}.section{margin-left:200px}.quick-start{border:1px solid var(--builder-line);border-radius:10px}.quick-steps{display:flex;gap:8px;flex-wrap:wrap;padding-left:24px}.quick-steps button{padding:7px 9px;border:1px solid var(--builder-line);border-radius:7px;background:var(--card-background-color,var(--primary-background-color));color:inherit;cursor:pointer}.readiness-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;margin-top:10px}.readiness{padding:7px 9px;border-radius:7px;font-size:.88em}.readiness.ready{background:color-mix(in srgb,#2e9d5b 14%,transparent);color:#19733d}.readiness.needs-attention{background:color-mix(in srgb,#f39c12 15%,transparent);color:#8a5500}.dependency-warning{margin-top:10px;padding:9px 10px;border-left:3px solid #f39c12;background:color-mix(in srgb,#f39c12 10%,transparent)}@media(max-width:700px){.section-nav{float:none;width:auto;position:sticky;top:0;flex-direction:row;overflow:auto;margin:0 0 10px;border-radius:0}.section-nav button{white-space:nowrap}.section{margin-left:0}.quick-steps{display:block}.quick-steps li{margin:6px 0}}
+      .section-nav{position:sticky;top:8px;z-index:5;float:left;width:170px;display:flex;flex-direction:column;gap:6px;margin:0 18px 18px 0;padding:8px;background:var(--card-background-color,var(--primary-background-color));border:1px solid var(--builder-line);border-radius:10px}.section-nav button{text-align:left;padding:9px 10px;border:1px solid transparent;border-radius:7px;background:transparent;color:inherit;cursor:pointer;font-size:.9em}.section-nav button:hover,.section-nav button:focus{border-color:var(--builder-cyan,#13cde5);background:color-mix(in srgb,var(--builder-cyan,#13cde5) 9%,transparent);outline:none}.section{margin-left:200px}.quick-start{border:1px solid var(--builder-line);border-radius:10px}.quick-steps{display:flex;gap:8px;flex-wrap:wrap;padding-left:24px}.quick-steps button{padding:7px 9px;border:1px solid var(--builder-line);border-radius:7px;background:var(--card-background-color,var(--primary-background-color));color:inherit;cursor:pointer}.readiness-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;margin-top:10px}.readiness{padding:7px 9px;border-radius:7px;font-size:.88em}.readiness.ready{background:color-mix(in srgb,var(--builder-cyan,#13cde5) 16%,transparent);color:var(--builder-navy,#062653)}.readiness.needs-attention{background:color-mix(in srgb,#f39c12 15%,transparent);color:#8a5500}.dependency-warning{margin-top:10px;padding:9px 10px;border-left:3px solid #f39c12;background:color-mix(in srgb,#f39c12 10%,transparent)}@media(max-width:700px){.section-nav{float:none;width:auto;position:sticky;top:0;flex-direction:row;overflow:auto;margin:0 0 10px;border-radius:0}.section-nav button{white-space:nowrap}.section{margin-left:0}.quick-steps{display:block}.quick-steps li{margin:6px 0}}
       .section{margin-left:200px;padding:22px 0 24px;border-top:2px solid var(--builder-line)}.section:first-of-type{border-top:0;padding-top:4px}.section[hidden]{display:none}.section-nav button.active{background:color-mix(in srgb,var(--primary-color,#6750d8) 15%,transparent);color:var(--primary-color,#6750d8);font-weight:700}.overview-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:12px 0 18px}.overview-card{padding:16px;border:1px solid var(--builder-line);border-radius:12px;background:var(--card-background-color,var(--primary-background-color));min-width:0}.overview-card span{font-size:.8em;opacity:.72}.overview-card strong{display:block;margin-top:6px;font-size:1.05em;overflow-wrap:anywhere}.quick-start{background:color-mix(in srgb,var(--primary-color,#6750d8) 3%,var(--card-background-color,var(--primary-background-color)))}@media(max-width:700px){.section{margin-left:0}}
       .overview-panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;margin-top:18px}.overview-panel{padding:14px;border:1px solid var(--builder-line);border-radius:10px;background:var(--card-background-color,var(--primary-background-color))}.overview-panel-heading{display:flex;justify-content:space-between;align-items:center;gap:8px}.overview-panel h4{margin:0}.overview-panel ul{list-style:none;margin:10px 0 0;padding:0}.overview-panel li{display:flex;justify-content:space-between;gap:10px;padding:9px 2px;border-top:1px solid var(--builder-line)}.overview-panel small{opacity:.7;white-space:nowrap}.overview-panel button{cursor:pointer}
       /* Workspace polish: keep the editor visually calm and scannable. */
+      /* Keep status and active-state surfaces on the approved cyan/navy palette. */
+      .section-nav button.active,.sidebar-menu-panel .menu-workspace-list button[data-menu-focus].selected{background:#e8faff!important;color:#062653!important;border-color:#13cde5!important}
+      .readiness.ready,.deployment-readiness li.ready,.rail-status.ready,.hero-state.ready{background:#e8faff!important;color:#062653!important}
+      .builder-dialog-actions button:last-child,#echo-deployment #echo-create-dashboard,.deployment-publish-panel button{background:#0876d1!important;border-color:#0876d1!important;color:#fff!important}
+      .item-order,.editing-badge,.dash-library-tile.add-tile,.dash-tile-icon{color:#075bb0!important}.editing-badge,.dash-tile-icon{background:#e8faff!important}
       .section-nav-toggle{display:flex!important;justify-content:center!important;align-items:center!important;min-height:28px!important;padding:3px!important;font-size:1.1rem!important;color:var(--builder-muted)!important}.section-nav-icon{display:none;width:24px;text-align:center;font-size:1.35rem;line-height:1}.section-nav.collapsed{width:54px;align-items:center}.section-nav.collapsed button:not(.section-nav-toggle){display:flex;justify-content:center;align-items:center;min-height:46px;padding:9px 4px}.section-nav.collapsed .section-nav-icon{display:inline-block}.section-nav.collapsed .section-nav-label{display:none}.section-nav.collapsed~.section{margin-left:76px}
       .section-nav{float:left;width:190px;position:sticky;top:8px;display:flex;flex-direction:column;gap:5px;margin:0 22px 18px 0;padding:8px;background:color-mix(in srgb,var(--card-background-color,var(--primary-background-color)) 94%,var(--primary-color,#6750d8) 6%);box-shadow:0 2px 8px rgba(0,0,0,.08);border-radius:12px}.section-nav button{width:100%;text-align:left;font-weight:600;white-space:nowrap}.section{margin-left:212px;padding:18px 0 22px;border-top:1px solid var(--builder-line)}.section:first-of-type{padding-top:0}.section>h3{margin:0 0 6px;font-size:1.18em}.section>.hint{max-width:78ch;line-height:1.45}.quick-start{padding:16px;border:1px solid var(--builder-line);box-shadow:0 1px 3px rgba(0,0,0,.05)}.overview-card{padding:13px;border-radius:10px}.overview-cards{gap:8px;margin:12px 0 16px}.menu-config,.toggle-config{box-shadow:0 1px 3px rgba(0,0,0,.04)}
       @media(max-width:700px){.section-nav{float:none;width:auto;position:sticky;top:0;flex-direction:row;overflow:auto;margin:0 0 10px;border-radius:0}.section-nav button{width:auto;flex:0 0 auto;text-align:center}.section{margin-left:0;padding-top:14px}}
@@ -3762,11 +3802,11 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
           const { id = "", width = 1, height = 1 } = event.detail || {};
           const selected = this.getCurrentConfig().menus.find((entry) => entry.id === this.selectedMenuId);
           if (!selected || !id) return;
-          const layouts = { ...selected.canvas_layouts || {}, [id]: { ...selected.canvas_layouts?.[id] || {}, width, height } };
-          this.emit({ menus: this.getCurrentConfig().menus.map((entry) => entry.id === selected.id ? { ...entry, canvas_layouts: layouts } : entry) }, false);
           const liveCanvas = runtimeHost.querySelector("echo-menu-canvas");
-          if (liveCanvas?.updateItemLayout) liveCanvas.updateItemLayout(id, width, height);
-          else this.render();
+          const applied = liveCanvas?.updateItemLayout?.(id, width, height) || { width, height };
+          const layouts = { ...selected.canvas_layouts || {}, [id]: { ...selected.canvas_layouts?.[id] || {}, width: applied.width, height: applied.height } };
+          this.emit({ menus: this.getCurrentConfig().menus.map((entry) => entry.id === selected.id ? { ...entry, canvas_layouts: layouts } : entry) }, false);
+          if (!liveCanvas?.updateItemLayout) this.render();
         });
         runtimeHost.addEventListener("echo-builder-canvas-move", (event) => {
           const { source = "", target = "" } = event.detail || {};
@@ -3794,39 +3834,27 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
           const currentMenu = this.getCurrentConfig().menus.find((entry) => entry.id === this.selectedMenuId);
           if (!currentMenu) return;
           root.querySelector(".canvas-tile-settings-modal")?.remove();
-          const order = [...currentMenu.canvas_order || []];
-          const visibleIds = Array.from(runtimeHost.querySelector("echo-menu-canvas")?.shadowRoot?.querySelectorAll("[data-canvas-item]") || [], (tile) => tile.dataset.canvasItem || "").filter(Boolean);
-          for (const tileId of visibleIds) if (!order.includes(tileId)) order.push(tileId);
-          const index = order.indexOf(String(id));
           const entity = String(id).replace(/^[^:]+:/, "");
           const initial = currentMenu.canvas_layouts?.[id] || currentMenu.item_layouts?.[entity] || currentMenu.lovelace_card_layouts?.[entity] || {};
           const modal = document.createElement("div");
           modal.className = "camera-settings-modal canvas-tile-settings-modal";
           modal.setAttribute("role", "dialog");
           modal.setAttribute("aria-modal", "true");
-          modal.innerHTML = `<section class="camera-settings-dialog"><header><h3>${escapeHtml(entity)} tile settings</h3><button type="button" class="camera-settings-close" aria-label="Close tile settings">\xD7</button></header><div class="row"><label>Tile width <select data-canvas-width>${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${n === (Number(initial.width) || 1) ? "selected" : ""}>${n} wide</option>`).join("")}</select></label><label>Tile height <select data-canvas-height>${tileHeightOptions(initial.height)}</select></label></div><div class="row"><button type="button" data-canvas-move="earlier" ${index <= 0 ? "disabled" : ""}>Move earlier</button><button type="button" data-canvas-move="later" ${index < 0 || index >= order.length - 1 ? "disabled" : ""}>Move later</button></div><button type="button" class="danger-action" data-canvas-remove>Remove from this menu</button></section>`;
+          modal.innerHTML = `<section class="camera-settings-dialog"><header><h3>${escapeHtml(entity)} tile settings</h3><button type="button" class="camera-settings-close" aria-label="Close tile settings">\xD7</button></header><div class="row"><label>Tile width <select data-canvas-width>${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${n === (Number(initial.width) || 1) ? "selected" : ""}>${n} wide</option>`).join("")}</select></label><label>Tile height <select data-canvas-height>${tileHeightOptions(initial.height)}</select></label></div><button type="button" class="danger-action" data-canvas-remove>Remove from this menu</button></section>`;
           root.append(modal);
           const close = () => modal.remove();
           modal.querySelector(".camera-settings-close")?.addEventListener("click", close);
           modal.addEventListener("click", (click) => {
             if (click.target === modal) close();
           });
-          const save = (nextOrder = order) => {
+          const save = () => {
             const width = Number(modal.querySelector("[data-canvas-width]")?.value) || 1;
             const height = Number(modal.querySelector("[data-canvas-height]")?.value) || 1;
             const layouts = { ...currentMenu.canvas_layouts || {}, [id]: { ...currentMenu.canvas_layouts?.[id] || {}, width, height } };
-            this.emit({ menus: this.getCurrentConfig().menus.map((entry) => entry.id === currentMenu.id ? { ...entry, canvas_order: nextOrder, canvas_layouts: layouts } : entry) }, true);
+            this.emit({ menus: this.getCurrentConfig().menus.map((entry) => entry.id === currentMenu.id ? { ...entry, canvas_layouts: layouts } : entry) }, true);
           };
           modal.querySelectorAll("select").forEach((select) => select.addEventListener("change", () => {
             save();
-            close();
-          }));
-          modal.querySelectorAll("[data-canvas-move]").forEach((button) => button.addEventListener("click", () => {
-            const nextOrder = [...order];
-            const next = index + (button.dataset.canvasMove === "earlier" ? -1 : 1);
-            if (index < 0 || next < 0 || next >= nextOrder.length) return;
-            [nextOrder[index], nextOrder[next]] = [nextOrder[next], nextOrder[index]];
-            save(nextOrder);
             close();
           }));
           modal.querySelector("[data-canvas-remove]")?.addEventListener("click", async () => {
@@ -3932,15 +3960,12 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
                   label.className = "camera-offset-field";
                   const heading2 = document.createElement("span");
                   heading2.textContent = `Offset ${axis.toUpperCase()}`;
-                  const value = document.createElement("output");
-                  value.className = "camera-offset-value";
-                  value.setAttribute("aria-live", "polite");
                   const reset = document.createElement("button");
                   reset.type = "button";
                   reset.className = "camera-offset-reset";
                   reset.textContent = "Reset";
                   reset.setAttribute("aria-label", `Reset offset ${axis.toUpperCase()}`);
-                  label.append(heading2, value, reset);
+                  label.append(heading2, reset);
                   const input = document.createElement("input");
                   input.type = "number";
                   input.inputMode = "numeric";
@@ -3950,15 +3975,11 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
                   input.dataset[axis === "x" ? "cameraOffsetX" : "cameraOffsetY"] = entity;
                   input.setAttribute("aria-label", `Move frame ${axis === "x" ? "horizontally" : "vertically"}`);
                   input.value = String(Math.max(-100, Math.min(100, Number(this.config.camera_overlays?.[entity]?.[`offset_${axis}`] || 0))));
-                  const updateValue = () => {
-                    value.textContent = `${input.value}%`;
-                  };
                   const applyOffset = () => {
                     const next = { ...this.config.camera_overlays || {} };
                     const offset = Math.max(-100, Math.min(100, Number(input.value) || 0));
                     input.value = String(offset);
                     next[entity] = { ...next[entity] || {}, [`offset_${axis}`]: offset };
-                    updateValue();
                     this.emit({ camera_overlays: next }, false);
                     void refreshPreview();
                   };
@@ -3968,7 +3989,6 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
                     input.value = "0";
                     input.dispatchEvent(new Event("change", { bubbles: true }));
                   });
-                  updateValue();
                   settingsRow?.append(label);
                   label.append(input);
                 };
@@ -4031,7 +4051,6 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     scalePreviewScreens();
     menuSection?.querySelectorAll("[data-menu-card]").forEach((card) => {
       card.hidden = card.dataset.menuCard !== this.selectedMenuId;
-      if (!card.hidden) card.open = true;
     });
     const menuEditor = menuSection?.querySelector(".menu-workspace-editor");
     menuEditor?.insertAdjacentHTML("afterbegin", `<div class="selected-menu-heading" data-selected-menu-heading><div><span class="eyebrow">EDITING MENU</span><h4>${escapeHtml(selectedMenu?.label || "Choose a menu")}</h4><p>Configure the button and the content it shows on the Echo.</p></div><span class="editing-badge">Editing</span></div>`);
@@ -5157,6 +5176,12 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
           previewTile.prepend(label);
         }
         if (label) label.hidden = !show;
+      }
+      const liveCanvas = root.querySelector("[data-menu-preview] echo-menu-canvas");
+      if (liveCanvas?.config && liveCanvas.setConfig) {
+        const nextItems = (liveCanvas.config.items || []).map((item) => item.kind === "camera" && item.camera?.entity === entity ? { ...item, camera: { ...item.camera, name_overlay: next[entity] } } : item);
+        liveCanvas.setConfig({ ...liveCanvas.config, items: nextItems });
+        liveCanvas.hass = this._hass;
       }
     };
     root.querySelectorAll("[data-overlay-show]").forEach((input) => input.addEventListener("change", () => updateOverlay(input.dataset.overlayShow || "")));
