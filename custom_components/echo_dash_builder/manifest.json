@@ -1,7 +1,7 @@
 {
   "domain": "echo_dash_builder",
   "name": "Echo Dash Builder",
-  "version": "0.2.14",
+  "version": "0.2.18",
   "documentation": "https://github.com/icpiot/EchoShowDashBuilder/blob/main/docs/INSTALLATION.md",
   "requirements": [],
   "codeowners": [],
