@@ -721,15 +721,41 @@ class EchoMenuCanvas extends HTMLElement {
       }
     });
   }
-  updateItemLayout(id: string, width: number, height: number) {
+  updateItemLayout(id: string, width: number, height: number): { width: number; height: number } | undefined {
     const items = Array.isArray(this.config.items) ? this.config.items : [];
     const existing = items.find((item: any) => String(item?.id || "") === id);
     const tile = this.shadowRoot?.querySelector<HTMLElement>(`.item[data-canvas-item="${CSS.escape(id)}"]`);
     if (!existing || !tile) return;
 
     const columns = Math.max(1, Math.min(this.config.header_grid ? MENU_BAR_MAX_COLUMNS : 10, Number(this.config.columns) || 3));
-    const nextWidth = Math.max(1, Math.min(columns, Math.round(width) || 1));
-    const nextHeight = tileRowSpan(height, this.config.max_item_height);
+    const requestedWidth = Math.max(1, Math.min(columns, Math.round(width) || 1));
+    const requestedHeight = tileRowSpan(height, this.config.max_item_height);
+    const startColumn = Math.max(1, Number(tile.style.gridColumn.match(/^(\d+)\s*\//)?.[1]) || Number(existing.layout?.column) || 1);
+    const startRow = Math.max(1, Number(tile.style.gridRow.match(/^(\d+)\s*\//)?.[1]) || Number(existing.layout?.row) || 1);
+    const overlaps = (a: { row: number; column: number; width: number; height: number }, b: { row: number; column: number; width: number; height: number }) =>
+      a.column < b.column + b.width && a.column + a.width > b.column && a.row < b.row + b.height && a.row + a.height > b.row;
+    const siblingPositions: CanvasPosition[] = Array.from(this.shadowRoot?.querySelectorAll<HTMLElement>('.canvas > .item') || [])
+      .filter((candidate) => candidate !== tile)
+      .map((candidate) => ({
+        row: Math.max(1, Number(candidate.style.gridRow.match(/^(\d+)\s*\//)?.[1]) || Number(items.find((item: any) => String(item?.id || "") === candidate.dataset.canvasItem)?.layout?.row) || 1),
+        column: Math.max(1, Number(candidate.style.gridColumn.match(/^(\d+)\s*\//)?.[1]) || Number(items.find((item: any) => String(item?.id || "") === candidate.dataset.canvasItem)?.layout?.column) || 1),
+        width: Math.max(1, Number(candidate.dataset.canvasWidth) || 1),
+        height: Math.max(1, Number(candidate.dataset.canvasHeight) || 1),
+      }));
+    let nextWidth = requestedWidth;
+    let nextHeight = requestedHeight;
+    // A resize must never create an overlap with a camera, card, light, or sensor.
+    // Prefer the largest rectangle that fits, preserving the requested width when possible.
+    if (siblingPositions.some((position) => overlaps({ row: startRow, column: startColumn, width: nextWidth, height: nextHeight }, position))) {
+      let found: { width: number; height: number } | undefined;
+      for (let candidateHeight = requestedHeight; candidateHeight >= 1 && !found; candidateHeight--) {
+        for (let candidateWidth = requestedWidth; candidateWidth >= 1; candidateWidth--) {
+          const candidate = { row: startRow, column: startColumn, width: candidateWidth, height: candidateHeight };
+          if (!siblingPositions.some((position) => overlaps(candidate, position))) { found = { width: candidateWidth, height: candidateHeight }; break; }
+        }
+      }
+      if (found) { nextWidth = found.width; nextHeight = found.height; }
+    }
     const nextItem = { ...existing, width: nextWidth, height: nextHeight, layout: { ...(existing.layout || {}), width: nextWidth, height: nextHeight } };
     this.config = { ...this.config, items: items.map((item: any) => item === existing ? nextItem : item) };
     tile.dataset.canvasWidth = String(nextWidth);
@@ -756,6 +782,7 @@ class EchoMenuCanvas extends HTMLElement {
         child.hass = this._hass;
       }
     }
+    return { width: nextWidth, height: nextHeight };
   }
   set hass(value: Hass) {
     this._hass = value;

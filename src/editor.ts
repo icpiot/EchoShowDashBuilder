@@ -1852,11 +1852,11 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
           const { id = '', width = 1, height = 1 } = (event as CustomEvent).detail || {};
           const selected = this.getCurrentConfig().menus.find((entry: any) => entry.id === this.selectedMenuId);
           if (!selected || !id) return;
-          const layouts = { ...(selected.canvas_layouts || {}), [id]: { ...(selected.canvas_layouts?.[id] || {}), width, height } };
+          const liveCanvas = runtimeHost.querySelector<HTMLElement & { updateItemLayout?: (id: string, width: number, height: number) => { width: number; height: number } | undefined }>('echo-menu-canvas');
+          const applied = liveCanvas?.updateItemLayout?.(id, width, height) || { width, height };
+          const layouts = { ...(selected.canvas_layouts || {}), [id]: { ...(selected.canvas_layouts?.[id] || {}), width: applied.width, height: applied.height } };
           this.emit({ menus: this.getCurrentConfig().menus.map((entry: any) => entry.id === selected.id ? { ...entry, canvas_layouts: layouts } : entry) }, false);
-          const liveCanvas = runtimeHost.querySelector<HTMLElement & { updateItemLayout?: (id: string, width: number, height: number) => void }>('echo-menu-canvas');
-          if (liveCanvas?.updateItemLayout) liveCanvas.updateItemLayout(id, width, height);
-          else this.render();
+          if (!liveCanvas?.updateItemLayout) this.render();
         });
         runtimeHost.addEventListener('echo-builder-canvas-move', (event) => {
           const { source = '', target = '' } = (event as CustomEvent).detail || {};
