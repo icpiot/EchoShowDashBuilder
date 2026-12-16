@@ -1559,10 +1559,12 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       @media(min-width:701px) and (max-width:900px){
         .section-nav{float:none!important;position:static!important;width:100%!important;margin:0 0 14px!important;box-sizing:border-box!important}
         .sidebar-menu-panel{float:none!important;clear:both!important;width:100%!important;margin:0 0 14px!important;box-sizing:border-box!important}
+        .sidebar-menu-panel,.sidebar-menu-panel .menu-workspace-list{height:auto!important;min-height:0!important;max-height:none!important}
         .section-nav.collapsed{width:100%!important;margin:0 0 14px!important}
         .section-nav.collapsed + .sidebar-menu-panel{width:100%!important;margin:0 0 14px!important}
         .section-nav ~ .section{margin-left:0!important;margin-right:0!important;transform:none!important;clear:both!important}
       }
+      .sidebar-menu-panel[hidden]{display:none!important}
       @media(max-width:700px){.quick-start .quick-steps{grid-template-columns:1fr!important}.quick-start .quick-steps li:not(:last-child)::after{display:none!important}}
       #quick-start ol.quick-steps>li>button{background:#fff!important;background-color:#fff!important;color:#075bb0!important;-webkit-text-fill-color:#075bb0!important;border:1px solid #d8e1ef!important;box-shadow:none!important}
       #quick-start ol.quick-steps>li>button::before{content:"✓"!important;background:#e8faff!important;color:#075bb0!important;-webkit-text-fill-color:#075bb0!important}
