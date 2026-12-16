@@ -3437,6 +3437,13 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       .menu-workspace-list button[data-menu-focus]::before{display:none!important}
       .section-nav button[data-section-target].active,
       .menu-workspace-list button[data-menu-focus].selected{border-left-color:var(--ui-cyan)!important;box-shadow:none!important}
+      /* Only the current page may carry the active visual treatment. */
+      .section-nav button[data-section-target].active:not([aria-current="page"]),
+      .section-nav button[data-section-target]:focus:not([aria-current="page"]){
+        background:var(--ui-surface)!important;color:var(--ui-accent-strong)!important;
+        border-color:var(--ui-border)!important;border-left-color:transparent!important;
+        box-shadow:none!important
+      }
       /* The persistent menu selector has an outer panel plus an inner list.
          Keep one effective 10px inset, matching page navigation exactly. */
       .sidebar-menu-panel .menu-workspace-list{padding:2px!important}
