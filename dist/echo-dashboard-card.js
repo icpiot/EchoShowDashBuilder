@@ -4314,7 +4314,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         const standardPanel = document.createElement("section");
         standardPanel.className = "deployment-history-panel deployment-standard-panel";
         standardPanel.append(standardDetails, standardAssignment);
-        left.appendChild(standardPanel);
+        left.insertBefore(standardPanel, left.querySelector(".deployment-history-inline"));
       }
     }
     root.querySelector(".deployment-readiness")?.insertAdjacentHTML("afterend", `<div class="publish-summary"><strong>Publish summary</strong><dl><div><dt>Saved Dash</dt><dd>${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "None selected")}</dd></div><div><dt>Target Echo</dt><dd>${escapeHtml(activeTarget?.label || "None selected")}</dd></div><div><dt>Menus</dt><dd>${menuProfiles.length}</dd></div><div><dt>Device dashboard</dt><dd>${managedPreview ? "Replace current builder dashboard" : "Create new dashboard"}</dd></div></dl></div>`);
