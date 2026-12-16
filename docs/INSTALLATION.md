@@ -17,7 +17,7 @@ Node.js and npm are only needed for [building from source](DEVELOPER_SETUP.md).
 ### Marketplace
 
 1. Open **Settings → Marketplace → Custom repositories → Add from link**.
-2. Add `https://github.com/icpiot/EchoShowDashBuilderDashboard` and choose **Dashboard**.
+2. Add the repository URL: `https://github.com/icpiot/EchoShowDashBuilderDashboard` and choose **Dashboard**.
 3. Open the repository, choose **Install**, and reload Home Assistant when prompted.
 
 Do not install a second copy from `/config/www`. The Marketplace package adds and updates the dashboard resource for you.
@@ -25,7 +25,7 @@ Do not install a second copy from `/config/www`. The Marketplace package adds an
 ## 2. Install the backend integration
 
 1. Return to **Settings → Marketplace → Custom repositories → Add from link**.
-2. Add `https://github.com/icpiot/EchoShowDashBuilder` and choose **Integration**.
+2. Add the repository URL: `https://github.com/icpiot/EchoShowDashBuilder` and choose **Integration**.
 3. Open the repository, choose **Install**, and reload Home Assistant when prompted.
 Do not open **Add integration** yet. The integration cannot be configured until both Marketplace packages are installed.
 
