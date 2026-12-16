@@ -1688,6 +1688,9 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
           not cards. Keep their own surface/shadow out of the content flow so
           only the selector, editor, and preview panels carry framing. */
        #dashboard-content,.menus-workspace,.menu-workspace-editor,.sidebar-menu-panel{box-shadow:none!important}
+       /* Every page section is a flow wrapper; only its child panels should
+          carry a border, background, or elevation. */
+       .section{background:transparent!important;border:0!important;box-shadow:none!important}
        #dashboard-content{background:transparent!important;border:0!important}
        .sidebar-menu-panel{background:transparent!important;border:0!important;padding:0!important;min-height:0!important;height:auto!important}
        .sidebar-menu-panel .menu-workspace-list{background:var(--ui-surface)!important;border:1px solid var(--ui-border)!important;box-shadow:none!important;min-height:0!important;height:auto!important}
