@@ -4,7 +4,6 @@ This document records the requirements agreed in conversation on 7 November 2026
 
 ## Agreed direction
 
-- Keep the owner's existing visual design as the reference, with the navigation menu at the top.
 - Provide Cameras and Lights as the first built-in content types. The Lights content lists the selected Home Assistant light entities, provides on/off controls, and offers brightness adjustment when a light exposes brightness.
 - Provide a camera setup form that lists available camera feeds and lets the user toggle each feed's inclusion in a menu.
 - Accommodate feeds with different image resolutions and aspect ratios, including a 180-degree camera.
