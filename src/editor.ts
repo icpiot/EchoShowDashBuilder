@@ -1562,7 +1562,8 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
         .sidebar-menu-panel,.sidebar-menu-panel .menu-workspace-list{height:auto!important;min-height:0!important;max-height:none!important}
         .section-nav.collapsed{width:100%!important;margin:0 0 14px!important}
         .section-nav.collapsed + .sidebar-menu-panel{width:100%!important;margin:0 0 14px!important}
-        .section-nav ~ .section{margin-left:0!important;margin-right:0!important;transform:none!important;clear:both!important}
+        .section-nav ~ .section,
+        #quick-start,#setup-library,#dashboard-content,#system-setup,#menu-controls,#echo-deployment{display:block!important;clear:both!important;float:none!important;width:100%!important;max-width:none!important;margin-left:0!important;margin-right:0!important;transform:none!important;box-sizing:border-box!important}
       }
       .sidebar-menu-panel[hidden]{display:none!important}
       @media(max-width:700px){.quick-start .quick-steps{grid-template-columns:1fr!important}.quick-start .quick-steps li:not(:last-child)::after{display:none!important}}
