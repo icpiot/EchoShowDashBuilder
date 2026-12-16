@@ -3459,6 +3459,14 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         #echo-deployment .deployment-settings-panel>.row>select{min-width:0!important;width:100%!important}
         #echo-deployment .deployment-settings-panel .row:has(#echo-idle){display:flex!important;align-items:center!important;justify-content:space-between!important}
       }
+      /* Tablet widths use the same non-overlapping flow as mobile. */
+      @media(min-width:701px) and (max-width:900px){
+        .section-nav{float:none!important;position:static!important;width:100%!important;margin:0 0 14px!important;box-sizing:border-box!important}
+        .sidebar-menu-panel{float:none!important;clear:both!important;width:100%!important;margin:0 0 14px!important;box-sizing:border-box!important}
+        .section-nav.collapsed{width:100%!important;margin:0 0 14px!important}
+        .section-nav.collapsed + .sidebar-menu-panel{width:100%!important;margin:0 0 14px!important}
+        .section-nav ~ .section{margin-left:0!important;margin-right:0!important;transform:none!important;clear:both!important}
+      }
       @media(max-width:700px){.quick-start .quick-steps{grid-template-columns:1fr!important}.quick-start .quick-steps li:not(:last-child)::after{display:none!important}}
       #quick-start ol.quick-steps>li>button{background:#fff!important;background-color:#fff!important;color:#075bb0!important;-webkit-text-fill-color:#075bb0!important;border:1px solid #d8e1ef!important;box-shadow:none!important}
       #quick-start ol.quick-steps>li>button::before{content:"\u2713"!important;background:#e8faff!important;color:#075bb0!important;-webkit-text-fill-color:#075bb0!important}
