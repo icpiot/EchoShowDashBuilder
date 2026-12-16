@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="390" viewBox="0 0 720 390" role="img" aria-labelledby="title">
+  <title id="title">The menu editor separates button settings from dashboard tile selections</title>
+  <rect width="720" height="390" rx="16" fill="#eef2fa"/>
+  <g fill="#fff" stroke="#c4cce0"><rect x="24" y="24" width="672" height="118" rx="10"/><rect x="24" y="156" width="672" height="210" rx="10"/></g>
+  <g fill="#202742" font-family="system-ui,sans-serif">
+    <g font-weight="700" font-size="20"><text x="44" y="59">Menu settings</text><text x="44" y="190">Dash contents</text></g>
+    <g font-size="16"><text x="44" y="97">Menu name</text><text x="229" y="97">Icon (optional)</text><text x="426" y="97">Action</text><text x="44" y="226">Cards</text><text x="44" y="266">Home Assistant entities</text><text x="44" y="301">Entity area filter</text><text x="44" y="340">Cameras</text><text x="215" y="340">Choose lights</text><text x="425" y="340">Temperature sensors</text></g>
+  </g>
+  <path d="M44 239 H676 M44 314 H676" stroke="#c4cce0"/>
+</svg>

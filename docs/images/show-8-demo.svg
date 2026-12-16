@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="345" viewBox="0 0 800 345" role="img" aria-labelledby="title">
+  <title id="title">Illustrative Echo menu bar above a four-tile camera layout, with blurred synthetic tiles</title>
+  <defs><filter id="blur"><feGaussianBlur stdDeviation="15"/></filter><clipPath id="tiles"><rect x="18" y="67" width="478" height="169" rx="9"/><rect x="506" y="67" width="276" height="169" rx="9"/><rect x="18" y="246" width="377" height="81" rx="9"/><rect x="405" y="246" width="377" height="81" rx="9"/></clipPath></defs>
+  <rect width="800" height="345" rx="16" fill="#12171f"/>
+  <g fill="#29313e"><rect x="18" y="14" width="133" height="40" rx="8"/><rect x="278" y="14" width="92" height="40" rx="8"/><rect x="379" y="14" width="86" height="40" rx="8"/></g>
+  <rect x="160" y="14" width="109" height="40" rx="8" fill="#0a718a"/>
+  <g fill="#fff" font-family="system-ui,sans-serif" font-size="17"><text x="34" y="40">9:30 am</text><text x="178" y="40">Cameras</text><text x="294" y="40">Lights</text><text x="399" y="40">Call</text></g>
+  <g clip-path="url(#tiles)"><rect x="8" y="59" width="784" height="276" fill="#495f6a"/><g filter="url(#blur)"><path d="M0 170 Q210 80 485 181 T820 125 V345 H0Z" fill="#283d39"/><path d="M-20 285 Q235 164 388 286 T820 264 V345 H0Z" fill="#9b9274"/><circle cx="602" cy="108" r="47" fill="#8a9d9c"/></g></g>
+  <g fill="#fff" font-family="system-ui,sans-serif" font-size="14"><text x="32" y="218">Camera 1</text><text x="520" y="218">Camera 2</text><text x="32" y="308">Camera 3</text><text x="420" y="308">Camera 4</text></g>
+</svg>

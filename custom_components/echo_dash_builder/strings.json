@@ -1,0 +1,37 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "DashCast server",
+        "description": "Store the shared TECHO5 DashCast address and encryption key on Home Assistant.",
+        "data": {
+          "name": "Profile name",
+          "address": "Server address (host:port)",
+          "key": "DashCast encryption key"
+        }
+      }
+    },
+    "error": {
+      "invalid_address": "Enter the DashCast server as host:port without http:// or https://."
+    },
+    "abort": {
+      "single_instance_allowed": "Only one default DashCast profile is supported currently."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "DashCast server settings",
+        "description": "Leave the encryption key empty to keep the stored key.",
+        "data": {
+          "name": "Profile name",
+          "address": "Server address (host:port)",
+          "key": "Replace encryption key"
+        }
+      }
+    },
+    "error": {
+      "invalid_address": "Enter the DashCast server as host:port without http:// or https://."
+    }
+  }
+}

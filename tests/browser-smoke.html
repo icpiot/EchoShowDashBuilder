@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Echo Show Dash Builder smoke test</title>
+<output id="result" data-status="pending"></output>
+<script type="module">
+  import { generateEchoDashboard } from "../dist/echo-dashboard-card.js";
+
+  const result = document.querySelector("#result");
+  function check(condition, message) {
+    if (!condition) throw new Error(message);
+  }
+  function elementFor(card) {
+    const element = document.createElement(card.type.replace(/^custom:/, ""));
+    element.setConfig(card);
+    return element;
+  }
+
+  try {
+    const registration = window.customStrategies.find(({ type }) => type === "echo-show");
+    check(registration?.strategyType === "dashboard", "Community dashboard strategy is missing");
+    const Strategy = customElements.get("ll-strategy-dashboard-echo-show");
+    const calls = [];
+    let rejectCall = true;
+    let phoneEvent;
+    const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+    const report = (event, reason) => phoneEvent?.({ data: {
+      kind: "intercom", direction: "outgoing", device: "Demo Source", peer: "Demo Target", event, reason,
+    } });
+    const hass = {
+      states: {
+        "binary_sensor.demo_target_lens_cover": { entity_id: "binary_sensor.demo_target_lens_cover", state: "off" },
+        "switch.room_demo_quiet_intercom_do_not_disturb": { entity_id: "switch.room_demo_quiet_intercom_do_not_disturb", state: "on" },
+        "switch.demo_offline_intercom_do_not_disturb": { entity_id: "switch.demo_offline_intercom_do_not_disturb", state: "unavailable" },
+      },
+      services: {
+        esphome: { demo_source_intercom_call: {}, demo_target_intercom_call: {}, demo_quiet_intercom_call: {}, demo_offline_intercom_call: {} },
+      },
+      connection: {
+        async subscribeEvents(listener, type) {
+          check(type === "esphome.techo5_phone", "Wrong event subscribed");
+          phoneEvent = listener;
+          return () => { phoneEvent = undefined; };
+        },
+      },
+      async callWS({ type }) {
+        check(type === "config/device_registry/list", "Unexpected registry lookup");
+        return [{ name: "Demo Source" }, { name: "Demo Target", name_by_user: "Custom room label" }];
+      },
+      async callService(domain, service, data) {
+        calls.push({ domain, service, data });
+        if (rejectCall) throw new Error("Test service failure");
+      },
+    };
+    const firstRun = await Strategy.generate({ echo_managed: false }, hass);
+    const builder = elementFor(firstRun.views[0].cards[0]);
+    document.body.append(builder);
+    check(builder.shadowRoot.textContent.includes("New Dash"), "Blank builder has no New Dash action");
+
+    const dashboard = generateEchoDashboard({
+      echo_managed: true,
+      echo_target: "demo_source",
+      menus: [{ id: "cameras", label: "Cameras" }],
+      menu_statuses: [{ id: "call", label: "Call", type: "call", icon: "mdi:phone", call_type: "voice" }],
+    }, hass);
+    const menu = elementFor(dashboard.views[0].cards[0].cards[0]);
+    menu.hass = hass;
+    document.body.append(menu);
+    const callButton = menu.shadowRoot.querySelector("[data-status-id=call]");
+    check(callButton?.textContent.trim() === "Call", "Call label has unexpected text");
+    callButton.click();
+    await settle();
+    const dialog = menu.shadowRoot.querySelector("dialog[open]");
+    check(dialog, "Call chooser did not open");
+    check(calls.length === 0, "Opening the chooser placed a call");
+    const peers = [...dialog.querySelectorAll("button")].filter((button) => button.textContent !== "Close");
+    const target = peers.find((button) => button.textContent.startsWith("Demo Target"));
+    check(peers.length === 3 && target, "Chooser did not match the firmware name or exclude the source");
+    check(target.textContent.includes("Camera cover closed"), "Closed camera cover warning is missing");
+    const blocked = peers.filter((button) => button.disabled);
+    check(blocked.length === 2 && blocked.some((button) => button.textContent.includes("Do Not Disturb is on")) &&
+      blocked.some((button) => button.textContent.includes("Echo unavailable")), "Blocked Echos were not labelled and disabled");
+    const rect = dialog.getBoundingClientRect();
+    const viewportWidth = document.documentElement.clientWidth;
+    // The call chooser is intentionally enlarged for Echo readability. Keep
+    // it contained on narrow screens while matching the approved 600px desktop
+    // presentation.
+    check(Math.abs(rect.width - Math.min(600, viewportWidth - 24)) < 2 && rect.right <= viewportWidth, "Chooser does not fit its readable width");
+    check(target.getBoundingClientRect().height >= 44, "Recipient touch target is too short");
+    if (!location.hash.includes("preview")) {
+      blocked.forEach((button) => button.click());
+      check(calls.length === 0, "A blocked recipient received a call");
+      target.click();
+      await settle();
+      const status = dialog.querySelector("[role=status]");
+      check(status.textContent.startsWith("Could not call Demo Target."), "Failure lost the selected Echo name");
+      check(!target.disabled && blocked.every((button) => button.disabled), "Retry incorrectly enabled or disabled a recipient");
+      rejectCall = false;
+      target.click();
+      await settle();
+      check(dialog.open && target.disabled, "An acknowledged service call closed the chooser before an answer");
+      report("not_answered", "failed");
+      check(dialog.open && !target.disabled && status.textContent.includes("could not be reached"), "The call failure was not shown");
+      target.click();
+      await settle();
+      report("answered");
+      check(!dialog.open, "An answered call did not close the chooser");
+      const expected = { domain: "esphome", service: "demo_source_intercom_call", data: { device: "Demo Target" } };
+      check(JSON.stringify(calls) === JSON.stringify([expected, expected, expected]), "Call did not send the expected device and service");
+    }
+    result.dataset.status = "passed";
+    result.textContent = "Fresh builder registration and Call chooser passed";
+  } catch (error) {
+    result.dataset.status = "failed";
+    result.textContent = error.stack;
+  }
+</script>
