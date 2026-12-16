@@ -2338,11 +2338,19 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       });
       const sidebarMenus = root.querySelector<HTMLElement>(".sidebar-menu-panel");
       if (sidebarMenus) sidebarMenus.hidden = page !== "menus";
+      // Clear every navigation state before applying the single current page.
+      // Several sections contain shortcut buttons with the same data attribute;
+      // leaving their state behind makes the sidebar show multiple active rails
+      // after a page switch.
+      root.querySelectorAll<HTMLButtonElement>("[data-section-target]").forEach((item) => {
+        item.classList.remove("active");
+        item.removeAttribute("aria-current");
+      });
       root.querySelectorAll<HTMLButtonElement>(".section-nav [data-section-target]").forEach((item) => {
-        const active = item.dataset.sectionTarget === page;
-        item.classList.toggle("active", active);
-        if (active) item.setAttribute("aria-current", "page");
-        else item.removeAttribute("aria-current");
+        if (item.dataset.sectionTarget === page) {
+          item.classList.add("active");
+          item.setAttribute("aria-current", "page");
+        }
       });
       if (scroll) {
         const target = root.querySelector<HTMLElement>(`#${pageSections[page][0]}`);

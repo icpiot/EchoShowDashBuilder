@@ -4356,11 +4356,15 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       });
       const sidebarMenus = root.querySelector(".sidebar-menu-panel");
       if (sidebarMenus) sidebarMenus.hidden = page !== "menus";
+      root.querySelectorAll("[data-section-target]").forEach((item) => {
+        item.classList.remove("active");
+        item.removeAttribute("aria-current");
+      });
       root.querySelectorAll(".section-nav [data-section-target]").forEach((item) => {
-        const active = item.dataset.sectionTarget === page;
-        item.classList.toggle("active", active);
-        if (active) item.setAttribute("aria-current", "page");
-        else item.removeAttribute("aria-current");
+        if (item.dataset.sectionTarget === page) {
+          item.classList.add("active");
+          item.setAttribute("aria-current", "page");
+        }
       });
       if (scroll) {
         const target = root.querySelector(`#${pageSections[page][0]}`);
