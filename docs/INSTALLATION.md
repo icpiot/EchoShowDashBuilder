@@ -10,6 +10,12 @@
 
 Node.js and npm are only needed for [building from source](DEVELOPER_SETUP.md).
 
+## Two installation parts
+To use this dash builder requires two installation parts
+- 1: The actual dashboard builder - dashboard
+- 2: The Dashcast server settings in HA - integration
+  
+
 ## 1. Install the dashboard frontend first
 
 ![Where to add the repository, install the plugin, and create the builder dashboard](images/install-steps.svg)
@@ -21,6 +27,9 @@ Node.js and npm are only needed for [building from source](DEVELOPER_SETUP.md).
 3. Open **Dashboard**.
 4. Open **+ Add Dashboard**.
 5. Open the repository, choose **Install**, and reload Home Assistant when prompted.
+6. Enter a **Title** for the dashboard
+7. Choose and **Icon**
+8. Click **Create**
 
 Do not install a second copy from `/config/www`. The Marketplace package adds and updates the dashboard resource for you.
 
