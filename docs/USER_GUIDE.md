@@ -2,7 +2,7 @@
 
 The **Echo Show Dash Builder** is the editable master dashboard. It stores named Dash setups. Applying one creates a dashboard for the selected Echo; editing the saved setup later does not change that Echo until you apply it again.
 
-Before starting, check the [requirements and installation status](../README.md#what-you-need). The steps below assume the builder is already available in Home Assistant.
+Before starting, complete the [installation guide](INSTALLATION.md). The builder has two separate Marketplace packages: install the dashboard frontend and backend integration first, then configure the integration from Home Assistant. The steps below assume that installation is complete.
 
 ![Choose a Dash, configure it, save it, and apply it](images/builder-flow.svg)
 

@@ -10,7 +10,7 @@
 
 Node.js and npm are only needed for [building from source](DEVELOPER_SETUP.md).
 
-## 1. Install the dashboard frontend
+## 1. Install the dashboard frontend first
 
 ![Where to add the repository, install the plugin, and create the builder dashboard](images/install-steps.svg)
 
@@ -27,11 +27,16 @@ Do not install a second copy from `/config/www`. The Marketplace package adds an
 1. Return to **Settings → Marketplace → Custom repositories → Add from link**.
 2. Add `https://github.com/icpiot/EchoShowDashBuilder` and choose **Integration**.
 3. Open the repository, choose **Install**, and reload Home Assistant when prompted.
-4. Open **Settings → Devices & services → Add integration**, choose **Echo Dash Builder**, and enter the DashCast IP and key. The key is stored as a protected configuration value.
+Do not open **Add integration** yet. The integration cannot be configured until both Marketplace packages are installed.
 
 See the official [Marketplace instructions](https://www.home-assistant.io/integrations/marketplace/) if your installer looks different.
 
-## 3. Create the builder dashboard
+## 3. Configure the backend integration
+
+1. Open **Settings → Devices & services → Add integration**.
+2. Choose **Echo Dash Builder** and enter the DashCast IP and key. The key is stored as a protected configuration value.
+
+## 4. Create the builder dashboard
 
 The integration automatically creates the **Echo Show Dash Builder** dashboard and adds it to the sidebar after the first Home Assistant restart. No manual Lovelace dashboard creation is required. If the sidebar entry is not present after restarting, reload the browser and check the Dashboards page for the user-created **Echo Show Dash Builder** entry.
 
@@ -43,7 +48,7 @@ The first load should show an empty or named Dash library. This is expected: the
 
 If the strategy is missing, check **Settings → Dashboards → ⋮ → Resources** with Advanced Mode enabled in your Home Assistant profile. The installed `echo-dashboard-card.js` resource should be a **JavaScript module**. Reload the browser after confirming the entry.
 
-## 4. Configure Streamed presentation
+## 5. Configure Streamed presentation
 
 1. Open **Settings → Devices & services → Add integration** and search for **Echo Dash Builder**.
 2. Enter your DashCast server as `hostname:port` and paste its encryption key into the key field.
@@ -51,7 +56,7 @@ If the strategy is missing, check **Settings → Dashboards → ⋮ → Resource
 
 The store installs the JavaScript dashboard plugin. The separate integration manages the DashCast server profile and sends it to your Echo when you apply a Streamed Dash.
 
-## 5. Build and apply your first Dash
+## 6. Build and apply your first Dash
 
 ![Build, preview, save and apply a Dash](images/builder-flow.svg)
 
