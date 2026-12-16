@@ -1705,7 +1705,16 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
        @media(min-width:701px){#system-setup{margin-left:252px!important;margin-right:16px!important}}
        @media(min-width:1101px){#system-setup{margin-left:232px!important;margin-right:24px!important}}
        @media(min-width:701px) and (max-width:1100px){
-         #system-setup,#menu-controls{width:calc(100% - 268px)!important;max-width:none!important;box-sizing:border-box!important}
+         #quick-start,#setup-library,#dashboard-content,#system-setup,#menu-controls,#echo-deployment{
+           margin-left:252px!important;margin-right:16px!important;width:calc(100% - 268px)!important;
+           max-width:none!important;box-sizing:border-box!important;transform:none!important
+         }
+       }
+       @media(min-width:1101px){
+         #quick-start,#setup-library,#dashboard-content,#system-setup,#menu-controls,#echo-deployment{
+           margin-left:232px!important;margin-right:24px!important;width:auto!important;
+           max-width:none!important;box-sizing:border-box!important;transform:none!important
+         }
        }
       </style>
       <nav class="section-nav${EchoShowEditor.sectionNavCollapsed ? " collapsed" : ""}" aria-label="Builder workspace"><button type="button" class="section-nav-toggle" data-toggle-section-nav aria-expanded="${!EchoShowEditor.sectionNavCollapsed}" aria-label="${EchoShowEditor.sectionNavCollapsed ? "Expand" : "Collapse"} workspace navigation"><ha-icon icon="${EchoShowEditor.sectionNavCollapsed ? "mdi:menu" : "mdi:menu-open"}"></ha-icon></button><div class="dash-apply-context" aria-label="Dash being applied"><small>Dash being applied</small><strong>${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "No Dash selected")}</strong><span>${escapeHtml(activeTarget?.label || "No Echo selected")}</span></div><button type="button" data-section-target="overview"><span class="section-nav-icon">⌂</span><span class="section-nav-label">Overview</span></button><button type="button" data-section-target="menus"><span class="section-nav-icon">▦</span><span class="section-nav-label">Menus &amp; Content</span></button><button type="button" data-section-target="controls"><span class="section-nav-icon">⚙</span><span class="section-nav-label">Menu Bar</span></button><button type="button" data-section-target="system-setup" aria-label="System Setup" title="System Setup"><span class="section-nav-icon">⚒</span><span class="section-nav-label">System Setup</span></button><button type="button" data-section-target="deployment"><span class="section-nav-icon">▣</span><span class="section-nav-label">Deployment</span></button></nav><div class="sidebar-menu-panel" hidden>${menuWorkspaceList}</div>
