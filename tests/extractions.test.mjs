@@ -156,3 +156,41 @@ test("menu visibility follows selection and replaces the previous event handler"
   window.removeEventListener("echo-show-menu-change", el.__echoMenuListener);
   delete window.__echoShowActiveMenu;
 });
+
+const { styles, escapeAttribute } = await load("runtime/tile-markup");
+const { menuBarScrollbar, fitMenuBarLabels } = await load("runtime/header-style");
+
+test("shared CSS and tile markup preserve the original rule sequence and escaping", async () => {
+  const { createHash } = await import("node:crypto");
+  assert.equal(createHash("sha256").update(styles).digest("hex"), "45a8c400d044d1555fe6565a893e5f592494364c8e13bf1a4eac99643bf83e14");
+  assert.equal(escapeAttribute(null), "");
+  assert.equal(escapeAttribute('A&B"<>'), "A&amp;B&quot;&lt;>");
+  const rules = menuBarScrollbar(".header-grid");
+  assert.equal((rules.match(/\.header-grid/g) || []).length, 4);
+  assert.match(rules, /scrollbar-thumb\{background:#a9b6c2/);
+});
+
+test("label fitting measures the longest word up to 64px and the complete label above it", () => {
+  const calls = [];
+  const label = { textContent: "  Long wordy label  ", style: { fontSize: "10px" }, clientWidth: 50, scrollWidth: 100 };
+  const button = { clientWidth: 64, querySelector: () => label };
+  const grid = { querySelectorAll: () => [button, { querySelector: () => null }] };
+  const measure = { measureText(text) { calls.push(text); return { width: text.length * 10 }; } };
+  globalThis.document = { createElement: () => ({ getContext: () => measure }) };
+  globalThis.getComputedStyle = () => ({ fontSize: "18px", fontWeight: "500", fontFamily: "Arial" });
+  try {
+    fitMenuBarLabels(grid, ".item");
+    assert.equal(label.style.fontSize, "");
+    button.clientWidth++;
+    fitMenuBarLabels(grid, ".item");
+    assert.equal(label.style.fontSize, "8px");
+    assert.deepEqual(calls, ["wordy", "Long wordy label"]);
+    assert.equal(measure.font, "500 18px Arial");
+    globalThis.document.createElement = () => ({ getContext: () => null });
+    fitMenuBarLabels(grid, ".item");
+    assert.equal(label.style.fontSize, "8.4px");
+  } finally {
+    delete globalThis.document;
+    delete globalThis.getComputedStyle;
+  }
+});
