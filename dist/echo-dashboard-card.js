@@ -2038,8 +2038,8 @@ var PREVIEW_PRESETS = {
   show5: { label: "Show 5", width: 960, contentHeight: 408, screenClass: "preview-show5" }
 };
 var loadedBuildId = (() => {
-  const script = typeof document === "undefined" ? void 0 : Array.from(document.scripts || []).find((item) => item.src.includes("echo-dashboard-card-dev"));
-  return script ? new URL(script.src).searchParams.get("v") || "local" : "local";
+  const src = import.meta.url;
+  return new URL(src).searchParams.get("v") || "local";
 })();
 var MENU_ICON_CHOICES = [
   ["", "No icon"],

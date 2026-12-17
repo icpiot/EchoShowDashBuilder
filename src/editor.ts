@@ -67,8 +67,8 @@ const PREVIEW_PRESETS: Record<PreviewPreset, { label: string; width: number; con
   show5: { label: "Show 5", width: 960, contentHeight: 408, screenClass: "preview-show5" },
 };
 const loadedBuildId = (() => {
-  const script = typeof document === "undefined" ? undefined : Array.from(document.scripts || []).find((item) => item.src.includes("echo-dashboard-card-dev"));
-  return script ? new URL(script.src).searchParams.get("v") || "local" : "local";
+  const src = import.meta.url;
+  return new URL(src).searchParams.get("v") || "local";
 })();
 
 type Hass = {
