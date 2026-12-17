@@ -120,7 +120,8 @@ export async function settle(page) {
   });
 }
 
-export async function setup(browser, { view = [1280, 800], theme = "light", type = "editor", scenario = "manual-fit", hostWidth = 0, reload = false, } = {}) {
+export async function setup(browser, { view = [1280, 800], theme = "light", type = "editor", scenario = "manual-fit", hostWidth = 0, reload = false, unversioned = false } = {}) {
+  const modulePath = unversioned ? "/dist.js" : "/dist.js?v=" + id;
   const page = await browser.newPage({
     viewport: { width: view[0], height: view[1] }, deviceScaleFactor: 1,
     timezoneId: "Australia/Perth", locale: "en-AU", colorScheme: theme,
@@ -137,7 +138,7 @@ export async function setup(browser, { view = [1280, 800], theme = "light", type
       return route.fulfill({ contentType: "text/html", body: html });
     if (url.pathname === "/camera")
       return route.fulfill({ contentType: "image/svg+xml", body: frame });
-    if (url.pathname === "/dist.js" && url.search === "?v=" + id)
+    if (url.pathname + url.search === modulePath)
       return route.fulfill({ contentType: "text/javascript", body: bytes });
     return route.abort();
   });
@@ -145,7 +146,7 @@ export async function setup(browser, { view = [1280, 800], theme = "light", type
   for (let i = 0; i < (reload ? 2 : 1); i++) {
     if (i)
       await page.reload();
-    await page.evaluate(async (version) => { window.lib = await import("/dist.js?v=" + version); }, id);
+    await page.evaluate(async (url) => { window.lib = await import(url); }, modulePath);
     await page.evaluate(mount, { theme, type, scenario, hostWidth });
     await settle(page);
     const state = await page.evaluate(() => ({
@@ -155,7 +156,7 @@ export async function setup(browser, { view = [1280, 800], theme = "light", type
     assert.equal(state.count, 11);
     assert.equal(state.listings, 1);
     if (type === "editor")
-      assert.ok(state.banner?.endsWith(id), "unexpected workspace build");
+      assert.ok(state.banner?.endsWith(unversioned ? "cache local" : id), "unexpected workspace build");
   }
   return { page, errors };
 }

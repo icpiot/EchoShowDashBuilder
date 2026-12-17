@@ -43,8 +43,23 @@ node tests/refactor/visual.mjs ../candidate ../baseline
 node tests/refactor/effects.mjs ../candidate-effects.json ../baseline-effects.json
 ```
 
-The visual comparison requires identical bundle and PNG hashes, computed layout,
-visibility and browser version. Capture timings are recorded separately. The
+## Comparing different builds
+
+The default visual check requires identical bundle hashes. To compare builds
+whose code has moved, run both captures with `--unversioned`. This loads the
+same unversioned URL style as the integration, checks the visible `cache local`
+label and records each actual bundle hash in its own `visual.json`. Verify both
+hashes against their respective builds. The versioned browser tests still check
+the visible build identifier separately.
+
+```sh
+node tests/refactor/visual.mjs --unversioned ../before
+# Build the candidate before running the comparison.
+node tests/refactor/visual.mjs --unversioned ../after ../before
+```
+
+Both modes require identical PNG hashes, computed layout, visibility and
+browser version. Capture timings are recorded separately. The
 effects comparison checks the order of requests and simulated state after
 success, denial, partial failure and rollback. All browser requests in these
 three checks are intercepted, and camera images, devices and services are synthetic.

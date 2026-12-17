@@ -3,7 +3,10 @@ import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, build, setup, hash, selectPage, settle } from "./browser-fixture.mjs";
 
-const [out, reference] = process.argv.slice(2);
+// The integration uses an unversioned module. This gives both builds the real
+// "cache local" header while recording each bundle's SHA separately.
+const unversioned = process.argv.includes("--unversioned");
+const [out, reference] = process.argv.slice(2).filter(arg => arg !== "--unversioned");
 if (!out) throw Error("Supply a new evidence directory and optional reference directory");
 mkdirSync(out);
 // Force complete software rasterization. Partial paints after scaling a preview
@@ -70,7 +73,7 @@ async function capture(page, name, selector) {
 }
 
 async function run(options, fn) {
-  const { page, errors } = await setup(browser, options);
+  const { page, errors } = await setup(browser, { ...options, unversioned });
   try {
     await fn(page);
     assert.deepEqual(errors, []);
@@ -158,12 +161,15 @@ try {
     }
   });
   const evidence = { build, browser: browser.version(), cases, sweep };
+  if (unversioned) evidence.unversioned = true;
   writeFileSync(join(out, "visual.json"), JSON.stringify(evidence, null, 2));
   writeFileSync(join(out, "capture-ms.json"), JSON.stringify(timing, null, 2));
   console.log(build, Object.keys(cases).length, "images,", Object.keys(sweep).length, "widths");
   if (reference) {
     const original = JSON.parse(readFileSync(join(reference, "visual.json"), "utf8"));
-    assert.equal(build, original.build);
+    assert.equal(unversioned, original.unversioned === true, "Module URL modes differ");
+    if (!unversioned) assert.equal(build, original.build);
+    else console.log("Comparing integration rendering against", original.build);
     assert.equal(browser.version(), original.browser);
     assert.deepEqual(sweep, original.sweep);
     assert.deepEqual(Object.keys(cases), Object.keys(original.cases));
