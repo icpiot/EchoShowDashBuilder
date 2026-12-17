@@ -2038,8 +2038,8 @@ var PREVIEW_PRESETS = {
   show5: { label: "Show 5", width: 960, contentHeight: 408, screenClass: "preview-show5" }
 };
 var loadedBuildId = (() => {
-  const script = typeof document === "undefined" ? void 0 : Array.from(document.scripts || []).find((item) => item.src.includes("echo-dashboard-card-dev"));
-  return script ? new URL(script.src).searchParams.get("v") || "local" : "local";
+  const src = import.meta.url;
+  return new URL(src).searchParams.get("v") || "local";
 })();
 var MENU_ICON_CHOICES = [
   ["", "No icon"],
@@ -3028,7 +3028,11 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       this.selectedMenuId = selectedMenu.id;
       this.rememberSelectedMenu();
     }
-    const menuWorkspaceList = `<aside class="menu-workspace-list"><div class="panel-heading"><div><span class="eyebrow">STRUCTURE</span><h4>Dashboard menus <em>${menuProfiles.length}</em></h4></div></div><p class="hint">Choose a menu to edit its content.</p><ol>${menuProfiles.map((menu, index) => `<li><button type="button" data-menu-focus="${escapeHtml(menu.id)}" class="${menu.id === this.selectedMenuId ? "selected" : ""}" ${menu.id === this.selectedMenuId ? 'aria-current="true"' : ""}><span class="menu-number">${index + 1}</span><span class="menu-list-copy"><strong>${escapeHtml(menu.label)}</strong><small>${menu.action === "navigate" ? "Navigation" : tileCountLabel((menu.cameras?.length || 0) + (menu.lights?.length || 0) + (menu.temperatures?.length || 0) + (menu.lovelace_card_ids?.length || 0))}</small></span></button></li>`).join("")}</ol><button type="button" id="add-menu" class="secondary-action">\uFF0B Add menu</button></aside>`;
+    const menuWorkspaceList = `<aside class="menu-workspace-list"><div class="panel-heading"><div><span class="eyebrow">STRUCTURE</span><h4>Dashboard menus <em>${menuProfiles.length}</em></h4></div></div><p class="hint">Choose a menu to edit its content.</p><ol>${menuProfiles.map((menu, index) => {
+      const selected = menu.id === this.selectedMenuId;
+      const style = selected ? "background:#e8faff!important;color:#20243a!important;border:1px solid #13cde5!important;box-shadow:inset 3px 0 #13cde5!important" : "background:#fff!important;color:#20243a!important;border:1px solid #d8e1ef!important;box-shadow:none!important";
+      return `<li><button type="button" data-menu-focus="${escapeHtml(menu.id)}" class="${selected ? "selected" : ""}" style="${style}" ${selected ? 'aria-current="true"' : ""}><span class="menu-number">${index + 1}</span><span class="menu-list-copy"><strong>${escapeHtml(menu.label)}</strong><small>${menu.action === "navigate" ? "Navigation" : tileCountLabel((menu.cameras?.length || 0) + (menu.lights?.length || 0) + (menu.temperatures?.length || 0) + (menu.lovelace_card_ids?.length || 0))}</small></span></button></li>`;
+    }).join("")}</ol><button type="button" id="add-menu" class="secondary-action" style="background:#fff!important;color:#075bb0!important;border:1px dashed #13cde5!important">\uFF0B Add menu</button></aside>`;
     const requiredRowsForMenu = (menu) => {
       if (!menu || menu.action === "navigate") return 0;
       const ids = orderedMenuCameras(menu).filter((id) => cameras.some((camera) => camera.entityId === id));
@@ -3393,6 +3397,103 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       .deployment-device-screen{background:linear-gradient(135deg,#b8cbf6,#0876d1 55%,#b8ecf7)!important}
       #echo-deployment #echo-create-dashboard:disabled{background:#edf1f7!important}
       .dash-apply-context strong{color:#062653!important}
+      /* Menu-bar stat removal uses the same compact action contract as every
+         other section button; destructive meaning comes from the label and
+         placement, not an isolated pink/red visual variant. */
+      #menu-controls [data-remove-status]{min-height:40px!important;padding:8px 12px!important;border:1px solid var(--ui-accent)!important;border-radius:8px!important;background:var(--ui-accent)!important;color:#fff!important;-webkit-text-fill-color:#fff!important;font:inherit!important;font-weight:700!important;line-height:1.15!important;opacity:1!important}
+      #menu-controls [data-remove-status]:hover:not(:disabled){border-color:var(--ui-accent-strong)!important;background:var(--ui-accent-strong)!important;color:#fff!important;-webkit-text-fill-color:#fff!important}
+      /* Keep the workspace shell in normal flow at tablet widths; the old
+         lift caused oversized wrapper artifacts and content overlap. */
+      @media(min-width:701px) and (max-width:900px){.section{transform:none!important}}
+      /* Overview is a reading surface: retain white outlined cards while
+         reserving saturated blue for explicit actions and active states. */
+      .quick-start .quick-steps button,#setup-library .dash-library-tile{background:var(--ui-surface)!important;color:var(--ui-accent-strong)!important;border:1px solid var(--ui-border)!important;box-shadow:none!important}
+      .quick-start .quick-steps button:hover:not(:disabled),#setup-library .dash-library-tile:hover:not(:disabled){background:var(--ui-soft)!important;border-color:var(--ui-cyan)!important;color:var(--ui-accent-strong)!important}
+      .section-nav button.active{box-shadow:none!important;border-left-color:var(--ui-cyan)!important}
+      /* Reference-matched overview stepper: white cards, cyan progress rail,
+         and light check badges instead of five solid blue tiles. */
+      .quick-start .quick-steps{display:grid!important;grid-template-columns:repeat(5,minmax(0,1fr))!important;gap:10px!important;padding:0!important;list-style:none!important}
+      .quick-start .quick-steps li{position:relative;min-width:0}
+      .quick-start .quick-steps li:not(:last-child)::after{content:"";position:absolute;top:16px;right:-5px;width:10px;height:2px;background:var(--ui-cyan)!important;z-index:0}
+      .quick-start .quick-steps button{position:relative;z-index:1;display:flex!important;align-items:center;justify-content:center;gap:8px;width:100%!important;min-height:74px!important;padding:12px!important;text-align:center!important;background:var(--ui-surface)!important;color:var(--ui-accent-strong)!important;border:1px solid var(--ui-border)!important;border-radius:11px!important;box-shadow:none!important}
+      .quick-start .quick-steps button::before{content:"\u2713"!important;display:inline-grid!important;place-items:center;width:28px;height:28px;margin:0!important;border-radius:8px;background:var(--ui-soft)!important;color:var(--ui-accent-strong)!important;font-size:.9rem;font-weight:900}
+      .menu-workspace-list button[data-menu-focus]{background:var(--ui-surface)!important;color:var(--ui-text)!important;border:1px solid var(--ui-border)!important;border-radius:8px!important}
+      .menu-workspace-list button[data-menu-focus].selected{background:var(--ui-soft)!important;color:var(--ui-text)!important;border-color:var(--ui-cyan)!important;box-shadow:inset 3px 0 var(--ui-cyan)!important}
+      .menu-workspace-list button[data-menu-focus]:hover:not(:disabled){background:var(--ui-soft)!important;color:var(--ui-accent-strong)!important;border-color:var(--ui-cyan)!important}
+      /* One attached active rail for both page navigation and menu selectors. */
+      .section-nav button[data-section-target],
+      .menu-workspace-list button[data-menu-focus]{position:relative!important;overflow:hidden!important;box-shadow:none!important}
+      .section-nav button[data-section-target],
+      .menu-workspace-list button[data-menu-focus]{margin:0!important;border-left:1px solid transparent!important;border-radius:8px!important}
+      .section-nav button[data-section-target],
+      .menu-workspace-list button[data-menu-focus]{box-sizing:border-box!important;border-left:4px solid transparent!important}
+      .section-nav button[data-section-target]::before,
+      .menu-workspace-list button[data-menu-focus]::before{content:""!important;position:absolute!important;left:0!important;top:4px!important;bottom:4px!important;width:4px!important;border-radius:0 999px 999px 0!important;background:transparent!important;transform:none!important}
+      .section-nav button[data-section-target].active::before,
+      .menu-workspace-list button[data-menu-focus].selected::before{background:var(--ui-cyan)!important}
+      .section-nav button[data-section-target].active{border-color:var(--ui-cyan)!important;background:var(--ui-soft)!important;color:var(--ui-text)!important}
+      .menu-workspace-list button[data-menu-focus].selected{border-color:var(--ui-cyan)!important;background:var(--ui-soft)!important;color:var(--ui-text)!important;box-shadow:none!important}
+      .section-nav button[data-section-target]::before,
+      .menu-workspace-list button[data-menu-focus]::before{display:none!important}
+      .section-nav button[data-section-target].active,
+      .menu-workspace-list button[data-menu-focus].selected{border-left-color:var(--ui-cyan)!important;box-shadow:none!important}
+      /* Only the current page may carry the active visual treatment. */
+      .section-nav button[data-section-target].active:not([aria-current="page"]),
+      .section-nav button[data-section-target]:focus:not([aria-current="page"]),
+      .section-nav button[data-section-target]:hover:not([aria-current="page"]){
+        background:var(--ui-surface)!important;color:var(--ui-accent-strong)!important;
+        border-color:var(--ui-border)!important;border-left-color:transparent!important;
+        box-shadow:none!important
+      }
+      /* The persistent menu selector has an outer panel plus an inner list.
+         Keep one effective 10px inset, matching page navigation exactly. */
+      .sidebar-menu-panel .menu-workspace-list{padding:2px!important}
+      /* Deployment must reflow before the viewport can clip the right column. */
+      #echo-deployment{min-width:0!important;overflow:visible!important}
+      #echo-deployment .deployment-layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;min-width:0!important}
+      #echo-deployment .deployment-layout>*{min-width:0!important;max-width:100%!important;box-sizing:border-box!important}
+      #echo-deployment .deployment-settings-panel select,
+      #echo-deployment .deployment-settings-panel input,
+      #echo-deployment .deployment-settings-panel textarea{max-width:100%!important;min-width:0!important;box-sizing:border-box!important}
+      @media(max-width:900px){
+        #echo-deployment .deployment-layout{grid-template-columns:minmax(0,1fr)!important;display:grid!important}
+        #echo-deployment .deployment-layout>.deployment-column-left,
+        #echo-deployment .deployment-layout>.deployment-column-right,
+        #echo-deployment .deployment-layout>.deployment-settings-panel,
+        #echo-deployment .deployment-layout>.dashcast-settings,
+        #echo-deployment .deployment-layout>.deployment-publish-panel{grid-column:1/-1!important;width:100%!important}
+        #echo-deployment .deployment-settings-panel>.row{grid-template-columns:minmax(0,1fr)!important;width:100%!important}
+        #echo-deployment .deployment-settings-panel>.row>label,
+        #echo-deployment .deployment-settings-panel>.row>select{min-width:0!important;width:100%!important}
+        #echo-deployment .deployment-settings-panel .row:has(#echo-idle){display:flex!important;align-items:center!important;justify-content:space-between!important}
+      }
+      /* Tablet widths use the same non-overlapping flow as mobile. */
+      @media(min-width:701px) and (max-width:900px){
+        .section-nav{float:none!important;position:static!important;width:100%!important;margin:0 0 14px!important;box-sizing:border-box!important}
+        .sidebar-menu-panel{float:none!important;clear:both!important;width:100%!important;margin:0 0 14px!important;box-sizing:border-box!important}
+        .sidebar-menu-panel,.sidebar-menu-panel .menu-workspace-list{height:auto!important;min-height:0!important;max-height:none!important}
+        .sidebar-menu-panel{background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important}
+        .sidebar-menu-panel .menu-workspace-list{background:var(--ui-surface)!important;border:1px solid var(--ui-border)!important;box-shadow:none!important}
+        .section-nav.collapsed{width:100%!important;margin:0 0 14px!important}
+        .section-nav.collapsed + .sidebar-menu-panel{width:100%!important;margin:0 0 14px!important}
+        .section-nav ~ .section,
+        #quick-start,#setup-library,#dashboard-content,#system-setup,#menu-controls,#echo-deployment{display:block!important;clear:both!important;float:none!important;width:100%!important;max-width:none!important;margin-left:0!important;margin-right:0!important;transform:none!important;box-sizing:border-box!important}
+      }
+      .sidebar-menu-panel[hidden]{display:none!important}
+      @media(max-width:700px){.quick-start .quick-steps{grid-template-columns:1fr!important}.quick-start .quick-steps li:not(:last-child)::after{display:none!important}}
+      #quick-start ol.quick-steps>li>button{background:#fff!important;background-color:#fff!important;color:#075bb0!important;-webkit-text-fill-color:#075bb0!important;border:1px solid #d8e1ef!important;box-shadow:none!important}
+      #quick-start ol.quick-steps>li>button::before{content:"\u2713"!important;background:#e8faff!important;color:#075bb0!important;-webkit-text-fill-color:#075bb0!important}
+      #dashboard-content .menu-workspace-list button[data-menu-focus]{background:#fff!important;background-color:#fff!important;color:#20243a!important;-webkit-text-fill-color:#20243a!important;border:1px solid #d8e1ef!important;box-shadow:none!important}
+      #dashboard-content .menu-workspace-list button[data-menu-focus].selected{background:#e8faff!important;background-color:#e8faff!important;color:#20243a!important;-webkit-text-fill-color:#20243a!important;border-color:#13cde5!important;box-shadow:inset 3px 0 #13cde5!important}
+      #dashboard-content .menu-workspace-list button[data-menu-focus] strong,#dashboard-content .menu-workspace-list button[data-menu-focus] small,#dashboard-content .menu-workspace-list button[data-menu-focus] span{color:inherit!important;-webkit-text-fill-color:inherit!important}
+      #dashboard-content .menu-workspace-list #add-menu{background:#fff!important;background-color:#fff!important;color:#075bb0!important;-webkit-text-fill-color:#075bb0!important;border:1px dashed #13cde5!important}
+      :host .sidebar-menu-panel .menu-workspace-list button[data-menu-focus]{background:#fff!important;background-color:#fff!important;color:#20243a!important;-webkit-text-fill-color:#20243a!important;border:1px solid #d8e1ef!important;box-shadow:none!important}
+      :host .sidebar-menu-panel .menu-workspace-list button[data-menu-focus].selected{background:#e8faff!important;background-color:#e8faff!important;color:#20243a!important;-webkit-text-fill-color:#20243a!important;border-color:#13cde5!important;box-shadow:inset 3px 0 #13cde5!important}
+      :host .sidebar-menu-panel .menu-workspace-list button[data-menu-focus] strong,:host .sidebar-menu-panel .menu-workspace-list button[data-menu-focus] small,:host .sidebar-menu-panel .menu-workspace-list button[data-menu-focus] span{color:inherit!important;-webkit-text-fill-color:inherit!important}
+      :host .sidebar-menu-panel .menu-workspace-list #add-menu{background:#fff!important;background-color:#fff!important;color:#075bb0!important;-webkit-text-fill-color:#075bb0!important;border:1px dashed #13cde5!important}
+      button[data-menu-focus]{background:#fff!important;background-color:#fff!important;color:#20243a!important;-webkit-text-fill-color:#20243a!important;border:1px solid #d8e1ef!important;box-shadow:none!important}
+      button[data-menu-focus].selected{background:#e8faff!important;background-color:#e8faff!important;color:#20243a!important;-webkit-text-fill-color:#20243a!important;border-color:#13cde5!important;box-shadow:inset 3px 0 #13cde5!important}
+      button[data-menu-focus] strong,button[data-menu-focus] small,button[data-menu-focus] span{color:inherit!important;-webkit-text-fill-color:inherit!important}
       /* Keep detection editors readable across browsers/themes.  Do not rely on
          inherited HA surface/text variables for an expanded details panel. */
       .detection-settings details.toggle-config{background:var(--ui-surface)!important;color:var(--ui-text)!important;border:1px solid var(--ui-border)!important}
@@ -3409,7 +3510,12 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       /* Final contrast corrections for workspace menu rows and deployment preview actions. */
       .sidebar-menu-panel .menu-workspace-list button[data-menu-focus],
       .sidebar-menu-panel .menu-workspace-list button[data-menu-focus].selected,
-      .sidebar-menu-panel .menu-workspace-list #add-menu,
+      .sidebar-menu-panel .menu-workspace-list #add-menu {
+        background:var(--ui-surface)!important;border-color:var(--ui-border)!important;color:var(--ui-text)!important;-webkit-text-fill-color:var(--ui-text)!important
+      }
+      .sidebar-menu-panel .menu-workspace-list button[data-menu-focus].selected {
+        background:var(--ui-soft)!important;border-color:var(--ui-cyan)!important;box-shadow:inset 3px 0 var(--ui-cyan)!important
+      }
       #echo-deployment #open-applied-preview {
         background:var(--ui-accent)!important;border-color:var(--ui-accent)!important;color:#fff!important;-webkit-text-fill-color:#fff!important
       }
@@ -3417,8 +3523,9 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       .sidebar-menu-panel .menu-workspace-list button[data-menu-focus] small,
       .sidebar-menu-panel .menu-workspace-list button[data-menu-focus] span,
       .sidebar-menu-panel .menu-workspace-list #add-menu {
-        color:#fff!important;-webkit-text-fill-color:#fff!important;opacity:1!important
+        color:var(--ui-text)!important;-webkit-text-fill-color:var(--ui-text)!important;opacity:1!important
       }
+      .sidebar-menu-panel .menu-workspace-list #add-menu { color:var(--ui-accent-strong)!important;-webkit-text-fill-color:var(--ui-accent-strong)!important;border-style:dashed!important;border-color:var(--ui-cyan)!important }
       .sidebar-menu-panel .menu-workspace-list button[data-menu-focus] .menu-number {
         color:var(--ui-text)!important;-webkit-text-fill-color:var(--ui-text)!important;font-weight:900!important;opacity:1!important
       }
@@ -3468,6 +3575,62 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       }
       /* Keep the rail in normal flow at tablet widths; it must never cover page content. */
       @media(min-width:701px) and (max-width:900px){.section{margin-left:252px!important;margin-top:0!important;padding-top:18px!important;transform:none!important}}
+      /* Final visual precedence: these selectors intentionally sit after the
+         broad canonical button contract so the Overview and menu selectors
+         cannot be recolored by a later high-specificity fallback. */
+      .quick-start .quick-steps{display:grid!important;grid-template-columns:repeat(5,minmax(0,1fr))!important;gap:10px!important;padding:0!important;list-style:none!important}
+      .quick-start .quick-steps li{position:relative;min-width:0}
+      .quick-start .quick-steps li:not(:last-child)::after{content:""!important;position:absolute!important;top:16px!important;right:-5px!important;width:10px!important;height:2px!important;background:var(--ui-cyan)!important;z-index:0!important}
+      .quick-start .quick-steps button{position:relative!important;z-index:1!important;display:flex!important;align-items:center!important;justify-content:center!important;gap:8px!important;width:100%!important;min-height:74px!important;padding:12px!important;text-align:center!important;background:var(--ui-surface)!important;color:var(--ui-accent-strong)!important;border:1px solid var(--ui-border)!important;border-radius:11px!important;box-shadow:none!important}
+      .quick-start .quick-steps button::before{content:"\u2713"!important;display:inline-grid!important;place-items:center!important;width:28px!important;height:28px!important;margin:0!important;border-radius:8px!important;background:var(--ui-soft)!important;color:var(--ui-accent-strong)!important;font-size:.9rem!important;font-weight:900!important}
+      .menu-workspace-list button[data-menu-focus]{background:var(--ui-surface)!important;color:var(--ui-text)!important;border:1px solid var(--ui-border)!important;border-radius:8px!important}
+      .menu-workspace-list button[data-menu-focus].selected{background:var(--ui-soft)!important;color:var(--ui-text)!important;border-color:var(--ui-cyan)!important;box-shadow:inset 3px 0 var(--ui-cyan)!important}
+      .menu-workspace-list button[data-menu-focus]:hover:not(:disabled){background:var(--ui-soft)!important;color:var(--ui-accent-strong)!important;border-color:var(--ui-cyan)!important}
+      @media(max-width:700px){.quick-start .quick-steps{grid-template-columns:1fr!important}.quick-start .quick-steps li:not(:last-child)::after{display:none!important}}
+      .deployment-standard-panel{gap:8px!important}.deployment-standard-panel details{margin:0;padding:0;background:transparent;border:0;box-shadow:none}.deployment-standard-panel details>summary{padding:0;font-weight:750;color:var(--ui-text)}.deployment-standard-panel details[open]>summary{margin-bottom:8px}.deployment-standard-panel>.hint{margin:0;padding:8px 0 0;border-top:1px solid var(--ui-border);line-height:1.35}
+       /* The persistent menu selector and page section are layout wrappers,
+          not cards. Keep their own surface/shadow out of the content flow so
+          only the selector, editor, and preview panels carry framing. */
+       #dashboard-content,.menus-workspace,.menu-workspace-editor,.sidebar-menu-panel{box-shadow:none!important}
+       /* Every page section is a flow wrapper; only its child panels should
+          carry a border, background, or elevation. */
+       .section{background:transparent!important;border:0!important;box-shadow:none!important}
+       #dashboard-content{background:transparent!important;border:0!important}
+       .sidebar-menu-panel{background:transparent!important;border:0!important;padding:0!important;min-height:0!important;height:auto!important}
+       .sidebar-menu-panel .menu-workspace-list{background:var(--ui-surface)!important;border:1px solid var(--ui-border)!important;box-shadow:none!important;min-height:0!important;height:auto!important}
+       /* System Setup uses the same content column as Menu Bar. Its legacy
+          960px card cap could exceed the available column and slide beneath
+          the persistent navigation at narrower widths. */
+       #system-setup{min-width:0!important;max-width:none!important;box-sizing:border-box!important}
+       #system-setup>.system-setup-card{width:100%!important;max-width:none!important;box-sizing:border-box!important}
+       /* When the navigation is in its vertical layout, reserve its full
+          width before System Setup starts; otherwise the section begins under
+          the rail even though the cards themselves are correctly sized. */
+       @media(min-width:701px){#system-setup{margin-left:252px!important;margin-right:16px!important}}
+       @media(min-width:1101px){#system-setup{margin-left:232px!important;margin-right:24px!important}}
+       @media(min-width:701px) and (max-width:1100px){
+         #quick-start,#setup-library,#dashboard-content,#system-setup,#menu-controls,#echo-deployment{
+           margin-left:252px!important;margin-right:16px!important;width:calc(100% - 268px)!important;
+           max-width:none!important;box-sizing:border-box!important;transform:none!important
+         }
+       }
+       @media(min-width:1101px){
+         #quick-start,#setup-library,#dashboard-content,#system-setup,#menu-controls,#echo-deployment{
+           margin-left:232px!important;margin-right:24px!important;width:auto!important;
+           max-width:none!important;box-sizing:border-box!important;transform:none!important
+         }
+       }
+       /* The builder is embedded in a finite HA card. Prevent any child grid
+          or control from widening the host and creating a page scrollbar. */
+       :host{display:block!important;max-width:100%!important;overflow-x:hidden!important}
+       #quick-start,#setup-library,#dashboard-content,#system-setup,#menu-controls,#echo-deployment{
+         min-width:0!important;overflow-x:hidden!important
+       }
+       @media(min-width:701px){
+         /* The persistent menu selector is a sidebar companion, not a
+            preceding block that should push the Menus page down or sideways. */
+         #dashboard-content{clear:none!important;float:none!important}
+       }
       </style>
       <nav class="section-nav${_EchoShowEditor.sectionNavCollapsed ? " collapsed" : ""}" aria-label="Builder workspace"><button type="button" class="section-nav-toggle" data-toggle-section-nav aria-expanded="${!_EchoShowEditor.sectionNavCollapsed}" aria-label="${_EchoShowEditor.sectionNavCollapsed ? "Expand" : "Collapse"} workspace navigation"><ha-icon icon="${_EchoShowEditor.sectionNavCollapsed ? "mdi:menu" : "mdi:menu-open"}"></ha-icon></button><div class="dash-apply-context" aria-label="Dash being applied"><small>Dash being applied</small><strong>${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "No Dash selected")}</strong><span>${escapeHtml(activeTarget?.label || "No Echo selected")}</span></div><button type="button" data-section-target="overview"><span class="section-nav-icon">\u2302</span><span class="section-nav-label">Overview</span></button><button type="button" data-section-target="menus"><span class="section-nav-icon">\u25A6</span><span class="section-nav-label">Menus &amp; Content</span></button><button type="button" data-section-target="controls"><span class="section-nav-icon">\u2699</span><span class="section-nav-label">Menu Bar</span></button><button type="button" data-section-target="system-setup" aria-label="System Setup" title="System Setup"><span class="section-nav-icon">\u2692</span><span class="section-nav-label">System Setup</span></button><button type="button" data-section-target="deployment"><span class="section-nav-icon">\u25A3</span><span class="section-nav-label">Deployment</span></button></nav><div class="sidebar-menu-panel" hidden>${menuWorkspaceList}</div>
       <div class="section quick-start" id="quick-start"><h3>Overview</h3><div class="hint">Choose a saved Dash, arrange its menus and controls, then apply it to an Echo.</div><ol class="quick-steps"><li><button type="button" data-section-target="overview">Choose or add a Dash</button></li><li><button type="button" data-section-target="menus">Choose menus, entities and navigation</button></li><li><button type="button" data-section-target="controls">Add clock, temperature or actions</button></li><li><button type="button" data-section-target="deployment">Save and apply to one Echo</button></li></ol><div class="readiness-grid">${readinessItems.map((item) => `<span class="readiness ${item.ok ? "ready" : "needs-attention"}">${item.ok ? "\u2713" : "!"} ${escapeHtml(item.label)}</span>`).join("")}</div>${dependencyIssues.length ? `<div class="dependency-warning"><strong>Missing card dependencies:</strong> ${escapeHtml(dependencyIssues.join(", "))}. Sync the Content Library after installing those cards before applying this Dash.</div>` : `<div class="hint readiness-ok">No missing card dependencies detected.</div>`}</div>
@@ -4188,6 +4351,14 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         if (panel) right.appendChild(panel);
       });
       deploymentLayout.replaceChildren(left, right);
+      const standardDetails = root.querySelector("#echo-apply-standard")?.closest("details");
+      const standardAssignment = standardDetails?.nextElementSibling instanceof HTMLElement && standardDetails.nextElementSibling.classList.contains("hint") ? standardDetails.nextElementSibling : null;
+      if (standardDetails && standardAssignment) {
+        const standardPanel = document.createElement("section");
+        standardPanel.className = "deployment-history-panel deployment-standard-panel";
+        standardPanel.append(standardDetails, standardAssignment);
+        left.insertBefore(standardPanel, left.querySelector(".deployment-settings-panel"));
+      }
     }
     root.querySelector(".deployment-readiness")?.insertAdjacentHTML("afterend", `<div class="publish-summary"><strong>Publish summary</strong><dl><div><dt>Saved Dash</dt><dd>${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "None selected")}</dd></div><div><dt>Target Echo</dt><dd>${escapeHtml(activeTarget?.label || "None selected")}</dd></div><div><dt>Menus</dt><dd>${menuProfiles.length}</dd></div><div><dt>Device dashboard</dt><dd>${managedPreview ? "Replace current builder dashboard" : "Create new dashboard"}</dd></div></dl></div>`);
     const overview = root.querySelector("#quick-start");
@@ -4245,11 +4416,15 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       });
       const sidebarMenus = root.querySelector(".sidebar-menu-panel");
       if (sidebarMenus) sidebarMenus.hidden = page !== "menus";
+      root.querySelectorAll("[data-section-target]").forEach((item) => {
+        item.classList.remove("active");
+        item.removeAttribute("aria-current");
+      });
       root.querySelectorAll(".section-nav [data-section-target]").forEach((item) => {
-        const active = item.dataset.sectionTarget === page;
-        item.classList.toggle("active", active);
-        if (active) item.setAttribute("aria-current", "page");
-        else item.removeAttribute("aria-current");
+        if (item.dataset.sectionTarget === page) {
+          item.classList.add("active");
+          item.setAttribute("aria-current", "page");
+        }
       });
       if (scroll) {
         const target = root.querySelector(`#${pageSections[page][0]}`);
