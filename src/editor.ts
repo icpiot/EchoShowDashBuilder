@@ -14,7 +14,7 @@ import { cardFingerprint, reconcileCardLibrary, type EchoCardLibraryEntry, type 
 import { cameraWallLayout } from "./camera-wall-layout";
 import { MAX_CONTENT_GRID_ROWS, tileRowSpan } from "./grid-size";
 import { MENU_BAR_MAX_COLUMNS, MENU_BAR_MAX_ROWS, menuBarGrid, menuBarLayoutKey } from "./menu-bar-grid";
-import type { CanvasPosition } from "./cards";
+import type { CanvasPosition } from "./runtime/ha";
 
 const tileHeightOptions = (height: unknown) => Array.from({ length: MAX_CONTENT_GRID_ROWS }, (_, index) => {
   const rows = index + 1;
