@@ -31,6 +31,7 @@ the baseline with all test scripts is `ec3a4ba`.
 
 ```sh
 node tests/refactor/interactions.mjs
+node tests/refactor/elements.mjs
 node tests/refactor/visual.mjs ../baseline
 node tests/refactor/effects.mjs ../baseline-effects.json
 ```
@@ -39,6 +40,7 @@ Build the candidate with `npm test` and repeat the comparison.
 
 ```sh
 node tests/refactor/interactions.mjs
+node tests/refactor/elements.mjs
 node tests/refactor/visual.mjs ../candidate ../baseline
 node tests/refactor/effects.mjs ../candidate-effects.json ../baseline-effects.json
 ```
@@ -62,7 +64,13 @@ Both modes require identical PNG hashes, computed layout, visibility and
 browser version. Capture timings are recorded separately. The
 effects comparison checks the order of requests and simulated state after
 success, denial, partial failure and rollback. All browser requests in these
-three checks are intercepted, and camera images, devices and services are synthetic.
+four checks are intercepted, and camera images, devices and services are synthetic.
+
+`elements.mjs` exercises the registered runtime elements in separate browser
+pages. It checks light and temperature controls, native and custom card adapters,
+camera recovery, menu sizing and visibility, voice call tracking and header
+actions. Its simulated camera clock, image completions and intercom events let
+the checks cover timing and cleanup without calling real devices.
 
 ## Limits of this evidence
 
