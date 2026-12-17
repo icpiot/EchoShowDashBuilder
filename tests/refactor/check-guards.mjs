@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 
 const backend = "custom_components/echo_dash_builder/__init__.py";
 const checks = [
-  ["src/cards.ts", "const safeLabel = escapeAttribute(", "light labels"],
+  ["src/runtime/entity-tiles.ts", "const safeLabel = escapeAttribute(", "light labels", "const safeLabel = ("],
   [backend, "async_register_admin_service(hass,", "DashCast services"],
   [backend, '"stage": "failed"', "deployment records failure"],
   ["src/editor.ts", "presentation: Object.fromEntries(", "deployment rollback captures"],
@@ -20,10 +20,10 @@ try {
     mkdirSync(join(root, dirname(file)), { recursive: true });
     writeFileSync(join(root, file), readFileSync(file));
   }
-  for (const [file, fragment, name] of checks) {
+  for (const [file, fragment, name, replacement = "INTENTIONAL_NEGATIVE_CONTROL"] of checks) {
     const text = readFileSync(file, "utf8");
     assert.ok(text.includes(fragment), fragment);
-    writeFileSync(join(root, file), text.replace(fragment, "INTENTIONAL_NEGATIVE_CONTROL"));
+    writeFileSync(join(root, file), text.replace(fragment, replacement));
     const result = spawnSync(process.execPath, ["--test", "--test-reporter=tap",
       resolve("tests/public-beta-blockers.test.mjs")], { encoding: "utf8", cwd: root });
     assert.equal(result.status, 1, name);

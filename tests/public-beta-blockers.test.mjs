@@ -2,14 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const cards = fs.readFileSync("src/cards.ts", "utf8");
+const entityTiles = fs.readFileSync("src/runtime/entity-tiles.ts", "utf8");
 const integration = fs.readFileSync("custom_components/echo_dash_builder/__init__.py", "utf8");
 const editor = fs.readFileSync("src/editor.ts", "utf8");
 
 test("light labels are escaped before insertion into tile HTML", () => {
-  assert.match(cards, /const safeLabel = escapeAttribute\(light\.label \|\| light\.entity\)/);
-  assert.match(cards, /light-name[^`]*\$\{safeLabel\}/);
-  assert.doesNotMatch(cards, /light-name[^`]*\$\{light\.label/);
+  assert.match(entityTiles, /const safeLabel = escapeAttribute\(light\.label \|\| light\.entity\)/);
+  assert.match(entityTiles, /light-name[^`]*\$\{safeLabel\}/);
+  assert.doesNotMatch(entityTiles, /light-name[^`]*\$\{light\.label/);
 });
 
 test("DashCast services are administrator-only and registered at integration setup", () => {
