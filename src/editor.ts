@@ -1,6 +1,15 @@
 import { listAvailableCameras } from "./camera-feeds";
 import { echoCallDevices } from "./echo-call";
-import { kioskModeSetting, localDashboardPath, type EchoDashboardConfig, type EchoMenuConfig, type EchoMenuToggleConfig, type EchoMenuStatusConfig, type EchoMenuBarLayout, type EchoSavedDashboardProfile, type EchoCameraAction } from "./dashboard-strategy";
+import { kioskModeSetting, localDashboardPath } from "./dashboard-strategy";
+import type {
+  EchoDashboardConfig,
+  EchoMenuConfig,
+  EchoMenuToggleConfig,
+  EchoMenuStatusConfig,
+  EchoMenuBarLayout,
+  EchoSavedDashboardProfile,
+  EchoCameraAction,
+} from "./model/dashboard";
 import { cardFingerprint, reconcileCardLibrary, type EchoCardLibraryEntry, type HolderCard } from "./card-library";
 import { cameraWallLayout } from "./camera-wall-layout";
 import { MAX_CONTENT_GRID_ROWS, tileRowSpan } from "./grid-size";

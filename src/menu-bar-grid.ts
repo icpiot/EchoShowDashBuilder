@@ -1,4 +1,4 @@
-import type { EchoDashboardConfig, EchoMenuBarLayout } from "./dashboard-strategy";
+import type { EchoDashboardConfig, EchoMenuBarLayout } from "./model/dashboard";
 import { tileRowSpan } from "./grid-size";
 
 export const MENU_BAR_MAX_COLUMNS = 30;
