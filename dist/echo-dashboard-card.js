@@ -1984,7 +1984,7 @@ if (!customElements.get("echo-menu-canvas")) customElements.define("echo-menu-ca
 if (!customElements.get("echo-menu-message")) customElements.define("echo-menu-message", EchoMenuMessage);
 if (!customElements.get("echo-menu-content")) customElements.define("echo-menu-content", EchoMenuContent);
 
-// src/editor.ts
+// src/editor/menu-model.ts
 var tileHeightOptions = (height) => Array.from({ length: MAX_CONTENT_GRID_ROWS }, (_, index) => {
   const rows = index + 1;
   return `<option value="${rows}" ${rows === tileRowSpan(height) ? "selected" : ""}>${rows} ${rows === 1 ? "row" : "rows"}</option>`;
@@ -2015,51 +2015,6 @@ function selectedLovelaceCardIds(menus) {
     return menu.lovelace_card_id ? [menu.lovelace_card_id] : [];
   }).map(String));
 }
-function deploymentErrorMessage(error) {
-  if (typeof error === "string") return error;
-  if (error instanceof Error) return error.message;
-  if (error && typeof error === "object") {
-    const details = error;
-    for (const value of [details.message, details.error, details.description]) {
-      if (typeof value === "string" && value.trim()) return value;
-    }
-    try {
-      return JSON.stringify(error);
-    } catch {
-    }
-  }
-  return String(error);
-}
-var PREVIEW_WIDTH = 1280;
-var PREVIEW_CONTENT_HEIGHT = 728;
-var PREVIEW_PRESETS = {
-  all: { label: "All Devices", width: 1280, contentHeight: 728, screenClass: "preview-all-devices" },
-  show8: { label: "Show 8", width: 1280, contentHeight: 728, screenClass: "preview-show8" },
-  show5: { label: "Show 5", width: 960, contentHeight: 408, screenClass: "preview-show5" }
-};
-var loadedBuildId = (() => {
-  const src = import.meta.url;
-  return new URL(src).searchParams.get("v") || "local";
-})();
-var MENU_ICON_CHOICES = [
-  ["", "No icon"],
-  ["mdi:view-dashboard", "Dashboard"],
-  ["mdi:home", "Home"],
-  ["mdi:cctv", "Cameras"],
-  ["mdi:camera", "Camera"],
-  ["mdi:lightbulb", "Lights"],
-  ["mdi:thermometer", "Temperature"],
-  ["mdi:sofa", "Living room"],
-  ["mdi:food-fork-drink", "Kitchen"],
-  ["mdi:bed", "Bedroom"],
-  ["mdi:garage", "Garage"],
-  ["mdi:door", "Door"],
-  ["mdi:floor-plan", "Rooms"],
-  ["mdi:shield-home", "Security"],
-  ["mdi:television", "Media"],
-  ["mdi:weather-sunny", "Weather"],
-  ["mdi:dots-grid", "More"]
-];
 function moveCameraToPosition(order, entity, requestedPosition) {
   const next = [...order];
   const from = next.indexOf(entity);
@@ -2117,6 +2072,108 @@ function normaliseMenuToggles(value) {
     };
   });
 }
+function cardLayoutsFor(ids, existing) {
+  return ids.reduce((layouts, id, index) => {
+    const current = existing?.[id] || {};
+    layouts[id] = {
+      order: Math.max(1, Math.min(ids.length, Number(current.order) || index + 1)),
+      width: Math.max(1, Math.min(3, Number(current.width) || 1)),
+      height: Math.max(1, Math.min(2, Number(current.height) || 1))
+    };
+    return layouts;
+  }, {});
+}
+function getMenuProfiles(config, cameras, lights, temperatures = []) {
+  if (Array.isArray(config.menus)) {
+    return config.menus.map((menu, index) => ({
+      id: String(menu.id || `menu-${index + 1}`),
+      label: String(menu.label || `Menu ${index + 1}`),
+      // Old setups with no icon field keep their familiar default. A blank
+      // icon field is intentional and must remain blank when the editor saves.
+      icon: Object.prototype.hasOwnProperty.call(menu, "icon") ? String(menu.icon || "") : "mdi:view-dashboard",
+      icon_entity: String(menu.icon_entity || ""),
+      icon_placement: menu.icon_placement === "center" || menu.icon_placement === "right" ? menu.icon_placement : "left",
+      cameras: Array.isArray(menu.cameras) ? menu.cameras : [],
+      lights: Array.isArray(menu.lights) ? [...menu.lights].sort((a, b) => a === "light.office_lamp" ? -1 : b === "light.office_lamp" ? 1 : 0) : [],
+      temperatures: Array.isArray(menu.temperatures) ? menu.temperatures : [],
+      action: menu.action === "navigate" ? "navigate" : "view",
+      destination: String(menu.destination || ""),
+      source: "menu",
+      lovelace_card_ids: Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.map(String) : menu.lovelace_card_id ? [String(menu.lovelace_card_id)] : [],
+      lovelace_card_id: String(menu.lovelace_card_id || ""),
+      lovelace_card_layouts: cardLayoutsFor(Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.map(String) : menu.lovelace_card_id ? [String(menu.lovelace_card_id)] : [], menu.lovelace_card_layouts),
+      content_overflow: menu.content_overflow === "scroll" ? "scroll" : "fit",
+      columns: Number(menu.columns) > 0 ? Math.max(1, Math.min(10, Number(menu.columns))) : void 0,
+      // Scrollable content owns its height and therefore cannot also have a
+      // fixed grid-row ceiling.  Keep the persisted model unambiguous.
+      rows: Number(menu.rows) > 0 ? Math.max(1, Math.min(MAX_CONTENT_GRID_ROWS, Number(menu.rows))) : void 0,
+      layout_mode: menu.layout_mode === "manual" ? "manual" : "auto",
+      item_layouts: menu.item_layouts || {},
+      canvas_order: Array.isArray(menu.canvas_order) ? menu.canvas_order.map(String) : void 0,
+      canvas_layouts: menu.canvas_layouts || {}
+    }));
+  }
+  const legacy = Array.isArray(config.menu) && config.menu.length ? config.menu : ["cameras"];
+  return legacy.map((key, index) => ({
+    id: key || `menu-${index + 1}`,
+    label: key ? key[0].toUpperCase() + key.slice(1) : `Menu ${index + 1}`,
+    icon: key === "cameras" ? "mdi:cctv" : key === "lights" ? "mdi:lightbulb" : "mdi:home",
+    cameras: key === "cameras" ? config.included_cameras || cameras.map((camera) => camera.entityId) : [],
+    lights: key === "lights" ? config.included_lights || lights.map((light) => light.entity_id) : [],
+    temperatures: key === "temperature" ? config.included_temperatures || temperatures.map((sensor) => sensor.entity_id) : [],
+    canvas_order: void 0,
+    canvas_layouts: {},
+    action: "view",
+    destination: ""
+  }));
+}
+
+// src/editor.ts
+function deploymentErrorMessage(error) {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object") {
+    const details = error;
+    for (const value of [details.message, details.error, details.description]) {
+      if (typeof value === "string" && value.trim()) return value;
+    }
+    try {
+      return JSON.stringify(error);
+    } catch {
+    }
+  }
+  return String(error);
+}
+var PREVIEW_WIDTH = 1280;
+var PREVIEW_CONTENT_HEIGHT = 728;
+var PREVIEW_PRESETS = {
+  all: { label: "All Devices", width: 1280, contentHeight: 728, screenClass: "preview-all-devices" },
+  show8: { label: "Show 8", width: 1280, contentHeight: 728, screenClass: "preview-show8" },
+  show5: { label: "Show 5", width: 960, contentHeight: 408, screenClass: "preview-show5" }
+};
+var loadedBuildId = (() => {
+  const src = import.meta.url;
+  return new URL(src).searchParams.get("v") || "local";
+})();
+var MENU_ICON_CHOICES = [
+  ["", "No icon"],
+  ["mdi:view-dashboard", "Dashboard"],
+  ["mdi:home", "Home"],
+  ["mdi:cctv", "Cameras"],
+  ["mdi:camera", "Camera"],
+  ["mdi:lightbulb", "Lights"],
+  ["mdi:thermometer", "Temperature"],
+  ["mdi:sofa", "Living room"],
+  ["mdi:food-fork-drink", "Kitchen"],
+  ["mdi:bed", "Bedroom"],
+  ["mdi:garage", "Garage"],
+  ["mdi:door", "Door"],
+  ["mdi:floor-plan", "Rooms"],
+  ["mdi:shield-home", "Security"],
+  ["mdi:television", "Media"],
+  ["mdi:weather-sunny", "Weather"],
+  ["mdi:dots-grid", "More"]
+];
 var profileSettings = (profile) => profile.settings || {
   menus: profile.menus || [],
   default_menu_id: profile.default_menu_id || profile.menus?.[0]?.id,
@@ -2171,17 +2228,6 @@ var dashSettings = (config) => ({
   dashcast_url: String(config.dashcast_url || ""),
   dashcast_enabled: Boolean(config.dashcast_enabled)
 });
-function cardLayoutsFor(ids, existing) {
-  return ids.reduce((layouts, id, index) => {
-    const current = existing?.[id] || {};
-    layouts[id] = {
-      order: Math.max(1, Math.min(ids.length, Number(current.order) || index + 1)),
-      width: Math.max(1, Math.min(3, Number(current.width) || 1)),
-      height: Math.max(1, Math.min(2, Number(current.height) || 1))
-    };
-    return layouts;
-  }, {});
-}
 function escapeHtml(value) {
   return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -2193,50 +2239,6 @@ function iconChoiceMarkup(value, label) {
 }
 function toggleIconChoiceMarkup(value, label) {
   return `<button type="button" data-toggle-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">\xD7</span>`}<span>${escapeHtml(label)}</span></button>`;
-}
-function getMenuProfiles(config, cameras, lights, temperatures = []) {
-  if (Array.isArray(config.menus)) {
-    return config.menus.map((menu, index) => ({
-      id: String(menu.id || `menu-${index + 1}`),
-      label: String(menu.label || `Menu ${index + 1}`),
-      // Old setups with no icon field keep their familiar default. A blank
-      // icon field is intentional and must remain blank when the editor saves.
-      icon: Object.prototype.hasOwnProperty.call(menu, "icon") ? String(menu.icon || "") : "mdi:view-dashboard",
-      icon_entity: String(menu.icon_entity || ""),
-      icon_placement: menu.icon_placement === "center" || menu.icon_placement === "right" ? menu.icon_placement : "left",
-      cameras: Array.isArray(menu.cameras) ? menu.cameras : [],
-      lights: Array.isArray(menu.lights) ? [...menu.lights].sort((a, b) => a === "light.office_lamp" ? -1 : b === "light.office_lamp" ? 1 : 0) : [],
-      temperatures: Array.isArray(menu.temperatures) ? menu.temperatures : [],
-      action: menu.action === "navigate" ? "navigate" : "view",
-      destination: String(menu.destination || ""),
-      source: "menu",
-      lovelace_card_ids: Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.map(String) : menu.lovelace_card_id ? [String(menu.lovelace_card_id)] : [],
-      lovelace_card_id: String(menu.lovelace_card_id || ""),
-      lovelace_card_layouts: cardLayoutsFor(Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.map(String) : menu.lovelace_card_id ? [String(menu.lovelace_card_id)] : [], menu.lovelace_card_layouts),
-      content_overflow: menu.content_overflow === "scroll" ? "scroll" : "fit",
-      columns: Number(menu.columns) > 0 ? Math.max(1, Math.min(10, Number(menu.columns))) : void 0,
-      // Scrollable content owns its height and therefore cannot also have a
-      // fixed grid-row ceiling.  Keep the persisted model unambiguous.
-      rows: Number(menu.rows) > 0 ? Math.max(1, Math.min(MAX_CONTENT_GRID_ROWS, Number(menu.rows))) : void 0,
-      layout_mode: menu.layout_mode === "manual" ? "manual" : "auto",
-      item_layouts: menu.item_layouts || {},
-      canvas_order: Array.isArray(menu.canvas_order) ? menu.canvas_order.map(String) : void 0,
-      canvas_layouts: menu.canvas_layouts || {}
-    }));
-  }
-  const legacy = Array.isArray(config.menu) && config.menu.length ? config.menu : ["cameras"];
-  return legacy.map((key, index) => ({
-    id: key || `menu-${index + 1}`,
-    label: key ? key[0].toUpperCase() + key.slice(1) : `Menu ${index + 1}`,
-    icon: key === "cameras" ? "mdi:cctv" : key === "lights" ? "mdi:lightbulb" : "mdi:home",
-    cameras: key === "cameras" ? config.included_cameras || cameras.map((camera) => camera.entityId) : [],
-    lights: key === "lights" ? config.included_lights || lights.map((light) => light.entity_id) : [],
-    temperatures: key === "temperature" ? config.included_temperatures || temperatures.map((sensor) => sensor.entity_id) : [],
-    canvas_order: void 0,
-    canvas_layouts: {},
-    action: "view",
-    destination: ""
-  }));
 }
 var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
   constructor() {

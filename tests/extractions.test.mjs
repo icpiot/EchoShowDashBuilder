@@ -1,0 +1,80 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+
+// Load the TypeScript modules in isolation without changing the public bundle.
+async function load(name) {
+  const { outputFiles } = await build({
+    entryPoints: ["src/" + name + ".ts"], bundle: true, write: false, format: "esm",
+  });
+  return import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
+}
+
+const menus = await load("editor/menu-model");
+
+test("legacy defaults, deliberate blank icons, office lamp priority and sparse order", () => {
+  const lights = ["light.other", "light.office_lamp"];
+  const legacy = menus.getMenuProfiles({ menu: ["lights", "cameras", "temperature"] },
+    [{ entityId: "camera.entry" }], lights.map(entity_id => ({ entity_id })), [{ entity_id: "sensor.room" }]);
+  assert.deepEqual(legacy[0].lights, lights);
+  assert.deepEqual(legacy[1].cameras, ["camera.entry"]);
+  assert.deepEqual(legacy[2].temperatures, ["sensor.room"]);
+  const [a, b] = menus.getMenuProfiles({ menus: [
+    { id: "same", icon: "", lights, canvas_order: [7, "stale"], columns: 30, rows: 99 },
+    { id: "same", lovelace_card_id: "single" },
+  ] }, [], []);
+  assert.deepEqual([a.icon, b.icon, a.columns, a.rows], ["", "mdi:view-dashboard", 10, 12]);
+  assert.deepEqual(a.lights, ["light.office_lamp", "light.other"]);
+  assert.equal(lights[0], "light.other");
+  assert.deepEqual(a.canvas_order, ["7", "stale"]);
+  assert.deepEqual(b.lovelace_card_ids, ["single"]);
+  assert.equal(menus.seedMenuCanvasOrder([a])[0], a);
+  assert.deepEqual(menus.getMenuProfiles({ menus: [] }, [], []), []);
+});
+
+test("manual migration is conditional and seeding preserves existing and navigation entries", () => {
+  const mixed = { lights: ["a"], temperatures: ["b"], cameras: ["c"], lovelace_card_id: "d" };
+  const nav = { action: "navigate", cameras: ["x"] };
+  const old = { camera_layout_mode: "manual", menus: [mixed, nav] };
+  const migrated = menus.migrateMenuLayoutModes(old);
+  assert.deepEqual(migrated.menus.map(menus.menuTileLayoutMode), ["manual", "auto"]);
+  assert.equal(menus.migrateMenuLayoutModes(migrated), migrated);
+  assert.equal(mixed.layout_mode, undefined);
+  const seeded = menus.seedMenuCanvasOrder(old.menus);
+  assert.deepEqual(seeded[0].canvas_order, ["light:a", "sensor:b", "camera:c", "card:d"]);
+  assert.equal(seeded[1], nav);
+  assert.equal(menus.menuTileLayoutMode(), "auto");
+  assert.match(menus.tileHeightOptions(99), /value="12" selected>12 rows/);
+});
+
+test("moves use the first duplicate, clamp positions and preserve inputs", () => {
+  const ids = ["a", "b", "a", "c"];
+  for (const move of [menus.moveCameraToPosition, menus.moveCardToPosition]) {
+    assert.deepEqual(move(ids, "a", 20), ["b", "a", "c", "a"]);
+    assert.deepEqual(move(ids, "c", 1.8), ["a", "c", "b", "a"]);
+    assert.deepEqual(move(ids, "b", -9), ["b", "a", "a", "c"]);
+    assert.deepEqual(move(ids, "a", NaN), ids);
+    assert.deepEqual(move(ids, "unknown", 3), ids);
+  }
+  assert.deepEqual(ids, ["a", "b", "a", "c"]);
+  const items = ids.map(id => ({ id }));
+  assert.equal(menus.moveMenuToPosition(items, "a", 3)[3], items[0]);
+  assert.deepEqual([...menus.selectedLovelaceCardIds([{ lovelace_card_ids: ids }, { lovelace_card_id: "d" }])],
+    ["a", "b", "c", "d"]);
+  assert.deepEqual(menus.cardLayoutsFor(ids, { b: { order: 40, width: 4, height: -1 } }), {
+    a: { order: 3, width: 1, height: 1 }, b: { order: 4, width: 3, height: 1 },
+    c: { order: 4, width: 1, height: 1 },
+  });
+});
+
+test("toggle order is local to each side and repeated IDs share their last order", () => {
+  const toggles = menus.normaliseMenuToggles([
+    { id: "a" }, { id: "b", placement: "right" }, { id: "a" }, { id: "c" },
+  ]);
+  assert.deepEqual(toggles.map(t => t.order), [1, 1, 2, 3]);
+  const moved = menus.moveToggleToPosition(toggles, "c", "left", 0);
+  assert.deepEqual(moved.map(t => t.order), [3, 1, 3, 1]);
+  assert.equal(moved[1], toggles[1]);
+  assert.equal(menus.moveToggleToPosition(toggles, "b", "left", 0), toggles);
+  assert.deepEqual(menus.normaliseMenuToggles(null), []);
+});
