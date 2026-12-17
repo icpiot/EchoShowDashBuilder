@@ -1,4 +1,4 @@
-import { listAvailableCameras } from "./camera-feeds";
+import { editorEntities, listAreas, listDestinations, scanManaged, targets } from "./editor/discovery";
 import { echoCallDevices } from "./echo-call";
 import { kioskModeSetting, localDashboardPath } from "./dashboard-strategy";
 import type {
@@ -282,126 +282,55 @@ class EchoShowEditor extends HTMLElement {
     }
     return resolved;
   }
-  private async loadManagedDashboards() {
+  private loadManagedDashboards() {
     this.managedDashboardsLoading = true;
-    try {
-      const dashboards = await this.callWS({ type: "lovelace/dashboards/list" });
-      const storageDashboards = (Array.isArray(dashboards) ? dashboards : []).filter((dashboard: any) => dashboard.mode === "storage" && dashboard.id && dashboard.url_path);
-      const managed = await Promise.all(storageDashboards.map(async (dashboard: any) => {
-        try {
-          const saved = await this.callWS({ type: "lovelace/config", url_path: dashboard.url_path });
-          const strategy = saved?.strategy;
-          if (strategy?.type === "custom:echo-show" && strategy.echo_managed === true) {
-            if (dashboard.show_in_sidebar !== false) await this.callWS({ type: "lovelace/dashboards/update", dashboard_id: dashboard.id, title: dashboard.title || dashboard.url_path, icon: dashboard.icon || null, show_in_sidebar: false, require_admin: dashboard.require_admin === true });
-            return { id: String(dashboard.id), title: String(dashboard.title || dashboard.url_path), url_path: String(dashboard.url_path), target: String(strategy.echo_target || ""), menuBarKey: menuBarLayoutKey(strategy) };
-          }
-          return null;
-        } catch { return null; }
-      }));
-      this.managedDashboards = managed.filter((dashboard) => dashboard !== null);
-      this.managedDashboardsLoaded = true;
-      this.managedDashboardsError = "";
-    } catch (error) {
-      this.managedDashboardsError = String(error);
-    } finally {
+    return scanManaged((message) => this.callWS(message), (result) => {
+      if (result.ok) {
+        this.managedDashboards = result.value;
+        this.managedDashboardsLoaded = true;
+        this.managedDashboardsError = "";
+      } else {
+        this.managedDashboardsError = String(result.error);
+      }
       this.managedDashboardsLoading = false;
-    }
-    this.render();
+      this.render();
+    });
   }
-  private async loadDashboardDestinations() {
+  private loadDashboardDestinations() {
     this.dashboardDestinationsLoading = true;
-    try {
-      const dashboards = await this.callWS({ type: "lovelace/dashboards/list" });
-      const listed = Array.isArray(dashboards) ? dashboards : [];
-      this.standardDashboards = [{ title: "Overview", url_path: "lovelace" }, ...listed
-        .filter((dashboard: any) => dashboard?.url_path && String(dashboard.url_path) !== "echo-show-dash-builder")
-        .map((dashboard: any) => ({ title: String(dashboard.title || dashboard.url_path), url_path: String(dashboard.url_path) }))]
-        .filter((dashboard, index, array) => array.findIndex((item) => item.title === dashboard.title) === index)
-        .sort((a, b) => a.title.localeCompare(b.title));
-      const destinations: DashboardDestination[] = [{ path: "/lovelace/0", label: "Overview — /lovelace/0" }];
-      for (const dashboard of listed) {
-        const urlPath = String(dashboard?.url_path || "").trim();
-        if (!urlPath) continue;
-        const title = String(dashboard?.title || urlPath);
-        try {
-          const config = await this.callWS({ type: "lovelace/config", url_path: urlPath });
-          const views = Array.isArray(config?.views) ? config.views : [];
-          if (views.length) {
-            views.forEach((view: any, index: number) => {
-              const viewPath = String(view?.path || index);
-              destinations.push({ path: `/${urlPath}/${viewPath}`, label: `${title} — ${String(view?.title || viewPath)} — /${urlPath}/${viewPath}` });
-            });
-          } else {
-            destinations.push({ path: `/${urlPath}/0`, label: `${title} — /${urlPath}/0` });
-          }
-        } catch {
-          destinations.push({ path: `/${urlPath}/0`, label: `${title} — /${urlPath}/0` });
+    return listDestinations(
+      (message) => this.callWS(message),
+      (items) => { this.standardDashboards = items; },
+      (result) => {
+        if (result.ok) {
+          this.dashboardDestinations = result.value;
+          this.dashboardDestinationsError = "";
+        } else {
+          this.dashboardDestinationsError = String(result.error);
         }
-      }
-      this.dashboardDestinations = Array.from(new Map(destinations.map((item) => [item.path, item])).values())
-        .sort((a, b) => a.label.localeCompare(b.label));
-      this.dashboardDestinationsError = "";
-    } catch (error) {
-      this.dashboardDestinationsError = String(error);
-    } finally {
-      this.dashboardDestinationsLoading = false;
-      this.dashboardDestinationsLoaded = true;
-    }
-    this.render();
+        this.dashboardDestinationsLoading = false;
+        this.dashboardDestinationsLoaded = true;
+        this.render();
+      },
+    );
   }
-  private async loadAreaRegistry() {
+  private loadAreaRegistry() {
     this.areaRegistryLoading = true;
-    try {
-      const [areas, entities, devices] = await Promise.all([
-        this.callWS({ type: "config/area_registry/list" }),
-        this.callWS({ type: "config/entity_registry/list" }),
-        this.callWS({ type: "config/device_registry/list" }),
-      ]);
-      this.areas = (Array.isArray(areas) ? areas : [])
-        .filter((area: any) => area?.area_id)
-        .map((area: any) => ({ area_id: String(area.area_id), name: String(area.name || area.area_id) }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-      const deviceAreas = new Map<string, string>();
-      for (const device of Array.isArray(devices) ? devices : []) {
-        if (device?.id && device?.area_id) deviceAreas.set(String(device.id), String(device.area_id));
+    return listAreas((message) => this.callWS(message), (result) => {
+      if (result.ok) {
+        this.areas = result.value.areas;
+        this.entityAreas = result.value.entityAreas;
+        this.areaRegistryLoaded = true;
+        this.areaRegistryError = "";
+      } else {
+        this.areaRegistryError = String(result.error);
       }
-      this.entityAreas = {};
-      for (const entity of Array.isArray(entities) ? entities : []) {
-        if (!entity?.entity_id) continue;
-        const areaId = entity.area_id || (entity.device_id ? deviceAreas.get(String(entity.device_id)) : "");
-        if (areaId) this.entityAreas[String(entity.entity_id)] = String(areaId);
-      }
-      this.areaRegistryLoaded = true;
-      this.areaRegistryError = "";
-    } catch (error) {
-      this.areaRegistryError = String(error);
-    } finally {
       this.areaRegistryLoading = false;
-    }
-    this.render();
+      this.render();
+    });
   }
   private targets(): EchoTarget[] {
-    const states = this._hass?.states || {};
-    const esphomeServices = this._hass?.services?.esphome || {};
-    const dashboardEntities = Object.keys(states).filter((entity) => entity.startsWith("select.") && entity.endsWith("_dashboard_to_show"));
-    return dashboardEntities.map((dashboardToShow) => {
-      const key = dashboardToShow.slice("select.".length, -"_dashboard_to_show".length);
-      const dashboard = `select.${key}_dashboard`;
-      const idle = `switch.${key}_dashboard_when_idle`;
-      const friendly = String(states[dashboardToShow]?.attributes?.friendly_name || key.replace(/_/g, " "));
-      const hasPathAndShow = (prefix: string) => Boolean(esphomeServices[`${prefix}_dashboard_path`] && esphomeServices[`${prefix}_dashboard_show`]);
-      const aliases = Object.keys(esphomeServices)
-        .filter((name) => name.endsWith("_dashboard_path"))
-        .map((name) => name.slice(0, -"_dashboard_path".length))
-        .filter((prefix) => key.endsWith(`_${prefix}`) && hasPathAndShow(prefix));
-      const actionPrefix = hasPathAndShow(key) ? key : aliases.length === 1 ? aliases[0] : key;
-      const hasServices = hasPathAndShow(actionPrefix);
-      const hasServerService = hasServices && Boolean(esphomeServices[`${actionPrefix}_dashboard_server`]);
-      const hasDashboardEntities = Boolean(states[dashboard] && states[dashboardToShow] && Array.isArray(states[dashboardToShow]?.attributes?.options));
-      // TECHO5 does not expose these optional presentation controls reliably
-      // across devices. Do not render unavailable/dead inputs in Deployment.
-      return { key, actionPrefix, label: friendly.replace(/ dashboard to show$/i, ""), dashboard, dashboardToShow, idle, canAttach: hasServices || hasDashboardEntities, attachMode: (hasServices ? "service" : "entities") as "service" | "entities", hasServices, hasServerService, presentationControls: [] };
-    }).filter((target) => states[target.dashboard] || states[target.dashboardToShow]);
+    return targets(this._hass);
   }
   private async loadMdiIconNames(): Promise<string[]> {
     if (this.mdiIconNames.length) return this.mdiIconNames;
@@ -425,23 +354,7 @@ class EchoShowEditor extends HTMLElement {
         EchoShowEditor.openCameraSettings[settings.dataset.cameraAppearance || ""] = settings.open;
       });
     });
-    const cameras = this._hass ? listAvailableCameras(this._hass) : [];
-    const lights = Object.values(this._hass?.states || {}).filter((state: any) => String(state.entity_id).startsWith("light.")).sort((a: any, b: any) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
-    const isTemperatureSensor = (state: any) => {
-      if (!state || !String(state.entity_id || "").startsWith("sensor.")) return false;
-      if (state.attributes?.device_class === "temperature") return true;
-      const unit = String(state.attributes?.unit_of_measurement || "").trim().toLowerCase().replace(/\s+/g, " ");
-      if (/^(?:°\s*)?(?:c|f|k)$/.test(unit) || /^(?:degrees?\s+)?(?:celsius|fahrenheit|kelvin)$/.test(unit)) return true;
-      const names = [state.entity_id, state.attributes?.friendly_name, state.attributes?.name, ...(Array.isArray(state.attributes?.aliases) ? state.attributes.aliases : [])];
-      return names.some((value) => /(^|[\s_.-])temp(?:erature)?($|[\s_.-])/i.test(String(value || "").replace(/_/g, " ")));
-    };
-    const temperatures = Object.values(this._hass?.states || {}).filter((state: any) => {
-      const entity = String(state.entity_id || "");
-      return entity.startsWith("sensor.") && isTemperatureSensor(state);
-    }).sort((a: any, b: any) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
-    const menuProfiles = getMenuProfiles(this.config, cameras, lights, temperatures);
-    const availableCameraIds = new Set(cameras.map((camera) => camera.entityId));
-    const staleCameraRefs = [...new Set(menuProfiles.flatMap((menu: any) => (menu.cameras || []).filter((entity: string) => !availableCameraIds.has(entity))))];
+    const { cameras, lights, temperatures, menuProfiles, isTemperatureSensor, staleCameraRefs } = editorEntities(this._hass, this.config);
     const menuToggles = normaliseMenuToggles(this.config.menu_toggles);
     const menuStatuses: EchoMenuStatusConfig[] = Array.isArray(this.config.menu_statuses) ? this.config.menu_statuses : [];
     const toggleEntities = Object.values(this._hass?.states || {}).filter((state: any) => /^(input_boolean|switch)\./.test(String(state.entity_id || ""))).sort((a: any, b: any) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));

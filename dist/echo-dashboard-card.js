@@ -2184,6 +2184,128 @@ function getMenuProfiles(config, cameras, lights, temperatures = []) {
   }));
 }
 
+// src/editor/discovery.ts
+async function scanManaged(callWS, complete) {
+  let result;
+  try {
+    const dashboards = await callWS({ type: "lovelace/dashboards/list" });
+    const storageDashboards = (Array.isArray(dashboards) ? dashboards : []).filter((dashboard) => dashboard.mode === "storage" && dashboard.id && dashboard.url_path);
+    const managed = await Promise.all(storageDashboards.map(async (dashboard) => {
+      try {
+        const saved = await callWS({ type: "lovelace/config", url_path: dashboard.url_path });
+        const strategy = saved?.strategy;
+        if (strategy?.type === "custom:echo-show" && strategy.echo_managed === true) {
+          if (dashboard.show_in_sidebar !== false) await callWS({ type: "lovelace/dashboards/update", dashboard_id: dashboard.id, title: dashboard.title || dashboard.url_path, icon: dashboard.icon || null, show_in_sidebar: false, require_admin: dashboard.require_admin === true });
+          return { id: String(dashboard.id), title: String(dashboard.title || dashboard.url_path), url_path: String(dashboard.url_path), target: String(strategy.echo_target || ""), menuBarKey: menuBarLayoutKey(strategy) };
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    }));
+    result = { ok: true, value: managed.filter((dashboard) => dashboard !== null) };
+  } catch (error) {
+    result = { ok: false, error };
+  }
+  complete(result);
+}
+async function listDestinations(callWS, publishStandard, complete) {
+  let result;
+  try {
+    const dashboards = await callWS({ type: "lovelace/dashboards/list" });
+    const listed = Array.isArray(dashboards) ? dashboards : [];
+    const standard = [{ title: "Overview", url_path: "lovelace" }, ...listed.filter((dashboard) => dashboard?.url_path && String(dashboard.url_path) !== "echo-show-dash-builder").map((dashboard) => ({ title: String(dashboard.title || dashboard.url_path), url_path: String(dashboard.url_path) }))].filter((dashboard, index, array) => array.findIndex((item) => item.title === dashboard.title) === index).sort((a, b) => a.title.localeCompare(b.title));
+    publishStandard(standard);
+    const destinations = [{ path: "/lovelace/0", label: "Overview \u2014 /lovelace/0" }];
+    for (const dashboard of listed) {
+      const urlPath = String(dashboard?.url_path || "").trim();
+      if (!urlPath) continue;
+      const title = String(dashboard?.title || urlPath);
+      try {
+        const config = await callWS({ type: "lovelace/config", url_path: urlPath });
+        const views = Array.isArray(config?.views) ? config.views : [];
+        if (views.length) {
+          views.forEach((view, index) => {
+            const viewPath = String(view?.path || index);
+            destinations.push({ path: `/${urlPath}/${viewPath}`, label: `${title} \u2014 ${String(view?.title || viewPath)} \u2014 /${urlPath}/${viewPath}` });
+          });
+        } else {
+          destinations.push({ path: `/${urlPath}/0`, label: `${title} \u2014 /${urlPath}/0` });
+        }
+      } catch {
+        destinations.push({ path: `/${urlPath}/0`, label: `${title} \u2014 /${urlPath}/0` });
+      }
+    }
+    result = { ok: true, value: Array.from(new Map(destinations.map((item) => [item.path, item])).values()).sort((a, b) => a.label.localeCompare(b.label)) };
+  } catch (error) {
+    result = { ok: false, error };
+  }
+  complete(result);
+}
+async function listAreas(callWS, complete) {
+  let result;
+  try {
+    const [areas, entities, devices] = await Promise.all([
+      callWS({ type: "config/area_registry/list" }),
+      callWS({ type: "config/entity_registry/list" }),
+      callWS({ type: "config/device_registry/list" })
+    ]);
+    const areasByName = (Array.isArray(areas) ? areas : []).filter((area) => area?.area_id).map((area) => ({ area_id: String(area.area_id), name: String(area.name || area.area_id) })).sort((a, b) => a.name.localeCompare(b.name));
+    const deviceAreas = /* @__PURE__ */ new Map();
+    for (const device of Array.isArray(devices) ? devices : []) {
+      if (device?.id && device?.area_id) deviceAreas.set(String(device.id), String(device.area_id));
+    }
+    const entityAreas = {};
+    for (const entity of Array.isArray(entities) ? entities : []) {
+      if (!entity?.entity_id) continue;
+      const areaId = entity.area_id || (entity.device_id ? deviceAreas.get(String(entity.device_id)) : "");
+      if (areaId) entityAreas[String(entity.entity_id)] = String(areaId);
+    }
+    result = { ok: true, value: { areas: areasByName, entityAreas } };
+  } catch (error) {
+    result = { ok: false, error };
+  }
+  complete(result);
+}
+function targets(hass) {
+  const states = hass?.states || {};
+  const esphomeServices = hass?.services?.esphome || {};
+  const dashboardEntities = Object.keys(states).filter((entity) => entity.startsWith("select.") && entity.endsWith("_dashboard_to_show"));
+  return dashboardEntities.map((dashboardToShow) => {
+    const key = dashboardToShow.slice("select.".length, -"_dashboard_to_show".length);
+    const dashboard = `select.${key}_dashboard`;
+    const idle = `switch.${key}_dashboard_when_idle`;
+    const friendly = String(states[dashboardToShow]?.attributes?.friendly_name || key.replace(/_/g, " "));
+    const hasPathAndShow = (prefix) => Boolean(esphomeServices[`${prefix}_dashboard_path`] && esphomeServices[`${prefix}_dashboard_show`]);
+    const aliases = Object.keys(esphomeServices).filter((name) => name.endsWith("_dashboard_path")).map((name) => name.slice(0, -"_dashboard_path".length)).filter((prefix) => key.endsWith(`_${prefix}`) && hasPathAndShow(prefix));
+    const actionPrefix = hasPathAndShow(key) ? key : aliases.length === 1 ? aliases[0] : key;
+    const hasServices = hasPathAndShow(actionPrefix);
+    const hasServerService = hasServices && Boolean(esphomeServices[`${actionPrefix}_dashboard_server`]);
+    const hasDashboardEntities = Boolean(states[dashboard] && states[dashboardToShow] && Array.isArray(states[dashboardToShow]?.attributes?.options));
+    return { key, actionPrefix, label: friendly.replace(/ dashboard to show$/i, ""), dashboard, dashboardToShow, idle, canAttach: hasServices || hasDashboardEntities, attachMode: hasServices ? "service" : "entities", hasServices, hasServerService, presentationControls: [] };
+  }).filter((target) => states[target.dashboard] || states[target.dashboardToShow]);
+}
+function editorEntities(hass, config) {
+  const cameras = hass ? listAvailableCameras(hass) : [];
+  const lights = Object.values(hass?.states || {}).filter((state) => String(state.entity_id).startsWith("light.")).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
+  const isTemperatureSensor = (state) => {
+    if (!state || !String(state.entity_id || "").startsWith("sensor.")) return false;
+    if (state.attributes?.device_class === "temperature") return true;
+    const unit = String(state.attributes?.unit_of_measurement || "").trim().toLowerCase().replace(/\s+/g, " ");
+    if (/^(?:°\s*)?(?:c|f|k)$/.test(unit) || /^(?:degrees?\s+)?(?:celsius|fahrenheit|kelvin)$/.test(unit)) return true;
+    const names = [state.entity_id, state.attributes?.friendly_name, state.attributes?.name, ...Array.isArray(state.attributes?.aliases) ? state.attributes.aliases : []];
+    return names.some((value) => /(^|[\s_.-])temp(?:erature)?($|[\s_.-])/i.test(String(value || "").replace(/_/g, " ")));
+  };
+  const temperatures = Object.values(hass?.states || {}).filter((state) => {
+    const entity = String(state.entity_id || "");
+    return entity.startsWith("sensor.") && isTemperatureSensor(state);
+  }).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
+  const menuProfiles = getMenuProfiles(config, cameras, lights, temperatures);
+  const availableCameraIds = new Set(cameras.map((camera) => camera.entityId));
+  const staleCameraRefs = [...new Set(menuProfiles.flatMap((menu) => (menu.cameras || []).filter((entity) => !availableCameraIds.has(entity))))];
+  return { cameras, lights, temperatures, menuProfiles, isTemperatureSensor, staleCameraRefs };
+}
+
 // src/editor/profile-model.ts
 var profileSettings = (profile) => profile.settings || {
   menus: profile.menus || [],
@@ -3267,115 +3389,57 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     }
     return resolved;
   }
-  async loadManagedDashboards() {
+  loadManagedDashboards() {
     this.managedDashboardsLoading = true;
-    try {
-      const dashboards = await this.callWS({ type: "lovelace/dashboards/list" });
-      const storageDashboards = (Array.isArray(dashboards) ? dashboards : []).filter((dashboard) => dashboard.mode === "storage" && dashboard.id && dashboard.url_path);
-      const managed = await Promise.all(storageDashboards.map(async (dashboard) => {
-        try {
-          const saved = await this.callWS({ type: "lovelace/config", url_path: dashboard.url_path });
-          const strategy = saved?.strategy;
-          if (strategy?.type === "custom:echo-show" && strategy.echo_managed === true) {
-            if (dashboard.show_in_sidebar !== false) await this.callWS({ type: "lovelace/dashboards/update", dashboard_id: dashboard.id, title: dashboard.title || dashboard.url_path, icon: dashboard.icon || null, show_in_sidebar: false, require_admin: dashboard.require_admin === true });
-            return { id: String(dashboard.id), title: String(dashboard.title || dashboard.url_path), url_path: String(dashboard.url_path), target: String(strategy.echo_target || ""), menuBarKey: menuBarLayoutKey(strategy) };
-          }
-          return null;
-        } catch {
-          return null;
-        }
-      }));
-      this.managedDashboards = managed.filter((dashboard) => dashboard !== null);
-      this.managedDashboardsLoaded = true;
-      this.managedDashboardsError = "";
-    } catch (error) {
-      this.managedDashboardsError = String(error);
-    } finally {
+    return scanManaged((message) => this.callWS(message), (result) => {
+      if (result.ok) {
+        this.managedDashboards = result.value;
+        this.managedDashboardsLoaded = true;
+        this.managedDashboardsError = "";
+      } else {
+        this.managedDashboardsError = String(result.error);
+      }
       this.managedDashboardsLoading = false;
-    }
-    this.render();
+      this.render();
+    });
   }
-  async loadDashboardDestinations() {
+  loadDashboardDestinations() {
     this.dashboardDestinationsLoading = true;
-    try {
-      const dashboards = await this.callWS({ type: "lovelace/dashboards/list" });
-      const listed = Array.isArray(dashboards) ? dashboards : [];
-      this.standardDashboards = [{ title: "Overview", url_path: "lovelace" }, ...listed.filter((dashboard) => dashboard?.url_path && String(dashboard.url_path) !== "echo-show-dash-builder").map((dashboard) => ({ title: String(dashboard.title || dashboard.url_path), url_path: String(dashboard.url_path) }))].filter((dashboard, index, array) => array.findIndex((item) => item.title === dashboard.title) === index).sort((a, b) => a.title.localeCompare(b.title));
-      const destinations = [{ path: "/lovelace/0", label: "Overview \u2014 /lovelace/0" }];
-      for (const dashboard of listed) {
-        const urlPath = String(dashboard?.url_path || "").trim();
-        if (!urlPath) continue;
-        const title = String(dashboard?.title || urlPath);
-        try {
-          const config = await this.callWS({ type: "lovelace/config", url_path: urlPath });
-          const views = Array.isArray(config?.views) ? config.views : [];
-          if (views.length) {
-            views.forEach((view, index) => {
-              const viewPath = String(view?.path || index);
-              destinations.push({ path: `/${urlPath}/${viewPath}`, label: `${title} \u2014 ${String(view?.title || viewPath)} \u2014 /${urlPath}/${viewPath}` });
-            });
-          } else {
-            destinations.push({ path: `/${urlPath}/0`, label: `${title} \u2014 /${urlPath}/0` });
-          }
-        } catch {
-          destinations.push({ path: `/${urlPath}/0`, label: `${title} \u2014 /${urlPath}/0` });
+    return listDestinations(
+      (message) => this.callWS(message),
+      (items) => {
+        this.standardDashboards = items;
+      },
+      (result) => {
+        if (result.ok) {
+          this.dashboardDestinations = result.value;
+          this.dashboardDestinationsError = "";
+        } else {
+          this.dashboardDestinationsError = String(result.error);
         }
+        this.dashboardDestinationsLoading = false;
+        this.dashboardDestinationsLoaded = true;
+        this.render();
       }
-      this.dashboardDestinations = Array.from(new Map(destinations.map((item) => [item.path, item])).values()).sort((a, b) => a.label.localeCompare(b.label));
-      this.dashboardDestinationsError = "";
-    } catch (error) {
-      this.dashboardDestinationsError = String(error);
-    } finally {
-      this.dashboardDestinationsLoading = false;
-      this.dashboardDestinationsLoaded = true;
-    }
-    this.render();
+    );
   }
-  async loadAreaRegistry() {
+  loadAreaRegistry() {
     this.areaRegistryLoading = true;
-    try {
-      const [areas, entities, devices] = await Promise.all([
-        this.callWS({ type: "config/area_registry/list" }),
-        this.callWS({ type: "config/entity_registry/list" }),
-        this.callWS({ type: "config/device_registry/list" })
-      ]);
-      this.areas = (Array.isArray(areas) ? areas : []).filter((area) => area?.area_id).map((area) => ({ area_id: String(area.area_id), name: String(area.name || area.area_id) })).sort((a, b) => a.name.localeCompare(b.name));
-      const deviceAreas = /* @__PURE__ */ new Map();
-      for (const device of Array.isArray(devices) ? devices : []) {
-        if (device?.id && device?.area_id) deviceAreas.set(String(device.id), String(device.area_id));
+    return listAreas((message) => this.callWS(message), (result) => {
+      if (result.ok) {
+        this.areas = result.value.areas;
+        this.entityAreas = result.value.entityAreas;
+        this.areaRegistryLoaded = true;
+        this.areaRegistryError = "";
+      } else {
+        this.areaRegistryError = String(result.error);
       }
-      this.entityAreas = {};
-      for (const entity of Array.isArray(entities) ? entities : []) {
-        if (!entity?.entity_id) continue;
-        const areaId = entity.area_id || (entity.device_id ? deviceAreas.get(String(entity.device_id)) : "");
-        if (areaId) this.entityAreas[String(entity.entity_id)] = String(areaId);
-      }
-      this.areaRegistryLoaded = true;
-      this.areaRegistryError = "";
-    } catch (error) {
-      this.areaRegistryError = String(error);
-    } finally {
       this.areaRegistryLoading = false;
-    }
-    this.render();
+      this.render();
+    });
   }
   targets() {
-    const states = this._hass?.states || {};
-    const esphomeServices = this._hass?.services?.esphome || {};
-    const dashboardEntities = Object.keys(states).filter((entity) => entity.startsWith("select.") && entity.endsWith("_dashboard_to_show"));
-    return dashboardEntities.map((dashboardToShow) => {
-      const key = dashboardToShow.slice("select.".length, -"_dashboard_to_show".length);
-      const dashboard = `select.${key}_dashboard`;
-      const idle = `switch.${key}_dashboard_when_idle`;
-      const friendly = String(states[dashboardToShow]?.attributes?.friendly_name || key.replace(/_/g, " "));
-      const hasPathAndShow = (prefix) => Boolean(esphomeServices[`${prefix}_dashboard_path`] && esphomeServices[`${prefix}_dashboard_show`]);
-      const aliases = Object.keys(esphomeServices).filter((name) => name.endsWith("_dashboard_path")).map((name) => name.slice(0, -"_dashboard_path".length)).filter((prefix) => key.endsWith(`_${prefix}`) && hasPathAndShow(prefix));
-      const actionPrefix = hasPathAndShow(key) ? key : aliases.length === 1 ? aliases[0] : key;
-      const hasServices = hasPathAndShow(actionPrefix);
-      const hasServerService = hasServices && Boolean(esphomeServices[`${actionPrefix}_dashboard_server`]);
-      const hasDashboardEntities = Boolean(states[dashboard] && states[dashboardToShow] && Array.isArray(states[dashboardToShow]?.attributes?.options));
-      return { key, actionPrefix, label: friendly.replace(/ dashboard to show$/i, ""), dashboard, dashboardToShow, idle, canAttach: hasServices || hasDashboardEntities, attachMode: hasServices ? "service" : "entities", hasServices, hasServerService, presentationControls: [] };
-    }).filter((target) => states[target.dashboard] || states[target.dashboardToShow]);
+    return targets(this._hass);
   }
   async loadMdiIconNames() {
     if (this.mdiIconNames.length) return this.mdiIconNames;
@@ -3395,23 +3459,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         _EchoShowEditor.openCameraSettings[settings.dataset.cameraAppearance || ""] = settings.open;
       });
     });
-    const cameras = this._hass ? listAvailableCameras(this._hass) : [];
-    const lights = Object.values(this._hass?.states || {}).filter((state) => String(state.entity_id).startsWith("light.")).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
-    const isTemperatureSensor = (state) => {
-      if (!state || !String(state.entity_id || "").startsWith("sensor.")) return false;
-      if (state.attributes?.device_class === "temperature") return true;
-      const unit = String(state.attributes?.unit_of_measurement || "").trim().toLowerCase().replace(/\s+/g, " ");
-      if (/^(?:°\s*)?(?:c|f|k)$/.test(unit) || /^(?:degrees?\s+)?(?:celsius|fahrenheit|kelvin)$/.test(unit)) return true;
-      const names = [state.entity_id, state.attributes?.friendly_name, state.attributes?.name, ...Array.isArray(state.attributes?.aliases) ? state.attributes.aliases : []];
-      return names.some((value) => /(^|[\s_.-])temp(?:erature)?($|[\s_.-])/i.test(String(value || "").replace(/_/g, " ")));
-    };
-    const temperatures = Object.values(this._hass?.states || {}).filter((state) => {
-      const entity = String(state.entity_id || "");
-      return entity.startsWith("sensor.") && isTemperatureSensor(state);
-    }).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
-    const menuProfiles = getMenuProfiles(this.config, cameras, lights, temperatures);
-    const availableCameraIds = new Set(cameras.map((camera) => camera.entityId));
-    const staleCameraRefs = [...new Set(menuProfiles.flatMap((menu) => (menu.cameras || []).filter((entity) => !availableCameraIds.has(entity))))];
+    const { cameras, lights, temperatures, menuProfiles, isTemperatureSensor, staleCameraRefs } = editorEntities(this._hass, this.config);
     const menuToggles = normaliseMenuToggles(this.config.menu_toggles);
     const menuStatuses = Array.isArray(this.config.menu_statuses) ? this.config.menu_statuses : [];
     const toggleEntities = Object.values(this._hass?.states || {}).filter((state) => /^(input_boolean|switch)\./.test(String(state.entity_id || ""))).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
@@ -3474,7 +3522,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         <label>Image refresh <select data-camera-refresh="${escapeHtml(camera.entityId)}"><option value="0" ${refreshOverride === 0 ? "selected" : ""}>Use default (${cameraRefreshInterval < 1e3 ? `${cameraRefreshInterval} ms` : `${cameraRefreshInterval / 1e3}s`})</option>${[40, 100, 250, 500, 1e3, 2e3, 3e3, 5e3, 1e4, 15e3].map((value) => `<option value="${value}" ${refreshOverride === value ? "selected" : ""}>${value === 40 ? "40 ms (25 fps, maximum load)" : value === 100 ? "100 ms (10 fps)" : value === 250 ? "250 ms (4 fps)" : value === 500 ? "500 ms (2 fps)" : `${value / 1e3}s`}</option>`).join("")}</select></label><label>Image fit <select data-camera-fit="${escapeHtml(camera.entityId)}"><option value="adaptive" ${o.fit !== "contain" && o.fit !== "cover" ? "selected" : ""}>Adaptive (fill tile)</option><option value="contain" ${o.fit === "contain" ? "selected" : ""}>Contain (show whole feed)</option><option value="cover" ${o.fit === "cover" ? "selected" : ""}>Cover (fill and crop)</option></select></label>${detectionRows}</div>
         <div class="hint">These settings apply wherever this camera is used.</div>${cameraActionOptions(camera.entityId)}</details>`;
     };
-    const targets = this.targets();
+    const targets2 = this.targets();
     const backendDashcastAvailable = Boolean(this._hass?.services?.echo_dash_builder?.deploy_dashcast);
     const selectedTarget = String(this.config.echo_target || "");
     const selectedProfileId = String(this.selectedProfileId || this.config.active_profile_id || "");
@@ -3493,11 +3541,11 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     const readinessItems = [
       { label: "Dash selected", ok: Boolean(selectedProfileId) },
       { label: "Echo selected", ok: Boolean(selectedTarget) },
-      { label: "Echo attach actions available", ok: Boolean(targets.find((target) => target.key === selectedTarget)?.canAttach && (!backendDashcastAvailable || targets.find((target) => target.key === selectedTarget)?.hasServerService !== false)) },
+      { label: "Echo attach actions available", ok: Boolean(targets2.find((target) => target.key === selectedTarget)?.canAttach && (!backendDashcastAvailable || targets2.find((target) => target.key === selectedTarget)?.hasServerService !== false)) },
       { label: "Menus configured", ok: menuProfiles.length > 0 },
       { label: "Card library ready", ok: dependencyIssues.length === 0 }
     ];
-    const activeTarget = targets.find((target) => target.key === selectedTarget);
+    const activeTarget = targets2.find((target) => target.key === selectedTarget);
     const missingAttachActions = activeTarget ? [
       ...activeTarget.hasServices === false && !activeTarget.canAttach ? [`esphome.${activeTarget.key}_dashboard_path`, `esphome.${activeTarget.key}_dashboard_show`] : [],
       ...backendDashcastAvailable && activeTarget.hasServerService === false ? [`esphome.${activeTarget.key}_dashboard_server`] : []
@@ -3608,10 +3656,10 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         return `<article class="visual-layout-item span-${layout.width} row-${layout.height}" draggable="true" data-layout-drag="${escapeHtml(id)}" title="Drag to move ${escapeHtml(card?.name || id)}"><span class="visual-layout-name">${escapeHtml(card?.name || id)}</span><span class="visual-layout-type">Card</span><span class="visual-layout-size">${layout.width} wide \xB7 ${layout.height} high</span><div class="visual-layout-actions"><button type="button" data-layout-resize="narrower" data-layout-card="${escapeHtml(id)}" aria-label="Make ${escapeHtml(card?.name || id)} narrower">\u2212</button><button type="button" data-layout-resize="wider" data-layout-card="${escapeHtml(id)}" aria-label="Make ${escapeHtml(card?.name || id)} wider">+</button><button type="button" data-layout-resize="shorter" data-layout-card="${escapeHtml(id)}" aria-label="Make ${escapeHtml(card?.name || id)} shorter">\u2212</button><button type="button" data-layout-resize="taller" data-layout-card="${escapeHtml(id)}" aria-label="Make ${escapeHtml(card?.name || id)} taller">+</button></div></article>`;
       }).join("")}</div><div class="hint">Width: \u2212/+ \xB7 Height: \u2212/+ \xB7 Drag cards to change their order.</div></div>` : "";
       const selectedCameraIds = orderedMenuCameras(menu);
-      const availableCameraIds2 = selectedCameraIds.filter((id) => cameras.some((camera) => camera.entityId === id));
+      const availableCameraIds = selectedCameraIds.filter((id) => cameras.some((camera) => camera.entityId === id));
       const unavailableCameraIds = selectedCameraIds.filter((id) => !cameras.some((camera) => camera.entityId === id));
       const cameraLayout = cameraWallLayout(
-        availableCameraIds2.map((id) => ({ span: Number(spans[id]) || 1, height: Number(cameraHeights[id]) || 1 })),
+        availableCameraIds.map((id) => ({ span: Number(spans[id]) || 1, height: Number(cameraHeights[id]) || 1 })),
         PREVIEW_WIDTH,
         PREVIEW_CONTENT_HEIGHT,
         Number(menu.columns) || 0,
@@ -3619,12 +3667,12 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         Boolean((menu.lights || []).length || (menu.temperatures || []).length)
       );
       const arrangerColumns = cameraLayout?.columns || Math.max(1, Number(menu.columns) || 3);
-      const cameraVisualLayout = selectedCameraIds.length ? `<div class="visual-layout camera-visual-layout"><strong>Arrange cameras on the Echo</strong><p class="hint">The grid uses the same available cameras, columns, order and spans as the Echo preview. Selected cameras that are unavailable are listed separately and will not occupy a tile.</p><div class="visual-layout-grid" style="grid-template-columns:repeat(${arrangerColumns},minmax(0,1fr))">${availableCameraIds2.map((id, cameraIndex) => {
+      const cameraVisualLayout = selectedCameraIds.length ? `<div class="visual-layout camera-visual-layout"><strong>Arrange cameras on the Echo</strong><p class="hint">The grid uses the same available cameras, columns, order and spans as the Echo preview. Selected cameras that are unavailable are listed separately and will not occupy a tile.</p><div class="visual-layout-grid" style="grid-template-columns:repeat(${arrangerColumns},minmax(0,1fr))">${availableCameraIds.map((id, cameraIndex) => {
         const camera = cameras.find((item) => item.entityId === id);
         const width = Math.max(1, Math.min(arrangerColumns, Number(spans[id]) || 1));
         const height = Math.max(1, Math.min(2, Number(cameraHeights[id]) || 1));
         const label = camera?.label || id;
-        return `<article class="visual-layout-item span-${width} row-${height}" draggable="true" data-camera-layout="${escapeHtml(id)}" title="Drag to move ${escapeHtml(label)}"><span class="visual-layout-name">${escapeHtml(label)}</span><span class="visual-layout-type">Camera</span><span class="visual-layout-size">${width} wide \xB7 ${height} high</span><div class="visual-layout-actions"><button type="button" data-camera-move="up" data-camera-id="${escapeHtml(id)}" aria-label="Move ${escapeHtml(label)} earlier" ${cameraIndex === 0 ? "disabled" : ""}>\u2191</button><button type="button" data-camera-move="down" data-camera-id="${escapeHtml(id)}" aria-label="Move ${escapeHtml(label)} later" ${cameraIndex === availableCameraIds2.length - 1 ? "disabled" : ""}>\u2193</button><button type="button" data-camera-size="narrower" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} narrower">\u2212</button><button type="button" data-camera-size="wider" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} wider">+</button><button type="button" data-camera-size="shorter" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} shorter">\u2212</button><button type="button" data-camera-size="taller" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} taller">+</button></div></article>`;
+        return `<article class="visual-layout-item span-${width} row-${height}" draggable="true" data-camera-layout="${escapeHtml(id)}" title="Drag to move ${escapeHtml(label)}"><span class="visual-layout-name">${escapeHtml(label)}</span><span class="visual-layout-type">Camera</span><span class="visual-layout-size">${width} wide \xB7 ${height} high</span><div class="visual-layout-actions"><button type="button" data-camera-move="up" data-camera-id="${escapeHtml(id)}" aria-label="Move ${escapeHtml(label)} earlier" ${cameraIndex === 0 ? "disabled" : ""}>\u2191</button><button type="button" data-camera-move="down" data-camera-id="${escapeHtml(id)}" aria-label="Move ${escapeHtml(label)} later" ${cameraIndex === availableCameraIds.length - 1 ? "disabled" : ""}>\u2193</button><button type="button" data-camera-size="narrower" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} narrower">\u2212</button><button type="button" data-camera-size="wider" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} wider">+</button><button type="button" data-camera-size="shorter" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} shorter">\u2212</button><button type="button" data-camera-size="taller" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} taller">+</button></div></article>`;
       }).join("")}</div>${unavailableCameraIds.length ? `<div class="visual-layout-unavailable"><strong>Unavailable cameras</strong><ul>${unavailableCameraIds.map((id) => `<li><span>${escapeHtml(id)}</span><small>Not available in Home Assistant; excluded from preview and Echo layout.</small></li>`).join("")}</ul></div>` : ""}</div>` : "";
       const nativeIds = [...menu.lights || [], ...menu.temperatures || []];
       const nativeVisualLayout = nativeIds.length ? `<div class="visual-layout native-visual-layout"><strong>Arrange controls on the Echo</strong><p class="hint">Use the same width, height and order controls for lights and temperature readings.</p><div class="visual-layout-grid">${nativeIds.map((id, itemIndex) => {
@@ -3639,7 +3687,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       const canvasEntities = [
         ...(menu.lights || []).map((id) => ({ id: `light:${id}`, kind: "Light", label: lights.find((item) => item.entity_id === id)?.attributes?.friendly_name || id, image: "", width: Number(menu.item_layouts?.[id]?.width) || 1, height: Number(menu.item_layouts?.[id]?.height) || 1 })),
         ...(menu.temperatures || []).map((id) => ({ id: `sensor:${id}`, kind: "Temperature", label: temperatures.find((item) => item.entity_id === id)?.attributes?.friendly_name || id, image: "", width: Number(menu.item_layouts?.[id]?.width) || 1, height: Number(menu.item_layouts?.[id]?.height) || 1 })),
-        ...availableCameraIds2.map((id) => ({ id: `camera:${id}`, kind: "Camera", label: cameras.find((camera) => camera.entityId === id)?.label || id, image: cameras.find((camera) => camera.entityId === id)?.pictureUrl || "", width: Math.max(1, Math.min(arrangerColumns, Number(spans[id]) || 1)), height: tileRowSpan(cameraHeights[id]) })),
+        ...availableCameraIds.map((id) => ({ id: `camera:${id}`, kind: "Camera", label: cameras.find((camera) => camera.entityId === id)?.label || id, image: cameras.find((camera) => camera.entityId === id)?.pictureUrl || "", width: Math.max(1, Math.min(arrangerColumns, Number(spans[id]) || 1)), height: tileRowSpan(cameraHeights[id]) })),
         ...(menu.lovelace_card_ids || []).map((id) => ({ id: `card:${id}`, kind: "Card", label: lovelaceCards.find((card) => card.id === id)?.name || id, image: "", width: Number(menu.lovelace_card_layouts?.[id]?.width) || 1, height: Number(menu.lovelace_card_layouts?.[id]?.height) || 1 }))
       ];
       const canvasIds = new Set(canvasEntities.map((item) => item.id));
@@ -3670,7 +3718,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       ${unifiedCanvas}${cameraVisualLayout}${nativeVisualLayout}${visualLayout}
     </details>`;
     }).join("");
-    const managedDashboardList = this.managedDashboards.length ? `<ul>${this.managedDashboards.map((dashboard) => `<li class="camera"><span>${escapeHtml(dashboard.title)}${dashboard.target ? ` \u2014 ${escapeHtml(targets.find((target) => target.key === dashboard.target)?.label || dashboard.target)}` : ""}</span><button type="button" data-delete-managed="${escapeHtml(dashboard.id)}">Remove</button></li>`).join("")}</ul>` : `<div class="hint">${this.managedDashboardsError ? `Could not load managed dashboards: ${escapeHtml(this.managedDashboardsError)}` : "Dashboards created here will appear in this list."}</div>`;
+    const managedDashboardList = this.managedDashboards.length ? `<ul>${this.managedDashboards.map((dashboard) => `<li class="camera"><span>${escapeHtml(dashboard.title)}${dashboard.target ? ` \u2014 ${escapeHtml(targets2.find((target) => target.key === dashboard.target)?.label || dashboard.target)}` : ""}</span><button type="button" data-delete-managed="${escapeHtml(dashboard.id)}">Remove</button></li>`).join("")}</ul>` : `<div class="hint">${this.managedDashboardsError ? `Could not load managed dashboards: ${escapeHtml(this.managedDashboardsError)}` : "Dashboards created here will appear in this list."}</div>`;
     let rememberedMenuId = "";
     if (selectedProfileId) {
       try {
@@ -3768,7 +3816,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       <div class="section" id="menu-controls"><h3>Menu Bar</h3><div class="hint">Arrange the menu buttons, live stats, and toggles shown across this Dash.</div><div class="menu-toggles menu-bar-stats"><h4>Menu-bar stats (${menuStatuses.length})</h4><div class="hint">Add a clock, choose from temperature sensors, or choose another sensor. Temperature sensors are left out of the general sensor list.</div>${statusEditors}<div class="row"><button id="add-menu-time" type="button">Add time</button><button id="add-menu-temperature" type="button">Add temperature</button><button id="add-menu-sensor" type="button">Add sensor value</button></div></div><div class="menu-toggles"><h4>Menu-bar toggles (${menuToggles.length})</h4><div class="hint">Add stateful controls such as Meeting mode. Their colour and text follow the chosen helper or switch, and you can run separate actions when turning on and off.</div>${toggleEditors}<button id="add-menu-toggle" type="button">Add toggle</button></div><div class="menu-toggles action-library"><h4>Actions Library (${actionLibrary.length})</h4><div class="hint">Create reusable TECHO5 camera buttons once, then assign and order them per camera in Camera settings.</div>${actionLibrary.map((action) => `<div class="action-library-item" data-action-library-item="${escapeHtml(action.id)}"><div class="row"><label>Label <input type="text" data-action-label value="${escapeHtml(action.label)}"></label><label>Service <input type="text" data-action-service value="${escapeHtml(action.service)}" placeholder="light.toggle"></label><label>Target entity <input type="text" data-action-target value="${escapeHtml(action.target_entity || "")}" placeholder="light.porch"></label><label>Icon <input type="text" data-action-icon value="${escapeHtml(action.icon || "")}" placeholder="mdi:lightbulb"></label></div><button type="button" data-action-remove="${escapeHtml(action.id)}">Remove</button></div>`).join("")}<button id="add-camera-action" type="button">Add reusable action</button></div>${menuBarPreviewMarkup}</div>
       <div class="section" id="echo-deployment"><h3>Deployment</h3><div class="save-explainer">Save Dash stores this named Dash in the library. Apply Dash to Echo saves it, creates or replaces the selected Echo dashboard, and attaches it to that device.</div><div class="hint">Your setups are saved in this builder and previewed here. Applying one creates its Echo dashboard; the previous dashboard made here for that Echo is removed after the new one is attached. The builder stays available for editing and preview.</div>
         <div class="deployment-layout"><div class="deployment-settings-panel"><h4>Device &amp; presentation</h4>
-        <div class="row"><label for="echo-target">Echo Show</label><select id="echo-target" size="${Math.min(Math.max(targets.length + 1, 2), 5)}">${targets.length ? `<option value="">Select a device</option>${targets.map((target) => {
+        <div class="row"><label for="echo-target">Echo Show</label><select id="echo-target" size="${Math.min(Math.max(targets2.length + 1, 2), 5)}">${targets2.length ? `<option value="">Select a device</option>${targets2.map((target) => {
       const ready = target.canAttach && (!backendDashcastAvailable || target.hasServerService !== false);
       return `<option value="${target.key}" ${target.key === selectedTarget ? "selected" : ""}>${escapeHtml(target.label)}${ready ? "" : " \u2014 setup needed"}</option>`;
     }).join("")}` : `<option value="">No TECHO5 devices discovered</option>`}</select></div>
@@ -5828,7 +5876,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     }));
     root.querySelector("#echo-target")?.addEventListener("change", (event) => {
       const key = event.target.value;
-      const target = targets.find((item) => item.key === key);
+      const target = targets2.find((item) => item.key === key);
       this.deploymentError = "";
       this.emit({
         echo_target: key,
@@ -5852,7 +5900,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     root.querySelector("#echo-apply-standard")?.addEventListener("click", async (event) => {
       const button = event.currentTarget;
       const status = root.querySelector("#standard-dashboard-status");
-      const target = targets.find((item) => item.key === (root.querySelector("#echo-target")?.value || ""));
+      const target = targets2.find((item) => item.key === (root.querySelector("#echo-target")?.value || ""));
       const title = root.querySelector("#standard-dashboard")?.value || "";
       if (!target || !title) {
         if (status) status.textContent = "Select an Echo Show and a dashboard first.";
@@ -5892,7 +5940,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       if (!canApplyDash) return;
       const button = event.currentTarget;
       let status = root.querySelector("#echo-create-status");
-      const target = targets.find((item) => item.key === (root.querySelector("#echo-target")?.value || ""));
+      const target = targets2.find((item) => item.key === (root.querySelector("#echo-target")?.value || ""));
       if (!target) {
         if (status) status.textContent = "Select an Echo Show first.";
         return;
