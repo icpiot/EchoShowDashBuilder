@@ -423,9 +423,7 @@ function echoCallDevices(services = {}, registry = []) {
   }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// src/cards.ts
-var styles = `:host{display:block;color:var(--primary-text-color,#fff);font-family:var(--paper-font-body1_-_font-family,Arial,sans-serif)}*{box-sizing:border-box}.menu-bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,1.25fr) minmax(0,1fr);gap:6px;align-items:stretch;max-width:100%;margin:0 auto 4px;padding:0 4px}.menu,.toggle-group{display:flex;gap:6px;min-width:0}.menu{display:grid;grid-template-columns:repeat(var(--menu-count,1),minmax(0,1fr));min-width:0}.toggle-group{min-width:0}.toggle-group.right{justify-content:flex-start}.menu button,.toggle-group button{display:flex;align-items:center;gap:6px;min-width:0;min-height:46px;border:0;border-radius:10px;padding:8px 10px;background:var(--ha-card-background,#20252b);color:#f5f7fa;font:inherit;font-size:clamp(12px,2vw,18px);white-space:nowrap;cursor:pointer}.menu button{width:100%}.menu button.icon-left,.toggle-group button.icon-left{justify-content:flex-start}.menu button.icon-center,.toggle-group button.icon-center{justify-content:center}.menu button.icon-right,.toggle-group button.icon-right{justify-content:flex-end}.menu button.active{background:var(--primary-color,#03a9f4);color:#fff}.toggle-group button.active{background:var(--toggle-active,var(--success-color,#4caf50));color:#fff}.toggle-group button{flex:1 1 0;max-width:none;overflow:hidden;text-overflow:ellipsis}.toggle-group button span{display:grid;gap:1px;line-height:1.1;min-width:0;overflow:hidden;text-overflow:ellipsis}.toggle-group button small{font-size:.68em;opacity:.82}@media(max-width:700px){.menu-bar{grid-template-columns:1fr 1fr}.menu{grid-column:1/-1;order:-1}.toggle-group{min-width:0}}@media(max-width:420px){.menu-bar{grid-template-columns:1fr}.menu{grid-column:auto}.toggle-group{width:100%}}.wall{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));gap:var(--gap,6px)}.wall.compact .tile{max-width:var(--tile-max-width);margin-inline:auto}.tile{min-width:0;width:100%;position:relative;background:#090b0d;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;aspect-ratio:16/9;height:var(--tile-height,auto);cursor:pointer}.tile img{display:block;width:100%;height:100%;object-fit:contain}.tile.person-detected{outline:3px solid var(--person-glow,#ffc107);outline-offset:-3px;box-shadow:0 0 16px 3px var(--person-glow,#ffc107);z-index:1}.tile[data-detection-animation="soft-pulse"].person-detected{animation:echo-person-pulse 1.8s ease-in-out infinite}.tile[data-detection-animation="beacon"].person-detected{animation:echo-person-pulse .75s ease-in-out infinite}.tile[data-detection-animation="corner"].person-detected{outline:none;box-shadow:none}.person-badge{position:absolute;top:7px;right:7px;padding:3px 7px;border-radius:999px;background:var(--person-glow,#ffc107);color:#111;font-size:clamp(10px,1.3vw,13px);font-weight:700;box-shadow:0 1px 4px #0008}.person-badge[hidden]{display:none}.builder-tile-actions{position:absolute;top:5px;right:5px;z-index:4;display:flex;gap:2px;padding:3px;border-radius:5px;background:rgba(8,15,22,.78);pointer-events:auto}.builder-tile-resize{position:absolute;right:4px;bottom:4px;width:18px;height:18px;z-index:4;cursor:nwse-resize;border-right:2px solid #fff;border-bottom:2px solid #fff;filter:drop-shadow(0 1px 1px #000);opacity:.85}.builder-tile-resize:hover{opacity:1}.builder-tile-actions button{width:22px;height:22px;min-width:22px;padding:0;border:1px solid rgba(255,255,255,.7);border-radius:3px;background:#18232c;color:#fff;font:600 12px/1 Arial;cursor:pointer}.builder-tile-actions button:hover,.builder-tile-actions button:focus-visible{background:#078caf;outline:2px solid #fff;outline-offset:1px}@keyframes echo-person-pulse{50%{outline-color:color-mix(in srgb,var(--person-glow,#ffc107) 35%,transparent);box-shadow:0 0 6px 1px var(--person-glow,#ffc107)}}.label{position:absolute;left:0;right:0;color:#fff;padding:5px 8px;background:linear-gradient(transparent,rgba(0,0,0,.8));font-size:clamp(11px,1.6vw,15px);text-shadow:0 1px 2px #000}.label.top{top:0;bottom:auto;background:linear-gradient(rgba(0,0,0,.8),transparent)}.label.bottom{bottom:0}.label.left{text-align:left}.label.center{text-align:center}.label.right{text-align:right}.label[hidden]{display:none}.empty{padding:16px;text-align:center;opacity:.7}`;
-var escapeAttribute = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+// src/runtime/menu-state.ts
 var localPath = (value) => {
   const path = String(value ?? "").trim();
   if (!path || !path.startsWith("/") || path.startsWith("//") || /[\\\\\u0000-\u001f]/.test(path)) return void 0;
@@ -457,6 +455,12 @@ var setMenuVisibility = (element, config) => {
   window.addEventListener("echo-show-menu-change", listener);
   apply();
 };
+
+// src/runtime/tile-markup.ts
+var styles = `:host{display:block;color:var(--primary-text-color,#fff);font-family:var(--paper-font-body1_-_font-family,Arial,sans-serif)}*{box-sizing:border-box}.menu-bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,1.25fr) minmax(0,1fr);gap:6px;align-items:stretch;max-width:100%;margin:0 auto 4px;padding:0 4px}.menu,.toggle-group{display:flex;gap:6px;min-width:0}.menu{display:grid;grid-template-columns:repeat(var(--menu-count,1),minmax(0,1fr));min-width:0}.toggle-group{min-width:0}.toggle-group.right{justify-content:flex-start}.menu button,.toggle-group button{display:flex;align-items:center;gap:6px;min-width:0;min-height:46px;border:0;border-radius:10px;padding:8px 10px;background:var(--ha-card-background,#20252b);color:#f5f7fa;font:inherit;font-size:clamp(12px,2vw,18px);white-space:nowrap;cursor:pointer}.menu button{width:100%}.menu button.icon-left,.toggle-group button.icon-left{justify-content:flex-start}.menu button.icon-center,.toggle-group button.icon-center{justify-content:center}.menu button.icon-right,.toggle-group button.icon-right{justify-content:flex-end}.menu button.active{background:var(--primary-color,#03a9f4);color:#fff}.toggle-group button.active{background:var(--toggle-active,var(--success-color,#4caf50));color:#fff}.toggle-group button{flex:1 1 0;max-width:none;overflow:hidden;text-overflow:ellipsis}.toggle-group button span{display:grid;gap:1px;line-height:1.1;min-width:0;overflow:hidden;text-overflow:ellipsis}.toggle-group button small{font-size:.68em;opacity:.82}@media(max-width:700px){.menu-bar{grid-template-columns:1fr 1fr}.menu{grid-column:1/-1;order:-1}.toggle-group{min-width:0}}@media(max-width:420px){.menu-bar{grid-template-columns:1fr}.menu{grid-column:auto}.toggle-group{width:100%}}.wall{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));gap:var(--gap,6px)}.wall.compact .tile{max-width:var(--tile-max-width);margin-inline:auto}.tile{min-width:0;width:100%;position:relative;background:#090b0d;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;aspect-ratio:16/9;height:var(--tile-height,auto);cursor:pointer}.tile img{display:block;width:100%;height:100%;object-fit:contain}.tile.person-detected{outline:3px solid var(--person-glow,#ffc107);outline-offset:-3px;box-shadow:0 0 16px 3px var(--person-glow,#ffc107);z-index:1}.tile[data-detection-animation="soft-pulse"].person-detected{animation:echo-person-pulse 1.8s ease-in-out infinite}.tile[data-detection-animation="beacon"].person-detected{animation:echo-person-pulse .75s ease-in-out infinite}.tile[data-detection-animation="corner"].person-detected{outline:none;box-shadow:none}.person-badge{position:absolute;top:7px;right:7px;padding:3px 7px;border-radius:999px;background:var(--person-glow,#ffc107);color:#111;font-size:clamp(10px,1.3vw,13px);font-weight:700;box-shadow:0 1px 4px #0008}.person-badge[hidden]{display:none}.builder-tile-actions{position:absolute;top:5px;right:5px;z-index:4;display:flex;gap:2px;padding:3px;border-radius:5px;background:rgba(8,15,22,.78);pointer-events:auto}.builder-tile-resize{position:absolute;right:4px;bottom:4px;width:18px;height:18px;z-index:4;cursor:nwse-resize;border-right:2px solid #fff;border-bottom:2px solid #fff;filter:drop-shadow(0 1px 1px #000);opacity:.85}.builder-tile-resize:hover{opacity:1}.builder-tile-actions button{width:22px;height:22px;min-width:22px;padding:0;border:1px solid rgba(255,255,255,.7);border-radius:3px;background:#18232c;color:#fff;font:600 12px/1 Arial;cursor:pointer}.builder-tile-actions button:hover,.builder-tile-actions button:focus-visible{background:#078caf;outline:2px solid #fff;outline-offset:1px}@keyframes echo-person-pulse{50%{outline-color:color-mix(in srgb,var(--person-glow,#ffc107) 35%,transparent);box-shadow:0 0 6px 1px var(--person-glow,#ffc107)}}.label{position:absolute;left:0;right:0;color:#fff;padding:5px 8px;background:linear-gradient(transparent,rgba(0,0,0,.8));font-size:clamp(11px,1.6vw,15px);text-shadow:0 1px 2px #000}.label.top{top:0;bottom:auto;background:linear-gradient(rgba(0,0,0,.8),transparent)}.label.bottom{bottom:0}.label.left{text-align:left}.label.center{text-align:center}.label.right{text-align:right}.label[hidden]{display:none}.empty{padding:16px;text-align:center;opacity:.7}`;
+var escapeAttribute = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
+// src/runtime/header-style.ts
 var menuBarScrollbar = (selector) => `
   ${selector}{scrollbar-width:auto}
   ${selector}::-webkit-scrollbar{width:10px}
@@ -479,6 +483,8 @@ function fitMenuBarLabels(grid, selector) {
     if (available > 0 && natural > available) label.style.fontSize = `${Math.max(8, Math.floor(size * available / natural * 0.94 * 10) / 10)}px`;
   });
 }
+
+// src/cards.ts
 var EchoMenu = class extends HTMLElement {
   constructor() {
     super(...arguments);
@@ -1984,7 +1990,7 @@ if (!customElements.get("echo-menu-canvas")) customElements.define("echo-menu-ca
 if (!customElements.get("echo-menu-message")) customElements.define("echo-menu-message", EchoMenuMessage);
 if (!customElements.get("echo-menu-content")) customElements.define("echo-menu-content", EchoMenuContent);
 
-// src/editor.ts
+// src/editor/menu-model.ts
 var tileHeightOptions = (height) => Array.from({ length: MAX_CONTENT_GRID_ROWS }, (_, index) => {
   const rows = index + 1;
   return `<option value="${rows}" ${rows === tileRowSpan(height) ? "selected" : ""}>${rows} ${rows === 1 ? "row" : "rows"}</option>`;
@@ -2015,51 +2021,6 @@ function selectedLovelaceCardIds(menus) {
     return menu.lovelace_card_id ? [menu.lovelace_card_id] : [];
   }).map(String));
 }
-function deploymentErrorMessage(error) {
-  if (typeof error === "string") return error;
-  if (error instanceof Error) return error.message;
-  if (error && typeof error === "object") {
-    const details = error;
-    for (const value of [details.message, details.error, details.description]) {
-      if (typeof value === "string" && value.trim()) return value;
-    }
-    try {
-      return JSON.stringify(error);
-    } catch {
-    }
-  }
-  return String(error);
-}
-var PREVIEW_WIDTH = 1280;
-var PREVIEW_CONTENT_HEIGHT = 728;
-var PREVIEW_PRESETS = {
-  all: { label: "All Devices", width: 1280, contentHeight: 728, screenClass: "preview-all-devices" },
-  show8: { label: "Show 8", width: 1280, contentHeight: 728, screenClass: "preview-show8" },
-  show5: { label: "Show 5", width: 960, contentHeight: 408, screenClass: "preview-show5" }
-};
-var loadedBuildId = (() => {
-  const src = import.meta.url;
-  return new URL(src).searchParams.get("v") || "local";
-})();
-var MENU_ICON_CHOICES = [
-  ["", "No icon"],
-  ["mdi:view-dashboard", "Dashboard"],
-  ["mdi:home", "Home"],
-  ["mdi:cctv", "Cameras"],
-  ["mdi:camera", "Camera"],
-  ["mdi:lightbulb", "Lights"],
-  ["mdi:thermometer", "Temperature"],
-  ["mdi:sofa", "Living room"],
-  ["mdi:food-fork-drink", "Kitchen"],
-  ["mdi:bed", "Bedroom"],
-  ["mdi:garage", "Garage"],
-  ["mdi:door", "Door"],
-  ["mdi:floor-plan", "Rooms"],
-  ["mdi:shield-home", "Security"],
-  ["mdi:television", "Media"],
-  ["mdi:weather-sunny", "Weather"],
-  ["mdi:dots-grid", "More"]
-];
 function moveCameraToPosition(order, entity, requestedPosition) {
   const next = [...order];
   const from = next.indexOf(entity);
@@ -2117,6 +2078,63 @@ function normaliseMenuToggles(value) {
     };
   });
 }
+function cardLayoutsFor(ids, existing) {
+  return ids.reduce((layouts, id, index) => {
+    const current = existing?.[id] || {};
+    layouts[id] = {
+      order: Math.max(1, Math.min(ids.length, Number(current.order) || index + 1)),
+      width: Math.max(1, Math.min(3, Number(current.width) || 1)),
+      height: Math.max(1, Math.min(2, Number(current.height) || 1))
+    };
+    return layouts;
+  }, {});
+}
+function getMenuProfiles(config, cameras, lights, temperatures = []) {
+  if (Array.isArray(config.menus)) {
+    return config.menus.map((menu, index) => ({
+      id: String(menu.id || `menu-${index + 1}`),
+      label: String(menu.label || `Menu ${index + 1}`),
+      // Old setups with no icon field keep their familiar default. A blank
+      // icon field is intentional and must remain blank when the editor saves.
+      icon: Object.prototype.hasOwnProperty.call(menu, "icon") ? String(menu.icon || "") : "mdi:view-dashboard",
+      icon_entity: String(menu.icon_entity || ""),
+      icon_placement: menu.icon_placement === "center" || menu.icon_placement === "right" ? menu.icon_placement : "left",
+      cameras: Array.isArray(menu.cameras) ? menu.cameras : [],
+      lights: Array.isArray(menu.lights) ? [...menu.lights].sort((a, b) => a === "light.office_lamp" ? -1 : b === "light.office_lamp" ? 1 : 0) : [],
+      temperatures: Array.isArray(menu.temperatures) ? menu.temperatures : [],
+      action: menu.action === "navigate" ? "navigate" : "view",
+      destination: String(menu.destination || ""),
+      source: "menu",
+      lovelace_card_ids: Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.map(String) : menu.lovelace_card_id ? [String(menu.lovelace_card_id)] : [],
+      lovelace_card_id: String(menu.lovelace_card_id || ""),
+      lovelace_card_layouts: cardLayoutsFor(Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.map(String) : menu.lovelace_card_id ? [String(menu.lovelace_card_id)] : [], menu.lovelace_card_layouts),
+      content_overflow: menu.content_overflow === "scroll" ? "scroll" : "fit",
+      columns: Number(menu.columns) > 0 ? Math.max(1, Math.min(10, Number(menu.columns))) : void 0,
+      // Scrollable content owns its height and therefore cannot also have a
+      // fixed grid-row ceiling.  Keep the persisted model unambiguous.
+      rows: Number(menu.rows) > 0 ? Math.max(1, Math.min(MAX_CONTENT_GRID_ROWS, Number(menu.rows))) : void 0,
+      layout_mode: menu.layout_mode === "manual" ? "manual" : "auto",
+      item_layouts: menu.item_layouts || {},
+      canvas_order: Array.isArray(menu.canvas_order) ? menu.canvas_order.map(String) : void 0,
+      canvas_layouts: menu.canvas_layouts || {}
+    }));
+  }
+  const legacy = Array.isArray(config.menu) && config.menu.length ? config.menu : ["cameras"];
+  return legacy.map((key, index) => ({
+    id: key || `menu-${index + 1}`,
+    label: key ? key[0].toUpperCase() + key.slice(1) : `Menu ${index + 1}`,
+    icon: key === "cameras" ? "mdi:cctv" : key === "lights" ? "mdi:lightbulb" : "mdi:home",
+    cameras: key === "cameras" ? config.included_cameras || cameras.map((camera) => camera.entityId) : [],
+    lights: key === "lights" ? config.included_lights || lights.map((light) => light.entity_id) : [],
+    temperatures: key === "temperature" ? config.included_temperatures || temperatures.map((sensor) => sensor.entity_id) : [],
+    canvas_order: void 0,
+    canvas_layouts: {},
+    action: "view",
+    destination: ""
+  }));
+}
+
+// src/editor/profile-model.ts
 var profileSettings = (profile) => profile.settings || {
   menus: profile.menus || [],
   default_menu_id: profile.default_menu_id || profile.menus?.[0]?.id,
@@ -2171,17 +2189,53 @@ var dashSettings = (config) => ({
   dashcast_url: String(config.dashcast_url || ""),
   dashcast_enabled: Boolean(config.dashcast_enabled)
 });
-function cardLayoutsFor(ids, existing) {
-  return ids.reduce((layouts, id, index) => {
-    const current = existing?.[id] || {};
-    layouts[id] = {
-      order: Math.max(1, Math.min(ids.length, Number(current.order) || index + 1)),
-      width: Math.max(1, Math.min(3, Number(current.width) || 1)),
-      height: Math.max(1, Math.min(2, Number(current.height) || 1))
-    };
-    return layouts;
-  }, {});
+
+// src/editor.ts
+function deploymentErrorMessage(error) {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object") {
+    const details = error;
+    for (const value of [details.message, details.error, details.description]) {
+      if (typeof value === "string" && value.trim()) return value;
+    }
+    try {
+      return JSON.stringify(error);
+    } catch {
+    }
+  }
+  return String(error);
 }
+var PREVIEW_WIDTH = 1280;
+var PREVIEW_CONTENT_HEIGHT = 728;
+var PREVIEW_PRESETS = {
+  all: { label: "All Devices", width: 1280, contentHeight: 728, screenClass: "preview-all-devices" },
+  show8: { label: "Show 8", width: 1280, contentHeight: 728, screenClass: "preview-show8" },
+  show5: { label: "Show 5", width: 960, contentHeight: 408, screenClass: "preview-show5" }
+};
+var loadedBuildId = (() => {
+  const src = import.meta.url;
+  return new URL(src).searchParams.get("v") || "local";
+})();
+var MENU_ICON_CHOICES = [
+  ["", "No icon"],
+  ["mdi:view-dashboard", "Dashboard"],
+  ["mdi:home", "Home"],
+  ["mdi:cctv", "Cameras"],
+  ["mdi:camera", "Camera"],
+  ["mdi:lightbulb", "Lights"],
+  ["mdi:thermometer", "Temperature"],
+  ["mdi:sofa", "Living room"],
+  ["mdi:food-fork-drink", "Kitchen"],
+  ["mdi:bed", "Bedroom"],
+  ["mdi:garage", "Garage"],
+  ["mdi:door", "Door"],
+  ["mdi:floor-plan", "Rooms"],
+  ["mdi:shield-home", "Security"],
+  ["mdi:television", "Media"],
+  ["mdi:weather-sunny", "Weather"],
+  ["mdi:dots-grid", "More"]
+];
 function escapeHtml(value) {
   return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -2193,50 +2247,6 @@ function iconChoiceMarkup(value, label) {
 }
 function toggleIconChoiceMarkup(value, label) {
   return `<button type="button" data-toggle-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">\xD7</span>`}<span>${escapeHtml(label)}</span></button>`;
-}
-function getMenuProfiles(config, cameras, lights, temperatures = []) {
-  if (Array.isArray(config.menus)) {
-    return config.menus.map((menu, index) => ({
-      id: String(menu.id || `menu-${index + 1}`),
-      label: String(menu.label || `Menu ${index + 1}`),
-      // Old setups with no icon field keep their familiar default. A blank
-      // icon field is intentional and must remain blank when the editor saves.
-      icon: Object.prototype.hasOwnProperty.call(menu, "icon") ? String(menu.icon || "") : "mdi:view-dashboard",
-      icon_entity: String(menu.icon_entity || ""),
-      icon_placement: menu.icon_placement === "center" || menu.icon_placement === "right" ? menu.icon_placement : "left",
-      cameras: Array.isArray(menu.cameras) ? menu.cameras : [],
-      lights: Array.isArray(menu.lights) ? [...menu.lights].sort((a, b) => a === "light.office_lamp" ? -1 : b === "light.office_lamp" ? 1 : 0) : [],
-      temperatures: Array.isArray(menu.temperatures) ? menu.temperatures : [],
-      action: menu.action === "navigate" ? "navigate" : "view",
-      destination: String(menu.destination || ""),
-      source: "menu",
-      lovelace_card_ids: Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.map(String) : menu.lovelace_card_id ? [String(menu.lovelace_card_id)] : [],
-      lovelace_card_id: String(menu.lovelace_card_id || ""),
-      lovelace_card_layouts: cardLayoutsFor(Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.map(String) : menu.lovelace_card_id ? [String(menu.lovelace_card_id)] : [], menu.lovelace_card_layouts),
-      content_overflow: menu.content_overflow === "scroll" ? "scroll" : "fit",
-      columns: Number(menu.columns) > 0 ? Math.max(1, Math.min(10, Number(menu.columns))) : void 0,
-      // Scrollable content owns its height and therefore cannot also have a
-      // fixed grid-row ceiling.  Keep the persisted model unambiguous.
-      rows: Number(menu.rows) > 0 ? Math.max(1, Math.min(MAX_CONTENT_GRID_ROWS, Number(menu.rows))) : void 0,
-      layout_mode: menu.layout_mode === "manual" ? "manual" : "auto",
-      item_layouts: menu.item_layouts || {},
-      canvas_order: Array.isArray(menu.canvas_order) ? menu.canvas_order.map(String) : void 0,
-      canvas_layouts: menu.canvas_layouts || {}
-    }));
-  }
-  const legacy = Array.isArray(config.menu) && config.menu.length ? config.menu : ["cameras"];
-  return legacy.map((key, index) => ({
-    id: key || `menu-${index + 1}`,
-    label: key ? key[0].toUpperCase() + key.slice(1) : `Menu ${index + 1}`,
-    icon: key === "cameras" ? "mdi:cctv" : key === "lights" ? "mdi:lightbulb" : "mdi:home",
-    cameras: key === "cameras" ? config.included_cameras || cameras.map((camera) => camera.entityId) : [],
-    lights: key === "lights" ? config.included_lights || lights.map((light) => light.entity_id) : [],
-    temperatures: key === "temperature" ? config.included_temperatures || temperatures.map((sensor) => sensor.entity_id) : [],
-    canvas_order: void 0,
-    canvas_layouts: {},
-    action: "view",
-    destination: ""
-  }));
 }
 var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
   constructor() {
