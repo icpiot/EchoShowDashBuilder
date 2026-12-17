@@ -1,0 +1,667 @@
+{
+  "types": {
+    "dashboard-strategy.EchoDashboardConfig": "export interface EchoDashboardConfig {\n    title?: string;\n    echo_managed?: boolean;\n    saved_profiles?: EchoSavedDashboardProfile[];\n    active_profile_id?: string;\n    min_tile_width?: number;\n    menus?: EchoMenuConfig[];\n    default_menu_id?: string;\n    menu_toggles?: EchoMenuToggleConfig[];\n    menu_statuses?: EchoMenuStatusConfig[];\n    menu_bar_layout?: EchoMenuBarLayout;\n    menu_bar_active_color?: string;\n    included_cameras?: string[];\n    included_lights?: string[];\n    included_temperatures?: string[];\n    menu?: string[];\n    kiosk_mode?: KioskModeSetting | boolean;\n    camera_overlays?: Record<string, {\n        show?: boolean;\n        horizontal?: string;\n        vertical?: string;\n    }>;\n    camera_spans?: Record<string, number>;\n    camera_heights?: Record<string, number>;\n    camera_order?: string[];\n    camera_layout_mode?: \"auto\" | \"manual\";\n    camera_positions?: Record<string, {\n        row: number;\n        column: number;\n    }>;\n    refresh_interval?: number;\n    camera_refresh_interval?: number;\n    camera_refresh_intervals?: Record<string, number>;\n    camera_person_entities?: Record<string, string>;\n    person_detection?: {\n        animation?: \"solid\" | \"soft-pulse\" | \"beacon\" | \"corner\" | \"glow-badge\" | \"none\";\n        color?: string;\n        show_badge?: boolean;\n        badge_text?: string;\n    };\n    detection_types?: EchoDetectionType[];\n    camera_detections?: Record<string, EchoCameraDetection[]>;\n    action_library?: EchoCameraAction[];\n    camera_actions?: Record<string, string[]>;\n    echo_target?: string;\n    echo_mode?: string;\n    echo_dashboard_when_idle?: boolean;\n    dashcast_url?: string;\n    dashcast_server_address?: string;\n    dashcast_enabled?: boolean;\n    card_holder_url_path?: string;\n    card_library?: EchoCardLibraryEntry[];\n    lovelace_cards?: Record<string, Record<string, unknown>>;\n}",
+    "dashboard-strategy.EchoCameraAction": "export interface EchoCameraAction {\n    id: string;\n    label: string;\n    service: string;\n    target_entity?: string;\n    icon?: string;\n    enabled?: boolean;\n}",
+    "dashboard-strategy.EchoSavedDashboardProfile": "export interface EchoSavedDashboardProfile {\n    id: string;\n    name: string;\n    settings?: Partial<EchoDashboardConfig>;\n    menus: EchoMenuConfig[];\n    default_menu_id?: string;\n    menu_toggles?: EchoMenuToggleConfig[];\n    menu_statuses?: EchoMenuStatusConfig[];\n    menu_bar_layout?: EchoMenuBarLayout;\n    menu_bar_active_color?: string;\n    camera_order?: string[];\n    camera_layout_mode?: \"auto\" | \"manual\";\n    camera_positions?: Record<string, {\n        row: number;\n        column: number;\n    }>;\n    camera_overlays?: Record<string, {\n        show?: boolean;\n        horizontal?: string;\n        vertical?: string;\n    }>;\n    camera_spans?: Record<string, number>;\n    camera_heights?: Record<string, number>;\n    camera_refresh_interval?: number;\n    camera_refresh_intervals?: Record<string, number>;\n    camera_person_entities?: Record<string, string>;\n    person_detection?: EchoDashboardConfig[\"person_detection\"];\n    detection_types?: EchoDetectionType[];\n    camera_detections?: Record<string, EchoCameraDetection[]>;\n    action_library?: EchoCameraAction[];\n    camera_actions?: Record<string, string[]>;\n    kiosk_mode?: KioskModeSetting;\n    echo_target?: string;\n    echo_mode?: string;\n    echo_dashboard_when_idle?: boolean;\n}",
+    "dashboard-strategy.EchoDetectionType": "export interface EchoDetectionType {\n    id: string;\n    label: string;\n    match?: string;\n    animation?: \"solid\" | \"soft-pulse\" | \"beacon\" | \"corner\" | \"glow-badge\" | \"none\";\n    color?: string;\n    show_badge?: boolean;\n    badge_text?: string;\n}",
+    "dashboard-strategy.EchoCameraDetection": "export interface EchoCameraDetection {\n    id: string;\n    type_id: string;\n    entity: string;\n}",
+    "dashboard-strategy.EchoMenuToggleConfig": "export interface EchoMenuToggleConfig {\n    id: string;\n    label: string;\n    on_label?: string;\n    off_label?: string;\n    icon?: string;\n    icon_entity?: string;\n    icon_placement?: \"left\" | \"center\" | \"right\";\n    state_entity: string;\n    placement?: \"left\" | \"right\";\n    order?: number;\n    active_color?: string;\n    type?: \"script\" | \"automation\";\n    on_target?: string;\n    off_target?: string;\n    subtitle?: string;\n    confirm?: boolean;\n    off_long_press?: boolean;\n    hide_unavailable?: boolean;\n    on_service?: string;\n    on_service_data?: string;\n    off_service?: string;\n    off_service_data?: string;\n    sync_state?: boolean;\n}",
+    "dashboard-strategy.EchoMenuStatusConfig": "export interface EchoMenuStatusConfig {\n    id: string;\n    label?: string;\n    icon?: string;\n    icon_entity?: string;\n    type: \"time\" | \"entity\" | \"call\";\n    sensor_kind?: \"temperature\" | \"sensor\";\n    time_format?: \"12\" | \"24\";\n    entity?: string;\n    placement?: \"left\" | \"right\";\n    alignment?: \"left\" | \"center\" | \"right\";\n    order?: number;\n    action?: \"none\" | \"navigate\" | \"service\";\n    destination?: string;\n    service?: string;\n    call_device?: string;\n    call_type?: \"voice\" | \"video\";\n}",
+    "dashboard-strategy.EchoMenuBarLayout": "export interface EchoMenuBarLayout {\n    columns?: number;\n    rows?: number;\n    overflow?: \"fixed\" | \"scroll\";\n    item_layouts?: Record<string, {\n        row?: number;\n        column?: number;\n        width?: number;\n        height?: number;\n        font_size?: number;\n        color?: string;\n        alignment?: \"left\" | \"center\" | \"right\";\n    }>;\n}",
+    "dashboard-strategy.KioskModeSetting": "export type KioskModeSetting = \"enabled\" | \"disabled\" | \"inherit\";",
+    "dashboard-strategy.EchoMenuConfig": "export interface EchoMenuConfig {\n    id: string;\n    label: string;\n    icon?: string;\n    icon_entity?: string;\n    icon_placement?: \"left\" | \"center\" | \"right\";\n    cameras?: string[];\n    lights?: string[];\n    temperatures?: string[];\n    action?: \"view\" | \"navigate\";\n    destination?: string;\n    source?: \"menu\" | \"lovelace_card\";\n    lovelace_card_ids?: string[];\n    lovelace_card_id?: string;\n    lovelace_card_layouts?: Record<string, {\n        order?: number;\n        width?: number;\n        height?: number;\n    }>;\n    content_overflow?: \"fit\" | \"scroll\";\n    columns?: number;\n    rows?: number;\n    layout_mode?: \"auto\" | \"manual\";\n    item_layouts?: Record<string, {\n        order?: number;\n        width?: number;\n        height?: number;\n    }>;\n    canvas_order?: string[];\n    canvas_layouts?: Record<string, {\n        width?: number;\n        height?: number;\n        row?: number;\n        column?: number;\n    }>;\n}",
+    "cards.CanvasPosition": "export type CanvasPosition = {\n    row: number;\n    column: number;\n    width: number;\n    height: number;\n};"
+  },
+  "payloads": {
+    "empty": {
+      "title": "Echo Show",
+      "views": [
+        {
+          "title": "Echo Show",
+          "path": "home",
+          "type": "panel",
+          "cards": [
+            {
+              "type": "vertical-stack",
+              "cards": [
+                {
+                  "type": "custom:echo-menu",
+                  "items": [],
+                  "toggles": [],
+                  "statuses": [],
+                  "stats_layout": {},
+                  "active_path": ""
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "legacy": {
+      "title": "Echo Show",
+      "views": [
+        {
+          "title": "Echo Show",
+          "path": "home",
+          "type": "panel",
+          "cards": [
+            {
+              "type": "vertical-stack",
+              "cards": [
+                {
+                  "type": "custom:echo-menu",
+                  "items": [
+                    {
+                      "label": "Cameras",
+                      "path": "cameras",
+                      "icon": "mdi:cctv",
+                      "icon_entity": "",
+                      "icon_placement": "left",
+                      "action": "view"
+                    },
+                    {
+                      "label": "Lights",
+                      "path": "lights",
+                      "icon": "mdi:lightbulb",
+                      "icon_entity": "",
+                      "icon_placement": "left",
+                      "action": "view"
+                    },
+                    {
+                      "label": "Temperature",
+                      "path": "temperature",
+                      "icon": "mdi:home",
+                      "icon_entity": "",
+                      "icon_placement": "left",
+                      "action": "view"
+                    }
+                  ],
+                  "toggles": [],
+                  "statuses": [],
+                  "stats_layout": {},
+                  "active_path": "cameras"
+                },
+                {
+                  "type": "custom:echo-menu-content",
+                  "menu_id": "cameras",
+                  "content_overflow": "fit",
+                  "cards": [
+                    {
+                      "type": "custom:echo-menu-canvas",
+                      "items": [
+                        {
+                          "id": "camera:camera.entry",
+                          "kind": "camera",
+                          "camera": {
+                            "entity": "camera.entry",
+                            "label": "camera.entry",
+                            "native_camera_buttons": "",
+                            "refresh_interval": 3000,
+                            "detections": []
+                          },
+                          "layout": {
+                            "width": 1,
+                            "height": 1
+                          }
+                        }
+                      ],
+                      "columns": 1,
+                      "layout_mode": "auto",
+                      "content_overflow": "fit",
+                      "detection_types": [
+                        {
+                          "id": "person",
+                          "label": "Person",
+                          "match": "person"
+                        },
+                        {
+                          "id": "dog",
+                          "label": "Dog",
+                          "match": "dog",
+                          "animation": "soft-pulse",
+                          "color": "#0876d1",
+                          "show_badge": true,
+                          "badge_text": "Dog"
+                        }
+                      ],
+                      "menu_id": "cameras"
+                    }
+                  ]
+                },
+                {
+                  "type": "custom:echo-menu-content",
+                  "menu_id": "lights",
+                  "content_overflow": "fit",
+                  "cards": [
+                    {
+                      "type": "custom:echo-menu-canvas",
+                      "items": [
+                        {
+                          "id": "light:light.desk",
+                          "kind": "light",
+                          "light": {
+                            "entity": "light.desk",
+                            "label": "light.desk"
+                          },
+                          "layout": {}
+                        }
+                      ],
+                      "columns": 3,
+                      "layout_mode": "auto",
+                      "content_overflow": "fit",
+                      "detection_types": [
+                        {
+                          "id": "person",
+                          "label": "Person",
+                          "match": "person"
+                        },
+                        {
+                          "id": "dog",
+                          "label": "Dog",
+                          "match": "dog",
+                          "animation": "soft-pulse",
+                          "color": "#0876d1",
+                          "show_badge": true,
+                          "badge_text": "Dog"
+                        }
+                      ],
+                      "menu_id": "lights"
+                    }
+                  ]
+                },
+                {
+                  "type": "custom:echo-menu-content",
+                  "menu_id": "temperature",
+                  "content_overflow": "fit",
+                  "cards": [
+                    {
+                      "type": "markdown",
+                      "content": "Choose cameras, lights, or temperature sensors for this menu in the dashboard settings.",
+                      "menu_id": "temperature"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "kiosk_mode": {
+        "kiosk": true
+      }
+    },
+    "standalone": {
+      "title": "Echo Show Dash Builder",
+      "views": [
+        {
+          "title": "Echo Show Dash Builder",
+          "path": "home",
+          "type": "panel",
+          "cards": [
+            {
+              "echo_target": "demo",
+              "echo_managed": false,
+              "kiosk_mode": false,
+              "camera_layout_mode": "manual",
+              "camera_positions": {
+                "camera.entry": {
+                  "row": 2,
+                  "column": 1
+                }
+              },
+              "camera_spans": {
+                "camera.entry": 2
+              },
+              "camera_person_entities": {
+                "camera.entry": "binary_sensor.person"
+              },
+              "menu_statuses": [
+                {
+                  "id": "call",
+                  "label": "Call"
+                }
+              ],
+              "menu_bar_layout": {
+                "columns": 2,
+                "rows": 1
+              },
+              "menus": [
+                {
+                  "id": "first",
+                  "label": "First",
+                  "icon": "",
+                  "cameras": [
+                    "camera.entry"
+                  ],
+                  "lights": [
+                    "light.desk"
+                  ],
+                  "temperatures": [
+                    "sensor.temperature"
+                  ],
+                  "lovelace_card_id": "a",
+                  "canvas_order": [
+                    "card:a",
+                    "camera:camera.entry"
+                  ],
+                  "canvas_layouts": {
+                    "camera:camera.entry": {
+                      "column": 2
+                    }
+                  },
+                  "content_overflow": "scroll"
+                },
+                {
+                  "id": "go",
+                  "action": "navigate",
+                  "destination": "/lovelace/0",
+                  "label": "More"
+                }
+              ],
+              "lovelace_cards": {
+                "a": {
+                  "type": "markdown",
+                  "content": "Example",
+                  "extra": {
+                    "untouched": true
+                  }
+                }
+              },
+              "unknown": "retain in builder",
+              "active_profile_id": "p",
+              "saved_profiles": [
+                {
+                  "id": "p",
+                  "name": "Dash",
+                  "settings": {
+                    "menus": [
+                      {
+                        "id": "first",
+                        "label": "First",
+                        "icon": "",
+                        "cameras": [
+                          "camera.entry"
+                        ],
+                        "lights": [
+                          "light.desk"
+                        ],
+                        "temperatures": [
+                          "sensor.temperature"
+                        ],
+                        "lovelace_card_id": "a",
+                        "canvas_order": [
+                          "card:a",
+                          "camera:camera.entry"
+                        ],
+                        "canvas_layouts": {
+                          "camera:camera.entry": {
+                            "column": 2
+                          }
+                        },
+                        "content_overflow": "scroll"
+                      }
+                    ],
+                    "unknown": 0
+                  }
+                }
+              ],
+              "type": "custom:echo-show-editor",
+              "builder_standalone": true
+            }
+          ]
+        }
+      ]
+    },
+    "full": {
+      "title": "Echo Show",
+      "views": [
+        {
+          "title": "Echo Show",
+          "path": "home",
+          "type": "panel",
+          "cards": [
+            {
+              "type": "vertical-stack",
+              "cards": [
+                {
+                  "type": "custom:echo-menu",
+                  "items": [
+                    {
+                      "label": "First",
+                      "path": "first",
+                      "icon": "",
+                      "icon_entity": "",
+                      "icon_placement": "left",
+                      "action": "view"
+                    },
+                    {
+                      "label": "More",
+                      "path": "go",
+                      "icon_entity": "",
+                      "icon_placement": "left",
+                      "action": "navigate",
+                      "destination": "/lovelace/0"
+                    }
+                  ],
+                  "toggles": [],
+                  "statuses": [
+                    {
+                      "id": "call",
+                      "label": "Call",
+                      "icon": "",
+                      "icon_entity": "",
+                      "type": "call",
+                      "time_format": "12",
+                      "entity": "",
+                      "placement": "left",
+                      "alignment": "left",
+                      "order": 1,
+                      "action": "none",
+                      "service": "",
+                      "call_device": "",
+                      "call_type": "voice"
+                    }
+                  ],
+                  "stats_layout": {
+                    "columns": 2,
+                    "rows": 1
+                  },
+                  "call_source": "demo",
+                  "active_path": "first"
+                },
+                {
+                  "type": "custom:echo-menu-content",
+                  "menu_id": "first",
+                  "content_overflow": "scroll",
+                  "cards": [
+                    {
+                      "type": "custom:echo-menu-canvas",
+                      "items": [
+                        {
+                          "id": "card:a",
+                          "kind": "card",
+                          "card": {
+                            "id": "a",
+                            "config": {
+                              "type": "markdown",
+                              "content": "Example",
+                              "extra": {
+                                "untouched": true
+                              }
+                            },
+                            "width": 1,
+                            "height": 1
+                          },
+                          "layout": {
+                            "width": 1,
+                            "height": 1
+                          }
+                        },
+                        {
+                          "id": "camera:camera.entry",
+                          "kind": "camera",
+                          "camera": {
+                            "entity": "camera.entry",
+                            "label": "camera.entry",
+                            "native_camera_service": "demo_home_show_camera",
+                            "native_camera_buttons": "",
+                            "span": 2,
+                            "refresh_interval": 3000,
+                            "detections": [
+                              {
+                                "id": "person",
+                                "type_id": "person",
+                                "entity": "binary_sensor.person"
+                              }
+                            ]
+                          },
+                          "layout": {
+                            "row": 2,
+                            "column": 2,
+                            "width": 2,
+                            "height": 1
+                          }
+                        },
+                        {
+                          "id": "light:light.desk",
+                          "kind": "light",
+                          "light": {
+                            "entity": "light.desk",
+                            "label": "light.desk"
+                          },
+                          "layout": {}
+                        }
+                      ],
+                      "columns": 1,
+                      "layout_mode": "manual",
+                      "content_overflow": "scroll",
+                      "detection_types": [
+                        {
+                          "id": "person",
+                          "label": "Person",
+                          "match": "person"
+                        },
+                        {
+                          "id": "dog",
+                          "label": "Dog",
+                          "match": "dog",
+                          "animation": "soft-pulse",
+                          "color": "#0876d1",
+                          "show_badge": true,
+                          "badge_text": "Dog"
+                        }
+                      ],
+                      "menu_id": "first"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "kiosk_mode": {
+        "kiosk": false
+      }
+    },
+    "partial": {
+      "title": "Echo Show",
+      "views": [
+        {
+          "title": "Echo Show",
+          "path": "home",
+          "type": "panel",
+          "cards": [
+            {
+              "type": "vertical-stack",
+              "cards": [
+                {
+                  "type": "custom:echo-menu",
+                  "items": [
+                    {
+                      "label": "First",
+                      "path": "first",
+                      "icon": "",
+                      "icon_entity": "",
+                      "icon_placement": "left",
+                      "action": "view"
+                    }
+                  ],
+                  "toggles": [],
+                  "statuses": [
+                    {
+                      "id": "call",
+                      "label": "Call",
+                      "icon": "",
+                      "icon_entity": "",
+                      "type": "call",
+                      "time_format": "12",
+                      "entity": "",
+                      "placement": "left",
+                      "alignment": "left",
+                      "order": 1,
+                      "action": "none",
+                      "service": "",
+                      "call_device": "",
+                      "call_type": "voice"
+                    }
+                  ],
+                  "stats_layout": {
+                    "columns": 2,
+                    "rows": 1
+                  },
+                  "call_source": "demo",
+                  "active_path": "first"
+                },
+                {
+                  "type": "custom:echo-menu-content",
+                  "menu_id": "first",
+                  "content_overflow": "scroll",
+                  "cards": [
+                    {
+                      "type": "custom:echo-menu-message",
+                      "message": "A selected Lovelace Card is no longer available in the Custom Card Holder.",
+                      "menu_id": "first"
+                    },
+                    {
+                      "type": "custom:echo-menu-canvas",
+                      "items": [
+                        {
+                          "id": "card:a",
+                          "kind": "card",
+                          "card": {
+                            "id": "a",
+                            "config": {
+                              "type": "markdown",
+                              "content": "Example",
+                              "extra": {
+                                "untouched": true
+                              }
+                            },
+                            "width": 3,
+                            "height": 2
+                          },
+                          "layout": {
+                            "width": 3,
+                            "height": 2
+                          }
+                        },
+                        {
+                          "id": "camera:camera.entry",
+                          "kind": "camera",
+                          "camera": {
+                            "entity": "camera.entry",
+                            "label": "camera.entry",
+                            "native_camera_service": "demo_home_show_camera",
+                            "native_camera_buttons": "",
+                            "span": 2,
+                            "refresh_interval": 3000,
+                            "detections": [
+                              {
+                                "id": "person",
+                                "type_id": "person",
+                                "entity": "binary_sensor.person"
+                              }
+                            ]
+                          },
+                          "layout": {
+                            "width": 2,
+                            "height": 1,
+                            "column": 2
+                          }
+                        },
+                        {
+                          "id": "light:light.desk",
+                          "kind": "light",
+                          "light": {
+                            "entity": "light.desk",
+                            "label": "light.desk"
+                          },
+                          "layout": {}
+                        }
+                      ],
+                      "columns": 1,
+                      "layout_mode": "auto",
+                      "content_overflow": "scroll",
+                      "detection_types": [
+                        {
+                          "id": "person",
+                          "label": "Person",
+                          "match": "person"
+                        },
+                        {
+                          "id": "dog",
+                          "label": "Dog",
+                          "match": "dog",
+                          "animation": "soft-pulse",
+                          "color": "#0876d1",
+                          "show_badge": true,
+                          "badge_text": "Dog"
+                        }
+                      ],
+                      "menu_id": "first"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "kiosk_mode": {
+        "kiosk": false
+      }
+    },
+    "navigation": {
+      "title": "Echo Show",
+      "views": [
+        {
+          "title": "Echo Show",
+          "path": "home",
+          "type": "panel",
+          "cards": [
+            {
+              "type": "vertical-stack",
+              "cards": [
+                {
+                  "type": "custom:echo-menu",
+                  "items": [
+                    {
+                      "label": "Go",
+                      "path": "go",
+                      "icon_entity": "",
+                      "icon_placement": "left",
+                      "action": "navigate"
+                    }
+                  ],
+                  "toggles": [],
+                  "statuses": [],
+                  "stats_layout": {},
+                  "active_path": ""
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "firstRun": {
+      "title": "Echo Show Dash Builder",
+      "views": [
+        {
+          "title": "Echo Show Dash Builder",
+          "path": "home",
+          "type": "panel",
+          "cards": [
+            {
+              "title": "Echo Show Dash Builder",
+              "type": "custom:echo-show-editor",
+              "builder_standalone": true
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
