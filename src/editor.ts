@@ -1,3 +1,4 @@
+import { bindDashboardMaintenance, ensureBuilderTitle, persistBuilderConfig } from "./editor/builder-storage";
 import { editorEntities, listAreas, listDestinations, scanManaged, targets } from "./editor/discovery";
 import { echoCallDevices } from "./echo-call";
 import { kioskModeSetting, localDashboardPath } from "./dashboard-strategy";
@@ -184,56 +185,12 @@ class EchoShowEditor extends HTMLElement {
     if (this._hass?.connection?.sendMessagePromise) return this._hass.connection.sendMessagePromise(message);
     return Promise.reject(new Error("Home Assistant dashboard management is unavailable."));
   }
-  private async ensureBuilderTitle() {
+  private ensureBuilderTitle() {
     this.builderTitleChecked = true;
-    const urlPath = window.location.pathname.split("/").filter(Boolean)[0];
-    const wantedBuilderPath = "echo-show-dash-builder";
-    const legacyBuilderPath = "echo-show-html-dash-builder";
-    if (urlPath === legacyBuilderPath) {
-      try {
-        const dashboards = await this.callWS({ type: "lovelace/dashboards/list" });
-        if (!Array.isArray(dashboards)) return;
-        if (!dashboards.some((item: any) => String(item.url_path) === wantedBuilderPath)) {
-          const source = await this.callWS({ type: "lovelace/config", url_path: legacyBuilderPath });
-          await this.callWS({ type: "lovelace/dashboards/create", url_path: wantedBuilderPath, title: "Echo Show Dash Builder", show_in_sidebar: true, require_admin: false });
-          await this.callWS({ type: "lovelace/config/save", url_path: wantedBuilderPath, config: source });
-        }
-        const old = dashboards.find((item: any) => String(item.url_path) === legacyBuilderPath);
-        if (old?.id) await this.callWS({ type: "lovelace/dashboards/delete", dashboard_id: old.id });
-        window.location.assign(`/${wantedBuilderPath}/home`);
-      } catch {
-        // The manual move control remains available if this session cannot delete dashboards.
-      }
-      return;
-    }
-    if (urlPath !== wantedBuilderPath) return;
-    const title = "Echo Show Dash Builder";
-    try {
-      const dashboards = await this.callWS({ type: "lovelace/dashboards/list" });
-      const dashboard = Array.isArray(dashboards) ? dashboards.find((item: any) => String(item.url_path) === urlPath) : undefined;
-      if (dashboard?.id && dashboard.title !== title) {
-        await this.callWS({ type: "lovelace/dashboards/update", dashboard_id: dashboard.id, title, icon: dashboard.icon || null, show_in_sidebar: dashboard.show_in_sidebar !== false, require_admin: dashboard.require_admin === true });
-      }
-      const config = await this.callWS({ type: "lovelace/config", url_path: urlPath });
-      if ((config?.strategy?.type === "custom:echo-show" || config?.strategy?.type === "custom:echo-show-editor") && (config.strategy.title !== title || config.strategy.type !== "custom:echo-show" || config.strategy.echo_managed !== false)) {
-        await this.callWS({ type: "lovelace/config/save", url_path: urlPath, config: { strategy: { ...config.strategy, type: "custom:echo-show", title, echo_managed: false } } });
-      }
-    } catch {
-      // The editor remains usable if the title can only be changed by an admin.
-    }
+    return ensureBuilderTitle((message) => this.callWS(message), window.location);
   }
-  private async persistBuilderConfig(config: any): Promise<void> {
-    const masterUrlPath = window.location.pathname.split("/").filter(Boolean)[0];
-    if (!masterUrlPath) throw new Error("Could not identify this builder dashboard to save the current setup.");
-    const masterDashboard = await this.callWS({ type: "lovelace/config", url_path: masterUrlPath });
-    if (masterDashboard?.strategy?.type !== "custom:echo-show" || masterDashboard.strategy.echo_managed) {
-      throw new Error("This setup can only be saved from the Echo dashboard builder.");
-    }
-    await this.callWS({
-      type: "lovelace/config/save",
-      url_path: masterUrlPath,
-      config: { strategy: { ...masterDashboard.strategy, ...config, echo_managed: false } },
-    });
+  private persistBuilderConfig(config: any): Promise<void> {
+    return persistBuilderConfig((message) => this.callWS(message), window.location, config);
   }
   private loadManagedDashboards() {
     this.managedDashboardsLoading = true;
@@ -1417,39 +1374,17 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       if (card) { card.open = true; card.scrollIntoView({ behavior: "smooth", block: "start" }); }
     }));
     selectPage(this.activeWorkspacePage);
-    root.querySelectorAll<HTMLButtonElement>("[data-delete-managed]").forEach((button) => button.addEventListener("click", async () => {
-      const dashboard = this.managedDashboards.find((item) => item.id === button.dataset.deleteManaged);
-      if (!dashboard || await openBuilderDialog({ title: `Remove “${dashboard.title}”?`, message: `This removes the managed dashboard at ${dashboard.url_path}. It does not remove the Echo device.`, kind: "confirm", confirmLabel: "Remove dashboard" }) !== true) return;
-      try {
-        await this.callWS({ type: "lovelace/dashboards/delete", dashboard_id: dashboard.id });
-        this.managedDashboards = this.managedDashboards.filter((item) => item.id !== dashboard.id);
-        this.render();
-        const message = this.shadowRoot?.querySelector<HTMLElement>("#managed-delete-status");
-        if (message) message.textContent = `Removed “${dashboard.title}”.`;
-      } catch (error) {
-        const message = this.shadowRoot?.querySelector<HTMLElement>("#managed-delete-status");
-        if (message) message.textContent = `Could not remove “${dashboard.title}”: ${String(error)}`;
-      }
-    }));
-    root.querySelector<HTMLButtonElement>("#move-builder-path")?.addEventListener("click", async (event) => {
-      const button = event.currentTarget as HTMLButtonElement;
-      const status = root.querySelector<HTMLElement>("#move-builder-status");
-      button.disabled = true;
-      if (status) status.textContent = "Moving the builder dashboard…";
-      try {
-        const dashboards = await this.callWS({ type: "lovelace/dashboards/list" });
-        if (!Array.isArray(dashboards)) throw new Error("Home Assistant did not return the dashboard list.");
-        if (dashboards.some((dashboard: any) => String(dashboard.url_path) === wantedBuilderPath)) throw new Error(`/${wantedBuilderPath} is already in use.`);
-        const source = await this.callWS({ type: "lovelace/config", url_path: builderPath });
-        const created = await this.callWS({ type: "lovelace/dashboards/create", url_path: wantedBuilderPath, title: "Echo Show Dash Builder", show_in_sidebar: true, require_admin: false });
-        await this.callWS({ type: "lovelace/config/save", url_path: wantedBuilderPath, config: source });
-        const old = dashboards.find((dashboard: any) => String(dashboard.url_path) === builderPath);
-        if (old?.id) await this.callWS({ type: "lovelace/dashboards/delete", dashboard_id: old.id });
-        window.location.assign(`/${wantedBuilderPath}/home`);
-      } catch (error) {
-        if (status) status.textContent = `Could not move the builder address: ${String(error)}`;
-        button.disabled = false;
-      }
+    const owner = this;
+    bindDashboardMaintenance(root, {
+      callWS: (message) => this.callWS(message),
+      location: window.location,
+      builderPath,
+      wantedBuilderPath,
+      openBuilderDialog: (options) => openBuilderDialog(options),
+      get managedDashboards() { return owner.managedDashboards; },
+      set managedDashboards(items) { owner.managedDashboards = items; },
+      get shadowRoot() { return owner.shadowRoot; },
+      render: () => this.render(),
     });
     const readMenuProfiles = () => readMenuProfilesFromForm(root, this.shadowRoot, this.config, menuProfiles);
     const rememberOpenPickers = () => {
