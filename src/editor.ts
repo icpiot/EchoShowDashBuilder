@@ -32,6 +32,17 @@ import { readCurrentConfig, readMenuProfiles as readMenuProfilesFromForm } from 
 import { foundationCss } from "./editor/styles/foundation";
 import { workspaceCss } from "./editor/styles/workspace";
 import { precedenceCss } from "./editor/styles/precedence";
+import type { DashboardDestination, EchoTarget, Hass, ManagedDashboard } from "./editor/contracts";
+import {
+  MENU_ICON_CHOICES,
+  entityOptionLabel,
+  escapeHtml,
+  getIconStateEntities,
+  iconChoiceMarkup,
+  iconStateOptions,
+  tileCountLabel,
+  toggleIconChoiceMarkup,
+} from "./editor/fields";
 
 function deploymentErrorMessage(error: unknown): string {
   if (typeof error === "string") return error;
@@ -60,66 +71,6 @@ const loadedBuildId = (() => {
   const src = import.meta.url;
   return new URL(src).searchParams.get("v") || "local";
 })();
-
-type Hass = {
-  states: Record<string, any>;
-  services?: Record<string, Record<string, any>>;
-  callService?: (domain: string, service: string, data: Record<string, unknown>) => Promise<unknown>;
-  callWS?: (message: Record<string, unknown>) => Promise<any>;
-  connection?: { sendMessagePromise?: (message: Record<string, unknown>) => Promise<any> };
-};
-
-type EchoTarget = {
-  key: string;
-  label: string;
-  dashboard: string;
-  dashboardToShow: string;
-  idle: string;
-  canAttach: boolean;
-  attachMode: "service" | "entities";
-  actionPrefix: string;
-  hasServerService: boolean;
-  presentationControls: Array<{ key: string; label: string; entity: string; domain: string }>;
-};
-
-type DashboardDestination = { path: string; label: string };
-type ManagedDashboard = { id: string; title: string; url_path: string; target?: string; menuBarKey?: string };
-
-const MENU_ICON_CHOICES: Array<[string, string]> = [
-  ["", "No icon"],
-  ["mdi:view-dashboard", "Dashboard"],
-  ["mdi:home", "Home"],
-  ["mdi:cctv", "Cameras"],
-  ["mdi:camera", "Camera"],
-  ["mdi:lightbulb", "Lights"],
-  ["mdi:thermometer", "Temperature"],
-  ["mdi:sofa", "Living room"],
-  ["mdi:food-fork-drink", "Kitchen"],
-  ["mdi:bed", "Bedroom"],
-  ["mdi:garage", "Garage"],
-  ["mdi:door", "Door"],
-  ["mdi:floor-plan", "Rooms"],
-  ["mdi:shield-home", "Security"],
-  ["mdi:television", "Media"],
-  ["mdi:weather-sunny", "Weather"],
-  ["mdi:dots-grid", "More"],
-];
-
-function escapeHtml(value: unknown): string {
-  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-
-function tileCountLabel(count: number): string {
-  return `${count} ${count === 1 ? "tile" : "tiles"}`;
-}
-
-function iconChoiceMarkup(value: string, label: string): string {
-  return `<button type="button" data-menu-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">×</span>`}<span>${escapeHtml(label)}</span></button>`;
-}
-
-function toggleIconChoiceMarkup(value: string, label: string): string {
-  return `<button type="button" data-toggle-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">×</span>`}<span>${escapeHtml(label)}</span></button>`;
-}
 
 class EchoShowEditor extends HTMLElement {
   private hostResizeObserver?: ResizeObserver;
@@ -511,16 +462,7 @@ class EchoShowEditor extends HTMLElement {
     for (const [camera, entity] of Object.entries(this.config.camera_person_entities || {})) {
       if (!cameraDetections[camera]?.length && entity) cameraDetections[camera] = [{ id: "person", type_id: "person", entity }];
     }
-    const entityOptionLabel = (state: any) => {
-      const name = String(state?.attributes?.friendly_name || state?.entity_id || "");
-      const value = String(state?.state ?? "unknown");
-      const unit = String(state?.attributes?.unit_of_measurement || "").trim();
-      return `${name} — ${value}${unit ? ` ${unit}` : ""} — ${String(state?.entity_id || "")}`;
-    };
-    const iconStateEntities = Object.values(this._hass?.states || {})
-      .filter((state: any) => String(state?.entity_id || "").includes("."))
-      .sort((a: any, b: any) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
-    const iconStateOptions = (listId: string) => `<datalist id="${escapeHtml(listId)}">${iconStateEntities.map((state: any) => `<option value="${escapeHtml(String(state.entity_id))}">${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</datalist>`;
+    const iconStateEntities = getIconStateEntities(this._hass?.states);
     const cameraRefreshInterval = Math.max(100, Number(this.config.camera_refresh_interval || this.config.refresh_interval || 3000));
     const configuredOrder: string[] = Array.isArray(this.config.camera_order) ? this.config.camera_order : [];
     const cameraOrder = [...configuredOrder.filter((entity) => cameras.some((camera) => camera.entityId === entity)), ...cameras.filter((camera) => !configuredOrder.includes(camera.entityId)).map((camera) => camera.entityId)];
@@ -739,7 +681,7 @@ class EchoShowEditor extends HTMLElement {
       const menuOpen = rememberedOpenMenuId === menu.id;
       return `<details class="menu-config" data-menu-card="${escapeHtml(menu.id)}" ${menuOpen ? "open" : ""}>
       <summary>Menu ${index + 1}: ${escapeHtml(menu.label)}<span class="menu-summary"> · ${menu.action === "navigate" ? "Navigation" :  tileCountLabel((menu.cameras || []).length + (menu.lights || []).length + (menu.temperatures || []).length + selectedCardIds.length)} · Order ${index + 1}</span></summary>
-      <section class="menu-editor-group menu-settings-panel"><header class="menu-editor-heading"><div><h3>Menu settings</h3><p>Set up the button that opens this Dash page.</p></div></header><div class="row"><label>Menu name <input type="text" data-menu-label value="${escapeHtml(menu.label)}"></label><label class="icon-field">Icon (optional)<span class="icon-control"><span class="icon-preview" data-icon-preview>${menu.icon ? `<ha-icon icon="${escapeHtml(menu.icon)}"></ha-icon>` : "No icon"}</span><input type="text" data-menu-icon value="${escapeHtml(menu.icon)}" placeholder="Leave blank for no icon"><details class="icon-picker"><summary>Choose icon</summary><label>Icon follows state (optional)<input type="text" list="menu-icon-state-entities-${escapeHtml(menu.id)}" data-menu-icon-entity value="${escapeHtml(menu.icon_entity || "")}" placeholder="Search by name or entity ID">${iconStateOptions(`menu-icon-state-entities-${menu.id}`)}</label><input type="search" data-icon-search placeholder="Search all Material Design icons"><div class="icon-options">${MENU_ICON_CHOICES.map(([value, label]) => iconChoiceMarkup(value, label)).join("")}</div><div class="icon-search-status hint"></div></details></span></label></div>
+      <section class="menu-editor-group menu-settings-panel"><header class="menu-editor-heading"><div><h3>Menu settings</h3><p>Set up the button that opens this Dash page.</p></div></header><div class="row"><label>Menu name <input type="text" data-menu-label value="${escapeHtml(menu.label)}"></label><label class="icon-field">Icon (optional)<span class="icon-control"><span class="icon-preview" data-icon-preview>${menu.icon ? `<ha-icon icon="${escapeHtml(menu.icon)}"></ha-icon>` : "No icon"}</span><input type="text" data-menu-icon value="${escapeHtml(menu.icon)}" placeholder="Leave blank for no icon"><details class="icon-picker"><summary>Choose icon</summary><label>Icon follows state (optional)<input type="text" list="menu-icon-state-entities-${escapeHtml(menu.id)}" data-menu-icon-entity value="${escapeHtml(menu.icon_entity || "")}" placeholder="Search by name or entity ID">${iconStateOptions(`menu-icon-state-entities-${menu.id}`, iconStateEntities)}</label><input type="search" data-icon-search placeholder="Search all Material Design icons"><div class="icon-options">${MENU_ICON_CHOICES.map(([value, label]) => iconChoiceMarkup(value, label)).join("")}</div><div class="icon-search-status hint"></div></details></span></label></div>
       <div class="row"><label>Action <select data-menu-action><option value="view" ${menu.action === "navigate" ? "" : "selected"}>Show this menu</option><option value="navigate" ${menu.action === "navigate" ? "selected" : ""}>Navigate to Dashboard</option></select></label>${menu.action === "navigate" ? `${destinationSelect}${customDestination}` : ""}</div>
       <div class="row"><label>Menu order <select data-menu-order>${menuProfiles.map((_, position) => `<option value="${position + 1}" ${position === index ? "selected" : ""}>${position + 1}</option>`).join("")}</select></label><label class="menu-default-choice"><input type="checkbox" data-menu-default ${((this.config.default_menu_id && this.config.default_menu_id === menu.id) || (!this.config.default_menu_id && index === 0)) ? "checked" : ""}> Default landing menu</label></div><div class="hint">The default landing menu opens first on the Echo. Choosing it here clears the previous default.</div>${menu.action === "navigate" ? `<div class="hint">Choose any available Home Assistant dashboard or view. Custom paths are limited to this Home Assistant instance and open in the current session without changing the Echo assignment.</div>${this.dashboardDestinationsLoading ? `<div class="hint">Loading dashboards and views…</div>` : ""}${this.dashboardDestinationsError ? `<div class="hint">Could not load the dashboard list: ${escapeHtml(this.dashboardDestinationsError)}</div>` : ""}` : ""}
        <button type="button" data-remove-menu ${menuProfiles.length <= 1 ? "disabled" : ""}>Remove menu</button></section>${menu.action === "navigate" ? "" : `<section class="menu-editor-group dash-contents-panel"><header class="menu-editor-heading"><div><h3>Dash contents</h3><p>Choose the cards and Home Assistant items that appear on this menu.</p></div></header>${cardPicker}<div class="menu-entity-content"><header class="menu-editor-heading entity-content-heading"><div><h4>Home Assistant entities</h4><p>Choose cameras, lights, and temperature sensors. The area filter below applies only to these entities, never to saved cards.</p></div></header><div class="row">${areaSelect.replace("Area filter", "Entity area filter")}</div>${this.areaRegistryError ? `<div class="hint">Area filters are unavailable: ${escapeHtml(this.areaRegistryError)}</div>` : this.areaRegistryLoading ? `<div class="hint">Loading Home Assistant areas…</div>` : `<div class="hint">Filter the entity lists by Home Assistant area, then choose what to show.</div>`}
@@ -926,7 +868,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
           const iconEntity = String(sourceItem?.icon_entity || "");
           const activeColor = String(layout.active_color || "");
           const activeColorMode = /^#[0-9a-f]{6}$/i.test(activeColor) ? "custom" : "default";
-          modal.innerHTML = `<section class="camera-settings-dialog"><header><div><span class="eyebrow">MENU BAR ITEM</span><h3>${escapeHtml(summaryText)}</h3></div><button type="button" class="camera-settings-close" aria-label="Close settings">×</button></header><div class="row menu-bar-item-fields"><label>Label <input type="text" data-menu-bar-field="label" value="${escapeHtml(sourceItem?.label || itemLabel)}"></label><label class="icon-field">Icon <span class="icon-control"><span class="icon-preview" data-menu-bar-icon-preview>${iconValue ? `<ha-icon icon="${escapeHtml(iconValue)}"></ha-icon>` : "No icon"}</span><input type="text" data-menu-bar-field="icon" value="${escapeHtml(iconValue)}" placeholder="mdi:view-dashboard"><details class="icon-picker"><summary>Choose icon</summary><label>Icon follows state (optional)<input type="text" list="menu-bar-icon-state-entities" data-menu-bar-field="icon_entity" value="${escapeHtml(iconEntity)}" placeholder="Search by name or entity ID"></label><input type="search" data-menu-bar-icon-search placeholder="Search all Material Design icons"><div class="icon-options">${MENU_ICON_CHOICES.map(([value, label]) => iconChoiceMarkup(value, label)).join("")}</div><div class="icon-search-status hint"></div></details></span></label><label>Alignment <select data-menu-bar-field="alignment"><option value="left" ${alignment === "left" ? "selected" : ""}>Left</option><option value="center" ${alignment === "center" ? "selected" : ""}>Centre</option><option value="right" ${alignment === "right" ? "selected" : ""}>Right</option></select></label><label>Font size <select data-menu-bar-field="font_size"><option value="14" ${fontSize === 14 ? "selected" : ""}>14 px</option><option value="16" ${fontSize === 16 ? "selected" : ""}>16 px</option><option value="18" ${fontSize === 18 ? "selected" : ""}>18 px</option><option value="20" ${fontSize === 20 ? "selected" : ""}>20 px</option><option value="22" ${fontSize === 22 ? "selected" : ""}>22 px</option></select></label><label>Text colour <input type="color" data-menu-bar-field="color" value="${color}"></label><label>Active colour <select data-menu-bar-field="active_color_mode"><option value="default" ${activeColorMode === "default" ? "selected" : ""}>Default from System Setup</option><option value="custom" ${activeColorMode === "custom" ? "selected" : ""}>Select colour</option></select><input type="color" data-menu-bar-field="active_color" value="${/^#[0-9a-f]{6}$/i.test(activeColor) ? activeColor : "#03a9f4"}" ${activeColorMode === "default" ? "disabled hidden" : ""}></label></div><div class="row"><button type="button" class="danger-action" data-remove-menu-bar-item>${removeLabel}</button></div>${iconStateOptions("menu-bar-icon-state-entities")}</section>`;
+          modal.innerHTML = `<section class="camera-settings-dialog"><header><div><span class="eyebrow">MENU BAR ITEM</span><h3>${escapeHtml(summaryText)}</h3></div><button type="button" class="camera-settings-close" aria-label="Close settings">×</button></header><div class="row menu-bar-item-fields"><label>Label <input type="text" data-menu-bar-field="label" value="${escapeHtml(sourceItem?.label || itemLabel)}"></label><label class="icon-field">Icon <span class="icon-control"><span class="icon-preview" data-menu-bar-icon-preview>${iconValue ? `<ha-icon icon="${escapeHtml(iconValue)}"></ha-icon>` : "No icon"}</span><input type="text" data-menu-bar-field="icon" value="${escapeHtml(iconValue)}" placeholder="mdi:view-dashboard"><details class="icon-picker"><summary>Choose icon</summary><label>Icon follows state (optional)<input type="text" list="menu-bar-icon-state-entities" data-menu-bar-field="icon_entity" value="${escapeHtml(iconEntity)}" placeholder="Search by name or entity ID"></label><input type="search" data-menu-bar-icon-search placeholder="Search all Material Design icons"><div class="icon-options">${MENU_ICON_CHOICES.map(([value, label]) => iconChoiceMarkup(value, label)).join("")}</div><div class="icon-search-status hint"></div></details></span></label><label>Alignment <select data-menu-bar-field="alignment"><option value="left" ${alignment === "left" ? "selected" : ""}>Left</option><option value="center" ${alignment === "center" ? "selected" : ""}>Centre</option><option value="right" ${alignment === "right" ? "selected" : ""}>Right</option></select></label><label>Font size <select data-menu-bar-field="font_size"><option value="14" ${fontSize === 14 ? "selected" : ""}>14 px</option><option value="16" ${fontSize === 16 ? "selected" : ""}>16 px</option><option value="18" ${fontSize === 18 ? "selected" : ""}>18 px</option><option value="20" ${fontSize === 20 ? "selected" : ""}>20 px</option><option value="22" ${fontSize === 22 ? "selected" : ""}>22 px</option></select></label><label>Text colour <input type="color" data-menu-bar-field="color" value="${color}"></label><label>Active colour <select data-menu-bar-field="active_color_mode"><option value="default" ${activeColorMode === "default" ? "selected" : ""}>Default from System Setup</option><option value="custom" ${activeColorMode === "custom" ? "selected" : ""}>Select colour</option></select><input type="color" data-menu-bar-field="active_color" value="${/^#[0-9a-f]{6}$/i.test(activeColor) ? activeColor : "#03a9f4"}" ${activeColorMode === "default" ? "disabled hidden" : ""}></label></div><div class="row"><button type="button" class="danger-action" data-remove-menu-bar-item>${removeLabel}</button></div>${iconStateOptions("menu-bar-icon-state-entities", iconStateEntities)}</section>`;
           root.append(modal);
           const dialog = modal.querySelector<HTMLElement>('.camera-settings-dialog');
           const placeholder = detail && itemKind !== 'menu-heading' ? document.createComment('menu-bar-item-settings-placeholder') : null;
