@@ -2240,6 +2240,216 @@ var dashSettings = (config) => ({
   dashcast_enabled: Boolean(config.dashcast_enabled)
 });
 
+// src/editor/read-draft.ts
+function readCurrentConfig(root, config) {
+  if (!root) return config;
+  const menus = Array.from(root.querySelectorAll("[data-menu-card]")).map((card, index) => {
+    const id = card.dataset.menuCard || `menu-${index + 1}`;
+    const existing = (config.menus || []).find((menu) => menu.id === id);
+    const selected = (selector, previous = []) => {
+      const inputs = Array.from(card.querySelectorAll(selector));
+      const visibleIds = new Set(inputs.map((input) => input.value));
+      return [...previous.filter((entity) => !visibleIds.has(entity)), ...inputs.filter((input) => input.checked).map((input) => input.value)];
+    };
+    return {
+      id,
+      label: card.querySelector("[data-menu-label]")?.value.trim() || `Menu ${index + 1}`,
+      icon: card.querySelector("[data-menu-icon]")?.value.trim() || "",
+      icon_entity: card.querySelector("[data-menu-icon-entity]")?.value.trim() || "",
+      icon_placement: card.querySelector("[data-menu-icon-placement]")?.value === "center" ? "center" : card.querySelector("[data-menu-icon-placement]")?.value === "right" ? "right" : "left",
+      cameras: selected("[data-menu-camera]", existing?.cameras),
+      lights: selected("[data-menu-light]", existing?.lights),
+      temperatures: selected("[data-menu-temperature]", existing?.temperatures),
+      action: card.querySelector("[data-menu-action]")?.value || "view",
+      destination: card.querySelector("[data-menu-destination]")?.value === "__custom__" ? card.querySelector("[data-menu-custom-destination]")?.value.trim() || "" : card.querySelector("[data-menu-destination]")?.value || "",
+      source: "menu",
+      lovelace_card_ids: selected("[data-menu-lovelace-card]", existing?.lovelace_card_ids),
+      lovelace_card_layouts: existing?.lovelace_card_layouts || {},
+      // The active Preview controls are the live source of truth. The menu
+      // form retains a legacy copy for compatibility, but it can be stale
+      // after a camera/light checkbox causes the editor to rebuild. Reading
+      // the preview first prevents adding a new item from silently changing
+      // Scrollable back to Fit (or restoring old columns/rows).
+      content_overflow: (root?.querySelector(`[data-preview-settings="${existing?.id || ""}"] [data-preview-content-overflow]`) || card.querySelector("[data-menu-content-overflow]"))?.value === "scroll" ? "scroll" : "fit",
+      columns: Math.max(0, Math.min(10, Number((root?.querySelector(`[data-preview-settings="${existing?.id || ""}"] [data-preview-columns]`) || card.querySelector("[data-menu-columns]"))?.value || existing?.columns || 0))) || void 0,
+      rows: Math.max(0, Math.min(MAX_CONTENT_GRID_ROWS, Number((root?.querySelector(`[data-preview-settings="${existing?.id || ""}"] [data-preview-rows]`) || card.querySelector("[data-menu-rows]"))?.value || existing?.rows || 0))) || void 0,
+      layout_mode: (() => {
+        const input = root?.querySelector(`[data-preview-settings="${existing?.id || ""}"] [data-preview-layout-mode]`);
+        return input ? input.value === "manual" ? "manual" : "auto" : menuTileLayoutMode(existing);
+      })(),
+      item_layouts: existing?.item_layouts || {},
+      canvas_order: existing?.canvas_order || [],
+      canvas_layouts: existing?.canvas_layouts || {}
+    };
+  });
+  const orderInputs = Array.from(root.querySelectorAll("[data-order]"));
+  const cameraOrder = orderInputs.length ? orderInputs.sort((a, b) => Number(a.value) - Number(b.value)).map((select) => select.dataset.order || "") : [...config.camera_order || []];
+  const cameraOverlays = { ...config.camera_overlays || {} };
+  root.querySelectorAll("[data-overlay-show]").forEach((input) => {
+    const entity = input.dataset.overlayShow || "";
+    cameraOverlays[entity] = {
+      show: input.checked,
+      horizontal: root.querySelector(`[data-overlay-h="${entity}"]`)?.value || "left",
+      vertical: root.querySelector(`[data-overlay-v="${entity}"]`)?.value || "bottom",
+      fit: root.querySelector(`[data-camera-fit="${entity}"]`)?.value || "adaptive"
+    };
+  });
+  const cameraSpans = { ...config.camera_spans || {} };
+  root.querySelectorAll("[data-span]").forEach((select) => {
+    cameraSpans[select.dataset.span || ""] = Number(select.value);
+  });
+  const cameraHeights = { ...config.camera_heights || {} };
+  root.querySelectorAll("[data-camera-height]").forEach((select) => {
+    cameraHeights[select.dataset.cameraHeight || ""] = Number(select.value);
+  });
+  const cameraRefreshIntervals = { ...config.camera_refresh_intervals || {} };
+  root.querySelectorAll("[data-camera-refresh]").forEach((select) => {
+    const entity = select.dataset.cameraRefresh || "";
+    if (Number(select.value) > 0) cameraRefreshIntervals[entity] = Number(select.value);
+    else delete cameraRefreshIntervals[entity];
+  });
+  const detectionTypes = Array.from(root.querySelectorAll("[data-detection-type]")).map((card, index) => ({
+    id: card.dataset.detectionType || `detection-${index + 1}`,
+    label: card.querySelector("[data-detection-label]")?.value.trim() || `Detection ${index + 1}`,
+    match: card.querySelector("[data-detection-match]")?.value.trim() || "",
+    animation: card.querySelector("[data-detection-animation]")?.value || "soft-pulse",
+    color: card.querySelector("[data-detection-color]")?.value || "#ffc107",
+    show_badge: card.querySelector("[data-detection-badge]")?.checked === true,
+    badge_text: card.querySelector("[data-detection-badge-text]")?.value.trim() || ""
+  }));
+  const cameraDetections = {};
+  root.querySelectorAll("[data-camera-detection]").forEach((select) => {
+    if (!select.value) return;
+    const [camera, typeId] = String(select.dataset.cameraDetection || "").split("::");
+    if (!camera || !typeId) return;
+    (cameraDetections[camera] || (cameraDetections[camera] = [])).push({ id: typeId, type_id: typeId, entity: select.value });
+  });
+  const actionLibrary = Array.from(root.querySelectorAll("[data-action-library-item]"), (card) => ({
+    id: card.dataset.actionLibraryItem || "",
+    label: card.querySelector("[data-action-label]")?.value.trim() || "",
+    service: card.querySelector("[data-action-service]")?.value.trim() || "",
+    target_entity: card.querySelector("[data-action-target]")?.value.trim() || "",
+    icon: card.querySelector("[data-action-icon]")?.value.trim() || "",
+    enabled: card.querySelector("[data-action-enabled]")?.checked !== false
+  })).filter((action) => action.id && action.label && action.service);
+  const cameraActions = { ...config.camera_actions || {} };
+  root.querySelectorAll("[data-camera-actions]").forEach((row) => {
+    const camera = row.dataset.cameraActions || "";
+    if (camera) cameraActions[camera] = Array.from(row.querySelectorAll("[data-camera-action-select]"), (select) => select.value).filter(Boolean);
+  });
+  const menuToggles = Array.from(root.querySelectorAll("[data-toggle-card]")).map((card, index) => {
+    const existing = normaliseMenuToggles(config.menu_toggles).find((toggle) => toggle.id === card.dataset.toggleCard);
+    return {
+      id: card.dataset.toggleCard || `toggle-${index + 1}`,
+      label: card.querySelector("[data-toggle-label]")?.value.trim() || `Toggle ${index + 1}`,
+      on_label: card.querySelector("[data-toggle-on-label]")?.value.trim() || "",
+      off_label: card.querySelector("[data-toggle-off-label]")?.value.trim() || "",
+      icon: card.querySelector("[data-toggle-icon]")?.value.trim() || "",
+      icon_entity: card.querySelector("[data-toggle-icon-entity]")?.value.trim() || "",
+      icon_placement: card.querySelector("[data-toggle-icon-placement]")?.value === "center" ? "center" : card.querySelector("[data-toggle-icon-placement]")?.value === "right" ? "right" : "left",
+      state_entity: card.querySelector("[data-toggle-state]")?.value || "",
+      placement: existing?.placement || "left",
+      order: existing?.order || index + 1,
+      active_color: card.querySelector("[data-toggle-color]")?.value.trim() || "#13cde5",
+      type: card.querySelector("[data-toggle-type]")?.value === "automation" ? "automation" : "script",
+      on_target: card.querySelector("[data-toggle-on-target]")?.value || "",
+      off_target: card.querySelector("[data-toggle-off-target]")?.value || "",
+      subtitle: card.querySelector("[data-toggle-subtitle]")?.value.trim() || "",
+      confirm: card.querySelector("[data-toggle-confirm]")?.checked === true,
+      off_long_press: card.querySelector("[data-toggle-long-press]")?.checked === true,
+      hide_unavailable: card.querySelector("[data-toggle-hide-unavailable]")?.checked === true,
+      on_service: card.querySelector("[data-toggle-on-service]")?.value.trim() || "",
+      on_service_data: card.querySelector("[data-toggle-on-data]")?.value.trim() || "",
+      off_service: card.querySelector("[data-toggle-off-service]")?.value.trim() || "",
+      off_service_data: card.querySelector("[data-toggle-off-data]")?.value.trim() || "",
+      sync_state: card.querySelector("[data-toggle-sync]")?.checked !== false
+    };
+  });
+  const menuStatuses = Array.from(root.querySelectorAll("[data-status-card]")).map((card, index) => ({
+    id: card.dataset.statusCard || `status-${index + 1}`,
+    label: card.querySelector("[data-status-label]")?.value.trim() || "",
+    icon: card.querySelector("[data-status-icon]")?.value.trim() || "",
+    icon_entity: card.querySelector("[data-status-icon-entity]")?.value.trim() || "",
+    type: card.querySelector("[data-status-call-device]") ? "call" : card.dataset.statusKind === "time" ? "time" : card.dataset.statusKind === "call" ? "call" : "entity",
+    sensor_kind: card.dataset.statusKind === "temperature" ? "temperature" : card.dataset.statusKind === "sensor" ? "sensor" : void 0,
+    time_format: card.querySelector("[data-status-time-format]")?.value === "24" ? "24" : "12",
+    entity: card.querySelector("[data-status-entity]")?.value || "",
+    action: card.querySelector("[data-status-action]")?.value === "navigate" ? "navigate" : card.querySelector("[data-status-action]")?.value === "service" ? "service" : "none",
+    destination: card.querySelector("[data-status-destination]")?.value.trim() || "",
+    service: card.querySelector("[data-status-service]")?.value.trim() || "",
+    call_device: card.querySelector("[data-status-call-device]")?.value || "",
+    call_type: card.querySelector("[data-status-call-type]")?.value === "video" ? "video" : "voice"
+  }));
+  return {
+    ...config,
+    menus,
+    menu_toggles: normaliseMenuToggles(menuToggles),
+    menu_statuses: menuStatuses,
+    camera_order: cameraOrder,
+    camera_layout_mode: config.camera_layout_mode || "auto",
+    camera_positions: { ...config.camera_positions || {} },
+    camera_overlays: cameraOverlays,
+    camera_spans: cameraSpans,
+    camera_heights: cameraHeights,
+    camera_refresh_interval: Math.max(100, Number(root.querySelector("#camera-refresh-default")?.value || config.camera_refresh_interval || 3e3)),
+    camera_refresh_intervals: cameraRefreshIntervals,
+    detection_types: detectionTypes,
+    camera_detections: cameraDetections,
+    action_library: actionLibrary,
+    camera_actions: cameraActions,
+    echo_target: root.querySelector("#echo-target")?.value || "",
+    echo_mode: "Streamed",
+    echo_dashboard_when_idle: root.querySelector("#echo-idle")?.checked || false,
+    kiosk_mode: kioskModeSetting(root.querySelector("#kiosk-mode")?.value, config.echo_managed ? "enabled" : "inherit")
+  };
+}
+function readMenuProfiles(root, shadowRoot, config, menuProfiles) {
+  return Array.from(root.querySelectorAll("[data-menu-card]")).map((card, index) => {
+    const id = card.dataset.menuCard || `menu-${index + 1}`;
+    const existing = config.menus?.find((menu) => menu.id === id) || menuProfiles.find((menu) => menu.id === id);
+    const readSelection = (selector, previous = []) => {
+      const visible = Array.from(card.querySelectorAll(selector));
+      const visibleIds = new Set(visible.map((input) => input.value));
+      return [
+        ...previous.filter((entity) => !visibleIds.has(entity)),
+        ...visible.filter((input) => input.checked).map((input) => input.value)
+      ];
+    };
+    const readLightSelection = () => {
+      const selected = readSelection("[data-menu-light]", existing?.lights);
+      const order = new Map(Array.from(card.querySelectorAll("[data-light-order]"), (select) => [select.dataset.lightId || "", Number(select.value) || 999]));
+      return selected.sort((a, b) => (order.get(a) || 999) - (order.get(b) || 999));
+    };
+    return {
+      id,
+      label: card.querySelector("[data-menu-label]")?.value.trim() || `Menu ${index + 1}`,
+      icon: card.querySelector("[data-menu-icon]")?.value.trim() || "",
+      icon_placement: card.querySelector("[data-menu-icon-placement]")?.value === "center" ? "center" : card.querySelector("[data-menu-icon-placement]")?.value === "right" ? "right" : "left",
+      cameras: readSelection("[data-menu-camera]", existing?.cameras),
+      lights: readLightSelection(),
+      temperatures: readSelection("[data-menu-temperature]", existing?.temperatures),
+      action: card.querySelector("[data-menu-action]")?.value || "view",
+      destination: card.querySelector("[data-menu-destination]")?.value === "__custom__" ? card.querySelector("[data-menu-custom-destination]")?.value.trim() || "" : card.querySelector("[data-menu-destination]")?.value || "",
+      source: "menu",
+      lovelace_card_ids: readSelection("[data-menu-lovelace-card]", existing?.lovelace_card_ids),
+      lovelace_card_layouts: existing?.lovelace_card_layouts || {},
+      item_layouts: existing?.item_layouts,
+      canvas_order: existing?.canvas_order,
+      canvas_layouts: existing?.canvas_layouts,
+      // Checkbox changes rebuild the editor locally. Preserve the active
+      // Preview layout settings instead of dropping them and falling back
+      // to Fit/Automatic when a new camera or light is selected.
+      content_overflow: shadowRoot?.querySelector(`[data-preview-settings="${id}"] [data-preview-content-overflow]`)?.value === "fit" ? "fit" : shadowRoot?.querySelector(`[data-preview-settings="${id}"] [data-preview-content-overflow]`)?.value === "scroll" || existing?.content_overflow === "scroll" ? "scroll" : "fit",
+      columns: Math.max(0, Math.min(10, Number(shadowRoot?.querySelector(`[data-preview-settings="${id}"] [data-preview-columns]`)?.value || existing?.columns || 0))) || void 0,
+      rows: Math.max(0, Math.min(MAX_CONTENT_GRID_ROWS, Number(shadowRoot?.querySelector(`[data-preview-settings="${id}"] [data-preview-rows]`)?.value || existing?.rows || 0))) || void 0,
+      layout_mode: (() => {
+        const input = shadowRoot?.querySelector(`[data-preview-settings="${id}"] [data-preview-layout-mode]`);
+        return input ? input.value === "manual" ? "manual" : "auto" : menuTileLayoutMode(existing);
+      })()
+    };
+  });
+}
+
 // src/editor/styles/foundation.ts
 var foundationCss = `
       :host{--primary-color:#13cde5!important;--builder-accent:#0876d1;--builder-cyan:#13cde5;--builder-navy:#062653;--builder-soft:#e8faff}
@@ -2894,167 +3104,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     if (!preserveEditor) this.render();
   }
   getCurrentConfig() {
-    const root = this.shadowRoot;
-    if (!root) return this.config;
-    const menus = Array.from(root.querySelectorAll("[data-menu-card]")).map((card, index) => {
-      const id = card.dataset.menuCard || `menu-${index + 1}`;
-      const existing = (this.config.menus || []).find((menu) => menu.id === id);
-      const selected = (selector, previous = []) => {
-        const inputs = Array.from(card.querySelectorAll(selector));
-        const visibleIds = new Set(inputs.map((input) => input.value));
-        return [...previous.filter((entity) => !visibleIds.has(entity)), ...inputs.filter((input) => input.checked).map((input) => input.value)];
-      };
-      return {
-        id,
-        label: card.querySelector("[data-menu-label]")?.value.trim() || `Menu ${index + 1}`,
-        icon: card.querySelector("[data-menu-icon]")?.value.trim() || "",
-        icon_entity: card.querySelector("[data-menu-icon-entity]")?.value.trim() || "",
-        icon_placement: card.querySelector("[data-menu-icon-placement]")?.value === "center" ? "center" : card.querySelector("[data-menu-icon-placement]")?.value === "right" ? "right" : "left",
-        cameras: selected("[data-menu-camera]", existing?.cameras),
-        lights: selected("[data-menu-light]", existing?.lights),
-        temperatures: selected("[data-menu-temperature]", existing?.temperatures),
-        action: card.querySelector("[data-menu-action]")?.value || "view",
-        destination: card.querySelector("[data-menu-destination]")?.value === "__custom__" ? card.querySelector("[data-menu-custom-destination]")?.value.trim() || "" : card.querySelector("[data-menu-destination]")?.value || "",
-        source: "menu",
-        lovelace_card_ids: selected("[data-menu-lovelace-card]", existing?.lovelace_card_ids),
-        lovelace_card_layouts: existing?.lovelace_card_layouts || {},
-        // The active Preview controls are the live source of truth. The menu
-        // form retains a legacy copy for compatibility, but it can be stale
-        // after a camera/light checkbox causes the editor to rebuild. Reading
-        // the preview first prevents adding a new item from silently changing
-        // Scrollable back to Fit (or restoring old columns/rows).
-        content_overflow: (this.shadowRoot?.querySelector(`[data-preview-settings="${existing?.id || ""}"] [data-preview-content-overflow]`) || card.querySelector("[data-menu-content-overflow]"))?.value === "scroll" ? "scroll" : "fit",
-        columns: Math.max(0, Math.min(10, Number((this.shadowRoot?.querySelector(`[data-preview-settings="${existing?.id || ""}"] [data-preview-columns]`) || card.querySelector("[data-menu-columns]"))?.value || existing?.columns || 0))) || void 0,
-        rows: Math.max(0, Math.min(MAX_CONTENT_GRID_ROWS, Number((this.shadowRoot?.querySelector(`[data-preview-settings="${existing?.id || ""}"] [data-preview-rows]`) || card.querySelector("[data-menu-rows]"))?.value || existing?.rows || 0))) || void 0,
-        layout_mode: (() => {
-          const input = this.shadowRoot?.querySelector(`[data-preview-settings="${existing?.id || ""}"] [data-preview-layout-mode]`);
-          return input ? input.value === "manual" ? "manual" : "auto" : menuTileLayoutMode(existing);
-        })(),
-        item_layouts: existing?.item_layouts || {},
-        canvas_order: existing?.canvas_order || [],
-        canvas_layouts: existing?.canvas_layouts || {}
-      };
-    });
-    const orderInputs = Array.from(root.querySelectorAll("[data-order]"));
-    const cameraOrder = orderInputs.length ? orderInputs.sort((a, b) => Number(a.value) - Number(b.value)).map((select) => select.dataset.order || "") : [...this.config.camera_order || []];
-    const cameraOverlays = { ...this.config.camera_overlays || {} };
-    root.querySelectorAll("[data-overlay-show]").forEach((input) => {
-      const entity = input.dataset.overlayShow || "";
-      cameraOverlays[entity] = {
-        show: input.checked,
-        horizontal: root.querySelector(`[data-overlay-h="${entity}"]`)?.value || "left",
-        vertical: root.querySelector(`[data-overlay-v="${entity}"]`)?.value || "bottom",
-        fit: root.querySelector(`[data-camera-fit="${entity}"]`)?.value || "adaptive"
-      };
-    });
-    const cameraSpans = { ...this.config.camera_spans || {} };
-    root.querySelectorAll("[data-span]").forEach((select) => {
-      cameraSpans[select.dataset.span || ""] = Number(select.value);
-    });
-    const cameraHeights = { ...this.config.camera_heights || {} };
-    root.querySelectorAll("[data-camera-height]").forEach((select) => {
-      cameraHeights[select.dataset.cameraHeight || ""] = Number(select.value);
-    });
-    const cameraRefreshIntervals = { ...this.config.camera_refresh_intervals || {} };
-    root.querySelectorAll("[data-camera-refresh]").forEach((select) => {
-      const entity = select.dataset.cameraRefresh || "";
-      if (Number(select.value) > 0) cameraRefreshIntervals[entity] = Number(select.value);
-      else delete cameraRefreshIntervals[entity];
-    });
-    const detectionTypes = Array.from(root.querySelectorAll("[data-detection-type]")).map((card, index) => ({
-      id: card.dataset.detectionType || `detection-${index + 1}`,
-      label: card.querySelector("[data-detection-label]")?.value.trim() || `Detection ${index + 1}`,
-      match: card.querySelector("[data-detection-match]")?.value.trim() || "",
-      animation: card.querySelector("[data-detection-animation]")?.value || "soft-pulse",
-      color: card.querySelector("[data-detection-color]")?.value || "#ffc107",
-      show_badge: card.querySelector("[data-detection-badge]")?.checked === true,
-      badge_text: card.querySelector("[data-detection-badge-text]")?.value.trim() || ""
-    }));
-    const cameraDetections = {};
-    root.querySelectorAll("[data-camera-detection]").forEach((select) => {
-      if (!select.value) return;
-      const [camera, typeId] = String(select.dataset.cameraDetection || "").split("::");
-      if (!camera || !typeId) return;
-      (cameraDetections[camera] || (cameraDetections[camera] = [])).push({ id: typeId, type_id: typeId, entity: select.value });
-    });
-    const actionLibrary = Array.from(root.querySelectorAll("[data-action-library-item]"), (card) => ({
-      id: card.dataset.actionLibraryItem || "",
-      label: card.querySelector("[data-action-label]")?.value.trim() || "",
-      service: card.querySelector("[data-action-service]")?.value.trim() || "",
-      target_entity: card.querySelector("[data-action-target]")?.value.trim() || "",
-      icon: card.querySelector("[data-action-icon]")?.value.trim() || "",
-      enabled: card.querySelector("[data-action-enabled]")?.checked !== false
-    })).filter((action) => action.id && action.label && action.service);
-    const cameraActions = { ...this.config.camera_actions || {} };
-    root.querySelectorAll("[data-camera-actions]").forEach((row) => {
-      const camera = row.dataset.cameraActions || "";
-      if (camera) cameraActions[camera] = Array.from(row.querySelectorAll("[data-camera-action-select]"), (select) => select.value).filter(Boolean);
-    });
-    const menuToggles = Array.from(root.querySelectorAll("[data-toggle-card]")).map((card, index) => {
-      const existing = normaliseMenuToggles(this.config.menu_toggles).find((toggle) => toggle.id === card.dataset.toggleCard);
-      return {
-        id: card.dataset.toggleCard || `toggle-${index + 1}`,
-        label: card.querySelector("[data-toggle-label]")?.value.trim() || `Toggle ${index + 1}`,
-        on_label: card.querySelector("[data-toggle-on-label]")?.value.trim() || "",
-        off_label: card.querySelector("[data-toggle-off-label]")?.value.trim() || "",
-        icon: card.querySelector("[data-toggle-icon]")?.value.trim() || "",
-        icon_entity: card.querySelector("[data-toggle-icon-entity]")?.value.trim() || "",
-        icon_placement: card.querySelector("[data-toggle-icon-placement]")?.value === "center" ? "center" : card.querySelector("[data-toggle-icon-placement]")?.value === "right" ? "right" : "left",
-        state_entity: card.querySelector("[data-toggle-state]")?.value || "",
-        placement: existing?.placement || "left",
-        order: existing?.order || index + 1,
-        active_color: card.querySelector("[data-toggle-color]")?.value.trim() || "#13cde5",
-        type: card.querySelector("[data-toggle-type]")?.value === "automation" ? "automation" : "script",
-        on_target: card.querySelector("[data-toggle-on-target]")?.value || "",
-        off_target: card.querySelector("[data-toggle-off-target]")?.value || "",
-        subtitle: card.querySelector("[data-toggle-subtitle]")?.value.trim() || "",
-        confirm: card.querySelector("[data-toggle-confirm]")?.checked === true,
-        off_long_press: card.querySelector("[data-toggle-long-press]")?.checked === true,
-        hide_unavailable: card.querySelector("[data-toggle-hide-unavailable]")?.checked === true,
-        on_service: card.querySelector("[data-toggle-on-service]")?.value.trim() || "",
-        on_service_data: card.querySelector("[data-toggle-on-data]")?.value.trim() || "",
-        off_service: card.querySelector("[data-toggle-off-service]")?.value.trim() || "",
-        off_service_data: card.querySelector("[data-toggle-off-data]")?.value.trim() || "",
-        sync_state: card.querySelector("[data-toggle-sync]")?.checked !== false
-      };
-    });
-    const menuStatuses = Array.from(root.querySelectorAll("[data-status-card]")).map((card, index) => ({
-      id: card.dataset.statusCard || `status-${index + 1}`,
-      label: card.querySelector("[data-status-label]")?.value.trim() || "",
-      icon: card.querySelector("[data-status-icon]")?.value.trim() || "",
-      icon_entity: card.querySelector("[data-status-icon-entity]")?.value.trim() || "",
-      type: card.querySelector("[data-status-call-device]") ? "call" : card.dataset.statusKind === "time" ? "time" : card.dataset.statusKind === "call" ? "call" : "entity",
-      sensor_kind: card.dataset.statusKind === "temperature" ? "temperature" : card.dataset.statusKind === "sensor" ? "sensor" : void 0,
-      time_format: card.querySelector("[data-status-time-format]")?.value === "24" ? "24" : "12",
-      entity: card.querySelector("[data-status-entity]")?.value || "",
-      action: card.querySelector("[data-status-action]")?.value === "navigate" ? "navigate" : card.querySelector("[data-status-action]")?.value === "service" ? "service" : "none",
-      destination: card.querySelector("[data-status-destination]")?.value.trim() || "",
-      service: card.querySelector("[data-status-service]")?.value.trim() || "",
-      call_device: card.querySelector("[data-status-call-device]")?.value || "",
-      call_type: card.querySelector("[data-status-call-type]")?.value === "video" ? "video" : "voice"
-    }));
-    return {
-      ...this.config,
-      menus,
-      menu_toggles: normaliseMenuToggles(menuToggles),
-      menu_statuses: menuStatuses,
-      camera_order: cameraOrder,
-      camera_layout_mode: this.config.camera_layout_mode || "auto",
-      camera_positions: { ...this.config.camera_positions || {} },
-      camera_overlays: cameraOverlays,
-      camera_spans: cameraSpans,
-      camera_heights: cameraHeights,
-      camera_refresh_interval: Math.max(100, Number(root.querySelector("#camera-refresh-default")?.value || this.config.camera_refresh_interval || 3e3)),
-      camera_refresh_intervals: cameraRefreshIntervals,
-      detection_types: detectionTypes,
-      camera_detections: cameraDetections,
-      action_library: actionLibrary,
-      camera_actions: cameraActions,
-      echo_target: root.querySelector("#echo-target")?.value || "",
-      echo_mode: "Streamed",
-      echo_dashboard_when_idle: root.querySelector("#echo-idle")?.checked || false,
-      kiosk_mode: kioskModeSetting(root.querySelector("#kiosk-mode")?.value, this.config.echo_managed ? "enabled" : "inherit")
-    };
+    return readCurrentConfig(this.shadowRoot, this.config);
   }
   getConfigForSave() {
     const config = this.getCurrentConfig();
@@ -4616,50 +4666,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         button.disabled = false;
       }
     });
-    const readMenuProfiles = () => Array.from(root.querySelectorAll("[data-menu-card]")).map((card, index) => {
-      const id = card.dataset.menuCard || `menu-${index + 1}`;
-      const existing = this.config.menus?.find((menu) => menu.id === id) || menuProfiles.find((menu) => menu.id === id);
-      const readSelection = (selector, previous = []) => {
-        const visible = Array.from(card.querySelectorAll(selector));
-        const visibleIds = new Set(visible.map((input) => input.value));
-        return [
-          ...previous.filter((entity) => !visibleIds.has(entity)),
-          ...visible.filter((input) => input.checked).map((input) => input.value)
-        ];
-      };
-      const readLightSelection = () => {
-        const selected = readSelection("[data-menu-light]", existing?.lights);
-        const order = new Map(Array.from(card.querySelectorAll("[data-light-order]"), (select) => [select.dataset.lightId || "", Number(select.value) || 999]));
-        return selected.sort((a, b) => (order.get(a) || 999) - (order.get(b) || 999));
-      };
-      return {
-        id,
-        label: card.querySelector("[data-menu-label]")?.value.trim() || `Menu ${index + 1}`,
-        icon: card.querySelector("[data-menu-icon]")?.value.trim() || "",
-        icon_placement: card.querySelector("[data-menu-icon-placement]")?.value === "center" ? "center" : card.querySelector("[data-menu-icon-placement]")?.value === "right" ? "right" : "left",
-        cameras: readSelection("[data-menu-camera]", existing?.cameras),
-        lights: readLightSelection(),
-        temperatures: readSelection("[data-menu-temperature]", existing?.temperatures),
-        action: card.querySelector("[data-menu-action]")?.value || "view",
-        destination: card.querySelector("[data-menu-destination]")?.value === "__custom__" ? card.querySelector("[data-menu-custom-destination]")?.value.trim() || "" : card.querySelector("[data-menu-destination]")?.value || "",
-        source: "menu",
-        lovelace_card_ids: readSelection("[data-menu-lovelace-card]", existing?.lovelace_card_ids),
-        lovelace_card_layouts: existing?.lovelace_card_layouts || {},
-        item_layouts: existing?.item_layouts,
-        canvas_order: existing?.canvas_order,
-        canvas_layouts: existing?.canvas_layouts,
-        // Checkbox changes rebuild the editor locally. Preserve the active
-        // Preview layout settings instead of dropping them and falling back
-        // to Fit/Automatic when a new camera or light is selected.
-        content_overflow: this.shadowRoot?.querySelector(`[data-preview-settings="${id}"] [data-preview-content-overflow]`)?.value === "fit" ? "fit" : this.shadowRoot?.querySelector(`[data-preview-settings="${id}"] [data-preview-content-overflow]`)?.value === "scroll" || existing?.content_overflow === "scroll" ? "scroll" : "fit",
-        columns: Math.max(0, Math.min(10, Number(this.shadowRoot?.querySelector(`[data-preview-settings="${id}"] [data-preview-columns]`)?.value || existing?.columns || 0))) || void 0,
-        rows: Math.max(0, Math.min(MAX_CONTENT_GRID_ROWS, Number(this.shadowRoot?.querySelector(`[data-preview-settings="${id}"] [data-preview-rows]`)?.value || existing?.rows || 0))) || void 0,
-        layout_mode: (() => {
-          const input = this.shadowRoot?.querySelector(`[data-preview-settings="${id}"] [data-preview-layout-mode]`);
-          return input ? input.value === "manual" ? "manual" : "auto" : menuTileLayoutMode(existing);
-        })()
-      };
-    });
+    const readMenuProfiles2 = () => readMenuProfiles(root, this.shadowRoot, this.config, menuProfiles);
     const rememberOpenPickers = () => {
       root.querySelectorAll("[data-menu-card]").forEach((card) => {
         const id = card.dataset.menuCard || "";
@@ -4848,13 +4855,13 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     const bindPreviewDevicePreset = (scope) => scope.querySelectorAll("[data-preview-device-preset]").forEach((input) => input.addEventListener("change", () => refreshPreviewDevicePreset(input)));
     bindPreviewDevicePreset(root);
     root.querySelectorAll("[data-menu-default]").forEach((input) => input.addEventListener("change", () => {
-      const menus = readMenuProfiles();
+      const menus = readMenuProfiles2();
       const menuId = input.closest("[data-menu-card]")?.dataset.menuCard || "";
       const default_menu_id = input.checked ? menuId : menus[0]?.id || "";
       this.emit({ menus, default_menu_id }, true);
     }));
     root.querySelectorAll("[data-menu-order]").forEach((input) => input.addEventListener("change", () => {
-      const menus = readMenuProfiles();
+      const menus = readMenuProfiles2();
       const menuId = input.closest("[data-menu-card]")?.dataset.menuCard || "";
       const from = menus.findIndex((menu) => menu.id === menuId);
       const to = Math.max(0, Math.min(menus.length - 1, Number(input.value) - 1));
@@ -4967,10 +4974,10 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       if (current) current.columns = Math.max(0, Math.min(10, Number(input.value) || 0)) || void 0;
     }, true));
     const updateMenus = (rerender = false, persist = true) => {
-      if (persist) this.emit({ menus: readMenuProfiles() }, rerender);
+      if (persist) this.emit({ menus: readMenuProfiles2() }, rerender);
       if (!rerender) {
         root.querySelectorAll("[data-menu-card]").forEach((card, index) => {
-          const menu = readMenuProfiles()[index];
+          const menu = readMenuProfiles2()[index];
           if (!menu) return;
           const counts = {
             cameras: ["[data-menu-camera]", "Cameras", menu.cameras?.length || 0],
@@ -5079,7 +5086,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       options.querySelectorAll("[data-toggle-icon-choice]").forEach(bindToggleIconChoice);
     }));
     root.querySelectorAll("[data-menu-action]").forEach((select) => select.addEventListener("change", () => {
-      const menus = readMenuProfiles();
+      const menus = readMenuProfiles2();
       const menu = menus.find((item) => item.id === select.closest("[data-menu-card]")?.dataset.menuCard);
       this.emit({ menus }, true);
     }));
@@ -5087,7 +5094,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       const card = input.closest("[data-menu-card]");
       const picker = input.closest("details[data-menu-picker]");
       picker?.querySelector(".tile-add-warning")?.remove();
-      const current = readMenuProfiles();
+      const current = readMenuProfiles2();
       const menu = current.find((item) => item.id === card?.dataset.menuCard);
       if (!menu) return;
       const kind = input.hasAttribute("data-menu-camera") ? "camera" : input.hasAttribute("data-menu-light") ? "light" : input.hasAttribute("data-menu-temperature") ? "sensor" : "card";
@@ -5138,7 +5145,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       const menuCard = select.closest("[data-menu-card]");
       const menuId = menuCard?.dataset.menuCard || "";
       const cardId = select.dataset.cardOrder || select.dataset.cardWidth || select.dataset.cardHeight || "";
-      const current = readMenuProfiles();
+      const current = readMenuProfiles2();
       const menu = current.find((item) => item.id === menuId);
       if (!menu || !cardId) return;
       const ids = menu.lovelace_card_ids || [];
@@ -5162,7 +5169,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       const menuId = card.closest("[data-menu-card]")?.dataset.menuCard || "";
       const cardId = card.dataset.layoutCard || card.dataset.layoutDrag || "";
       if (!menuId || !cardId) return;
-      const current = readMenuProfiles();
+      const current = readMenuProfiles2();
       const menu = current.find((item) => item.id === menuId);
       if (!menu) return;
       const ids = menu.lovelace_card_ids || [];
@@ -5195,7 +5202,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         const targetId = target.dataset.layoutDrag || "";
         if (!draggedId || !targetId || draggedId === targetId) return;
         const menuId = target.closest("[data-menu-card]")?.dataset.menuCard || "";
-        const current = readMenuProfiles();
+        const current = readMenuProfiles2();
         const menu = current.find((entry) => entry.id === menuId);
         if (!menu) return;
         const ids = menu.lovelace_card_ids || [];
@@ -5269,7 +5276,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         const targetId = item.dataset.layoutDrag || "";
         if (!draggedId || !targetId || draggedId === targetId) return;
         const menuId = item.closest("[data-menu-card]")?.dataset.menuCard || "";
-        const current = readMenuProfiles();
+        const current = readMenuProfiles2();
         const menu = current.find((entry) => entry.id === menuId);
         if (!menu) return;
         const ids = menu.lovelace_card_ids || [];
@@ -5287,14 +5294,14 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       });
     });
     root.querySelectorAll("[data-menu-destination]").forEach((select) => select.addEventListener("change", () => {
-      this.emit({ menus: readMenuProfiles() }, true);
+      this.emit({ menus: readMenuProfiles2() }, true);
     }));
     root.querySelectorAll("[data-light-order]").forEach((select) => select.addEventListener("change", () => {
       const card = select.closest("[data-menu-card]");
       const menuId = card?.dataset.menuCard || "";
       const lightId = select.dataset.lightId || "";
       if (!menuId || !lightId) return;
-      const menus = readMenuProfiles();
+      const menus = readMenuProfiles2();
       const menu = menus.find((entry) => entry.id === menuId);
       if (!menu) return;
       menu.lights = moveCardToPosition([...menu.lights || []], lightId, Number(select.value) - 1);
@@ -5370,7 +5377,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     });
     root.querySelectorAll("[data-remove-menu]").forEach((button) => button.addEventListener("click", () => {
       const removedId = button.closest("[data-menu-card]")?.dataset.menuCard;
-      const next = readMenuProfiles().filter((menu) => menu.id !== removedId);
+      const next = readMenuProfiles2().filter((menu) => menu.id !== removedId);
       if (next.length) {
         this.selectedMenuId = next[0].id;
         const default_menu_id = this.config.default_menu_id === removedId ? next[0].id : this.config.default_menu_id || next[0].id;
@@ -5378,7 +5385,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       }
     }));
     root.querySelector("#add-menu")?.addEventListener("click", () => {
-      const next = readMenuProfiles();
+      const next = readMenuProfiles2();
       let index = next.length + 1;
       while (next.some((menu) => menu.id === `menu-${index}`)) index += 1;
       next.push({ id: `menu-${index}`, label: `Menu ${index}`, icon: "mdi:view-dashboard", cameras: [], lights: [], temperatures: [], action: "view", destination: "" });
