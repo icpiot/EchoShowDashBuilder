@@ -121,3 +121,38 @@ test("profile and draft projections retain different kiosk, refresh and DashCast
   assert.equal(dashSettings({ kiosk_mode: true }).kiosk_mode, "enabled");
   assert.deepEqual(input, original);
 });
+
+globalThis.window = Object.assign(new EventTarget(), { location: { origin: "https://fixture.invalid" } });
+const { localPath, stateIcon, setMenuVisibility } = await load("runtime/menu-state");
+
+test("local links retain query and fragment, reject other origins, slashes and controls", () => {
+  assert.equal(localPath(" /board/a/../view?q=1#room "), "/board/view?q=1#room");
+  for (const url of [null, "", "relative", "https://fixture.invalid/", "//other.invalid",
+    "/\\other.invalid", "/a\u0000b", "/a\nb", "javascript:void(0)"]) {
+    assert.equal(localPath(url), undefined);
+  }
+});
+
+test("an explicit MDI icon precedes the weather state and fallback", () => {
+  const hass = { states: { weather: { state: "Sunny", attributes: { icon: "mdi:star" } } } };
+  assert.equal(stateIcon("plain", "weather", hass), "mdi:star");
+  hass.states.weather.attributes.icon = "other:star";
+  assert.equal(stateIcon("plain", "weather", hass), "mdi:weather-sunny");
+  assert.equal(stateIcon("plain", "missing", hass), "plain");
+});
+
+test("menu visibility follows selection and replaces the previous event handler", () => {
+  const displays = [];
+  const el = { style: { set display(value) { displays.push(value); } } };
+  window.__echoShowActiveMenu = "b";
+  const select = id => window.dispatchEvent(Object.assign(new Event("echo-show-menu-change"), { detail: { id } }));
+  setMenuVisibility(el, {});
+  setMenuVisibility(el, { menu_id: "a" });
+  setMenuVisibility(el, { menu_id: "b" });
+  select("a");
+  select("b");
+  select("");
+  assert.deepEqual(displays, ["none", "", "none", "", ""]);
+  window.removeEventListener("echo-show-menu-change", el.__echoMenuListener);
+  delete window.__echoShowActiveMenu;
+});
