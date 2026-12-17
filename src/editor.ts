@@ -10,7 +10,8 @@ import type {
   EchoSavedDashboardProfile,
   EchoCameraAction,
 } from "./model/dashboard";
-import { cardFingerprint, reconcileCardLibrary, type EchoCardLibraryEntry, type HolderCard } from "./card-library";
+import type { EchoCardLibraryEntry } from "./card-library";
+import { bindHolderActions, resolveLovelaceCards } from "./editor/card-holder";
 import { cameraWallLayout } from "./camera-wall-layout";
 import { MAX_CONTENT_GRID_ROWS, tileRowSpan } from "./grid-size";
 import { MENU_BAR_MAX_COLUMNS, MENU_BAR_MAX_ROWS, menuBarGrid, menuBarLayoutKey } from "./menu-bar-grid";
@@ -233,54 +234,6 @@ class EchoShowEditor extends HTMLElement {
       url_path: masterUrlPath,
       config: { strategy: { ...masterDashboard.strategy, ...config, echo_managed: false } },
     });
-  }
-  private newCardId(): string {
-    return typeof crypto?.randomUUID === "function"
-      ? `lovelace-${crypto.randomUUID()}`
-      : `lovelace-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  }
-  private async createCardHolder(): Promise<string> {
-    const current = String(this.config.card_holder_url_path || "");
-    const dashboards = await this.callWS({ type: "lovelace/dashboards/list" });
-    const existing = Array.isArray(dashboards) ? dashboards.find((item: any) => item.url_path === current || item.url_path === "echo-show-custom-card-holder") : undefined;
-    if (existing?.url_path) return String(existing.url_path);
-    const urlPath = "echo-show-custom-card-holder";
-    const created = await this.callWS({ type: "lovelace/dashboards/create", url_path: urlPath, title: "Echo Show Custom Card Holder", show_in_sidebar: false, require_admin: false });
-    await this.callWS({ type: "lovelace/config/save", url_path: String(created.url_path || urlPath), config: {
-      title: "Echo Show Custom Card Holder",
-      views: [{ title: "Cards", path: "cards", cards: [] }],
-    } });
-    return String(created.url_path || urlPath);
-  }
-  private async syncCardLibrary(holderPath: string): Promise<EchoCardLibraryEntry[]> {
-    const holder = await this.callWS({ type: "lovelace/config", url_path: holderPath });
-    const cards: HolderCard[] = [];
-    (Array.isArray(holder?.views) ? holder.views : []).forEach((view: any, viewIndex: number) => {
-      (Array.isArray(view?.cards) ? view.cards : []).forEach((config: any, position: number) => {
-        if (config && typeof config === "object") cards.push({ config, view_path: String(view.path || viewIndex), position });
-      });
-    });
-    return reconcileCardLibrary(Array.isArray(this.config.card_library) ? this.config.card_library : [], cards, holderPath, () => this.newCardId());
-  }
-  private async resolveLovelaceCards(config: any, menus: EchoMenuConfig[]): Promise<Record<string, Record<string, unknown>>> {
-    const selectedIds = selectedLovelaceCardIds(menus);
-    if (!selectedIds.size) return {};
-    const holderPath = String(config.card_holder_url_path || "");
-    if (!holderPath) throw new Error("Open the Custom Card Holder and sync its card library before applying this setup.");
-    const holder = await this.callWS({ type: "lovelace/config", url_path: holderPath });
-    const cards: Record<string, unknown>[] = [];
-    (Array.isArray(holder?.views) ? holder.views : []).forEach((view: any) => (Array.isArray(view?.cards) ? view.cards : []).forEach((card: any) => {
-      if (card && typeof card === "object") cards.push(card);
-    }));
-    const library: EchoCardLibraryEntry[] = Array.isArray(config.card_library) ? config.card_library : [];
-    const resolved: Record<string, Record<string, unknown>> = {};
-    for (const id of selectedIds) {
-      const entry = library.find((item) => item.id === id);
-      const card = entry && cards.find((item) => cardFingerprint(item) === entry.fingerprint);
-      if (!entry || entry.missing || !card) throw new Error(`The selected Lovelace Card (${entry?.name || id}) is missing from the Custom Card Holder.`);
-      resolved[id] = card;
-    }
-    return resolved;
   }
   private loadManagedDashboards() {
     this.managedDashboardsLoading = true;
@@ -1028,7 +981,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       const runtimeTemperatures = (menu?.temperatures || []).map((id) => temperatures.find((item: any) => String(item.entity_id) === String(id))).filter(Boolean).map((item: any) => ({ entity: String(item.entity_id), label: String(item.attributes?.friendly_name || item.entity_id) }));
       let resolvedCards: Record<string, Record<string, unknown>> = {};
       if (menu && Array.isArray(menu.lovelace_card_ids) && menu.lovelace_card_ids.length) {
-        try { resolvedCards = await this.resolveLovelaceCards(this.config, [menu]); }
+        try { resolvedCards = await resolveLovelaceCards((message) => this.callWS(message), this.config, [menu]); }
         catch (error) {
           const message = document.createElement("div"); message.className = "preview-note"; message.textContent = `Custom cards unavailable: ${String(error).replace(/^Error:\s*/, "")}`; runtimeContentPlaceholder(runtimeHost, message);
         }
@@ -2113,59 +2066,16 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
       this.menuAreaFilters[menuId] = select.value;
       this.render();
     }));
-    root.querySelectorAll<HTMLInputElement>("[data-card-library-name]").forEach((input) => input.addEventListener("change", async () => {
-      const id = input.dataset.cardLibraryName || "";
-      const name = input.value.trim();
-      if (!id || !name) return;
-      const nextLibrary = cardLibrary.map((card) => card.id === id ? { ...card, name } : card);
-      const status = root.querySelector<HTMLElement>("#card-holder-status");
-      try {
-        await this.persistBuilderConfig({ ...this.getCurrentConfig(), card_library: nextLibrary });
-        this.config = { ...this.config, card_library: nextLibrary };
-        if (status) status.textContent = `Saved the display name for ${name}.`;
-      } catch (error) { if (status) status.textContent = `Could not save that card name: ${String(error)}`; }
-    }));
-    root.querySelectorAll<HTMLButtonElement>("[data-remove-missing-card]").forEach((button) => button.addEventListener("click", () => {
-      const cardId = button.dataset.removeMissingCard || "";
-      const card = cardLibrary.find((entry) => entry.id === cardId);
-      if (!cardId || !card) return;
-      const menusUsing = menuProfiles.filter((menu) => (menu.lovelace_card_ids || []).includes(cardId)).map((menu) => menu.label);
-      const menuText = menusUsing.length ? ` from ${menusUsing.join(", ")}` : "";
-      if (!window.confirm(`Remove the missing card “${card.name || "Unnamed card"}”${menuText}? This deletes its menu references.`)) return;
-      const menus = this.getCurrentConfig().menus.map((menu: any) => {
-        const ids = Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.filter((id: string) => id !== cardId) : [];
-        const layouts = { ...(menu.lovelace_card_layouts || {}) };
-        delete layouts[cardId];
-        const canvasLayouts = { ...(menu.canvas_layouts || {}) };
-        delete canvasLayouts[`card:${cardId}`];
-        return { ...menu, lovelace_card_ids: ids, lovelace_card_layouts: layouts, canvas_order: (menu.canvas_order || []).filter((id: string) => id !== `card:${cardId}`), canvas_layouts: canvasLayouts };
-      });
-      this.emit({ menus, card_library: cardLibrary.filter((entry) => entry.id !== cardId) }, true);
-    }));
-    root.querySelector<HTMLButtonElement>("#open-card-holder")?.addEventListener("click", async () => {
-      const status = root.querySelector<HTMLElement>("#card-holder-status");
-      try {
-        if (status) status.textContent = "Opening the native Lovelace card holder…";
-        const holderPath = await this.createCardHolder();
-        const next = { ...this.getCurrentConfig(), card_holder_url_path: holderPath };
-        await this.persistBuilderConfig(next);
-        window.location.assign(`/${holderPath}/cards`);
-      } catch (error) { if (status) status.textContent = `Could not open the card holder: ${String(error)}`; }
-    });
-    root.querySelector<HTMLButtonElement>("#sync-card-holder")?.addEventListener("click", async () => {
-      const status = root.querySelector<HTMLElement>("#card-holder-status");
-      const holderPath = String(this.config.card_holder_url_path || "");
-      if (!holderPath) return;
-      try {
-        if (status) status.textContent = "Syncing cards saved in the native Lovelace holder…";
-        const card_library = await this.syncCardLibrary(holderPath);
-        const next = { ...this.getCurrentConfig(), card_library };
-        await this.persistBuilderConfig(next);
-        this.config = next;
-        this.render();
-        const nextStatus = this.shadowRoot?.querySelector<HTMLElement>("#card-holder-status");
-        if (nextStatus) nextStatus.textContent = `Synced ${card_library.filter((card) => !card.missing).length} cards.`;
-      } catch (error) { if (status) status.textContent = `Could not sync the card library: ${String(error)}`; }
+    const editor = this;
+    bindHolderActions(root, cardLibrary, menuProfiles, {
+      get config() { return editor.config; },
+      set config(value) { editor.config = value; },
+      get shadowRoot() { return editor.shadowRoot; },
+      callWS: (message) => this.callWS(message),
+      getCurrentConfig: () => this.getCurrentConfig(),
+      persistBuilderConfig: (config) => this.persistBuilderConfig(config),
+      emit: (patch, rerender) => this.emit(patch, rerender),
+      render: () => this.render(),
     });
     root.querySelectorAll<HTMLButtonElement>("[data-remove-menu]").forEach((button) => button.addEventListener("click", () => {
       const removedId = button.closest<HTMLElement>("[data-menu-card]")?.dataset.menuCard;
@@ -2610,7 +2520,7 @@ const tileMarkup = tiles.map((tile, index) => { const fit = tile.kind === "camer
         const configuredMenus = getMenuProfiles(currentConfig, cameras, lights, temperatures);
         const invalidNavigation = configuredMenus.find((menu) => menu.action === "navigate" && !localDashboardPath(menu.destination));
         if (invalidNavigation) throw new Error(`Menu “${invalidNavigation.label}” needs a valid Home Assistant destination path, such as /lovelace/0.`);
-        const lovelaceCards = await this.resolveLovelaceCards(currentConfig, configuredMenus);
+        const lovelaceCards = await resolveLovelaceCards((message) => this.callWS(message), currentConfig, configuredMenus);
         await this.persistBuilderConfig(currentConfig);
         this.config = { ...currentConfig, echo_managed: false };
         const existing = await this.callWS({ type: "lovelace/dashboards/list" });
