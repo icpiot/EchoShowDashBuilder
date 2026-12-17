@@ -2560,6 +2560,219 @@ var dashSettings = (config) => ({
   dashcast_enabled: Boolean(config.dashcast_enabled)
 });
 
+// src/editor/dialog.ts
+var dialogMarkup = `<div id="builder-dialog" class="builder-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="builder-dialog-title"><div class="builder-dialog-card"><h3 id="builder-dialog-title"></h3><p id="builder-dialog-message"></p><label id="builder-dialog-input-label" for="builder-dialog-input">Name</label><input id="builder-dialog-input" type="text" autocomplete="off"><div id="builder-dialog-error" class="builder-dialog-error" aria-live="polite"></div><div class="builder-dialog-actions"><button id="builder-dialog-cancel" type="button">Cancel</button><button id="builder-dialog-confirm" type="button">Continue</button></div></div></div>`;
+function bindDialog(root, savedProfiles) {
+  const builderDialog = root.querySelector("#builder-dialog");
+  const dialogTitle = root.querySelector("#builder-dialog-title");
+  const dialogMessage = root.querySelector("#builder-dialog-message");
+  const dialogInput = root.querySelector("#builder-dialog-input");
+  const dialogInputLabel = root.querySelector("#builder-dialog-input-label");
+  const dialogError = root.querySelector("#builder-dialog-error");
+  const dialogConfirm = root.querySelector("#builder-dialog-confirm");
+  const dialogCancel = root.querySelector("#builder-dialog-cancel");
+  let resolveDialog;
+  let dialogTrigger = null;
+  const closeBuilderDialog = (value) => {
+    if (!builderDialog) return;
+    builderDialog.hidden = true;
+    const resolve = resolveDialog;
+    resolveDialog = void 0;
+    resolve?.(value);
+    dialogTrigger?.focus();
+    dialogTrigger = null;
+  };
+  const openBuilderDialog = (options) => new Promise((resolve) => {
+    if (!builderDialog || !dialogTitle || !dialogMessage || !dialogConfirm || !dialogInput || !dialogInputLabel) {
+      resolve(void 0);
+      return;
+    }
+    resolveDialog = resolve;
+    const shadowActive = root.activeElement;
+    dialogTrigger = shadowActive instanceof HTMLElement ? shadowActive : document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogTitle.textContent = options.title;
+    dialogMessage.textContent = options.message;
+    dialogConfirm.textContent = options.confirmLabel || (options.kind === "name" ? "Continue" : "Confirm");
+    dialogInputLabel.hidden = options.kind !== "name";
+    dialogInput.hidden = options.kind !== "name";
+    dialogInput.value = options.initial || "";
+    if (dialogError) dialogError.textContent = "";
+    builderDialog.hidden = false;
+    (options.kind === "name" ? dialogInput : dialogConfirm).focus();
+  });
+  dialogCancel?.addEventListener("click", () => closeBuilderDialog(void 0));
+  dialogConfirm?.addEventListener("click", () => {
+    if (dialogInput && !dialogInput.hidden) {
+      const value = dialogInput.value.trim();
+      if (!value) {
+        if (dialogError) dialogError.textContent = "Enter a name to continue.";
+        dialogInput.focus();
+        return;
+      }
+      if (savedProfiles.some((profile) => profile.name.localeCompare(value, void 0, { sensitivity: "accent" }) === 0)) {
+        if (dialogError) dialogError.textContent = `A Dash named \u201C${value}\u201D already exists. Names must be unique.`;
+        dialogInput.focus();
+        return;
+      }
+      closeBuilderDialog(value);
+      return;
+    }
+    closeBuilderDialog(true);
+  });
+  builderDialog?.addEventListener("click", (event) => {
+    if (event.target === builderDialog) closeBuilderDialog(void 0);
+  });
+  builderDialog?.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeBuilderDialog(void 0);
+      return;
+    }
+    if (event.key === "Tab") {
+      const focusables = [dialogInput, dialogCancel, dialogConfirm].filter((item) => Boolean(item && !item.hidden && !item.disabled));
+      if (!focusables.length) return;
+      const active = root.activeElement || document.activeElement;
+      const index = focusables.indexOf(active);
+      const next = focusables[(index + (event.shiftKey ? -1 : 1) + focusables.length) % focusables.length];
+      event.preventDefault();
+      next?.focus();
+      return;
+    }
+    if (event.key === "Enter" && (event.target === dialogInput || root.activeElement === dialogInput)) {
+      event.preventDefault();
+      dialogConfirm?.click();
+    }
+  });
+  return openBuilderDialog;
+}
+
+// src/editor/fields.ts
+var MENU_ICON_CHOICES = [
+  ["", "No icon"],
+  ["mdi:view-dashboard", "Dashboard"],
+  ["mdi:home", "Home"],
+  ["mdi:cctv", "Cameras"],
+  ["mdi:camera", "Camera"],
+  ["mdi:lightbulb", "Lights"],
+  ["mdi:thermometer", "Temperature"],
+  ["mdi:sofa", "Living room"],
+  ["mdi:food-fork-drink", "Kitchen"],
+  ["mdi:bed", "Bedroom"],
+  ["mdi:garage", "Garage"],
+  ["mdi:door", "Door"],
+  ["mdi:floor-plan", "Rooms"],
+  ["mdi:shield-home", "Security"],
+  ["mdi:television", "Media"],
+  ["mdi:weather-sunny", "Weather"],
+  ["mdi:dots-grid", "More"]
+];
+function escapeHtml(value) {
+  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function tileCountLabel(count) {
+  return `${count} ${count === 1 ? "tile" : "tiles"}`;
+}
+function iconChoiceMarkup(value, label) {
+  return `<button type="button" data-menu-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">\xD7</span>`}<span>${escapeHtml(label)}</span></button>`;
+}
+function toggleIconChoiceMarkup(value, label) {
+  return `<button type="button" data-toggle-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">\xD7</span>`}<span>${escapeHtml(label)}</span></button>`;
+}
+var entityOptionLabel = (state) => {
+  const name = String(state?.attributes?.friendly_name || state?.entity_id || "");
+  const value = String(state?.state ?? "unknown");
+  const unit = String(state?.attributes?.unit_of_measurement || "").trim();
+  return `${name} \u2014 ${value}${unit ? ` ${unit}` : ""} \u2014 ${String(state?.entity_id || "")}`;
+};
+function getIconStateEntities(states) {
+  return Object.values(states || {}).filter((state) => String(state?.entity_id || "").includes(".")).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
+}
+var iconStateOptions = (listId, iconStateEntities) => `<datalist id="${escapeHtml(listId)}">${iconStateEntities.map((state) => `<option value="${escapeHtml(String(state.entity_id))}">${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</datalist>`;
+
+// src/editor/profiles.ts
+function libraryMarkup(savedProfiles, selectedProfileId) {
+  return `<div class="section" id="setup-library"><h3>Dash Library (${savedProfiles.length})</h3><div class="hint">A Dash name is permanent. Select it to edit its own settings, add a blank Dash, or copy the selected Dash under a new name.</div>
+        <div class="row"><label for="saved-profile">Dash name</label><select id="saved-profile"><option value="">Select a Dash</option>${savedProfiles.map((profile) => `<option value="${escapeHtml(profile.id)}" ${profile.id === selectedProfileId ? "selected" : ""}>${escapeHtml(profile.name)}</option>`).join("")}</select></div>
+        <div class="row"><button id="add-profile" type="button">Add Dash</button><button id="copy-profile" type="button" ${selectedProfileId ? "" : "disabled"}>Copy Dash</button><button id="remove-profile" type="button" ${selectedProfileId ? "" : "disabled"}>Delete Dash</button></div><div id="dash-library-status" class="hint" aria-live="polite"></div></div>`;
+}
+function bindProfileActions(root, savedProfiles, selectedProfileId, editor) {
+  root.querySelector("#saved-profile")?.addEventListener("change", (event) => {
+    const id = event.target.value;
+    editor.selectProfile(id, true);
+    const profile = savedProfiles.find((item) => item.id === id);
+    if (profile) {
+      editor.emit({ ...profileSettings(profile), active_profile_id: profile.id }, true);
+    } else {
+      editor.emit({ active_profile_id: "" }, true);
+    }
+  });
+  const openBuilderDialog = bindDialog(root, savedProfiles);
+  const requestDashName = async (title, message) => {
+    const result = await openBuilderDialog({ title, message, kind: "name", confirmLabel: "Use name" });
+    if (typeof result !== "string" || !result) return void 0;
+    return result;
+  };
+  root.querySelector("#add-profile")?.addEventListener("click", async () => {
+    const name = await requestDashName("Create a new Dash", "Choose a permanent name for this blank Dash.");
+    if (!name) return;
+    const id = `dash-${Date.now()}`;
+    const profile = { id, name, menus: [], settings: { menus: [], menu_toggles: [], menu_statuses: [], camera_order: [], camera_overlays: {}, camera_spans: {}, camera_refresh_interval: 3e3, camera_refresh_intervals: {}, camera_person_entities: {}, person_detection: { animation: "soft-pulse", color: "#ffc107", show_badge: false, badge_text: "Person" }, detection_types: [{ id: "person", label: "Person", match: "person", animation: "soft-pulse", color: "#ffc107", show_badge: false, badge_text: "Person" }, { id: "dog", label: "Dog", match: "dog", animation: "soft-pulse", color: "#0876d1", show_badge: true, badge_text: "Dog" }], camera_detections: {}, kiosk_mode: "inherit", echo_target: "", echo_mode: "Streamed", echo_dashboard_when_idle: false } };
+    editor.selectProfile(id);
+    editor.emit({ ...profileSettings(profile), saved_profiles: [...savedProfiles, profile], active_profile_id: id }, true);
+  });
+  root.querySelector("#copy-profile")?.addEventListener("click", async () => {
+    const source = savedProfiles.find((profile) => profile.id === selectedProfileId);
+    if (!source) return;
+    const name = await requestDashName(`Copy \u201C${source.name}\u201D`, "Choose a new permanent name for the copied Dash.");
+    if (!name) return;
+    const id = `dash-${Date.now()}`;
+    const copied = { ...JSON.parse(JSON.stringify(source)), id, name };
+    editor.selectProfile(id);
+    editor.emit({ ...profileSettings(copied), saved_profiles: [...savedProfiles, copied], active_profile_id: id }, true);
+  });
+  root.querySelector("#remove-profile")?.addEventListener("click", async () => {
+    const profile = savedProfiles.find((item) => item.id === selectedProfileId);
+    if (!profile || await openBuilderDialog({ title: `Delete Dash \u201C${profile.name}\u201D?`, message: "This removes it from the builder library. Existing Echo dashboards will not be changed.", kind: "confirm", confirmLabel: "Delete Dash" }) !== true) return;
+    const next = savedProfiles.filter((item) => item.id !== profile.id);
+    editor.selectProfile("");
+    editor.emit({ saved_profiles: next, active_profile_id: "" }, true);
+  });
+  root.querySelector("#save-profile")?.addEventListener("click", () => {
+    const previous = savedProfiles.find((profile2) => profile2.id === selectedProfileId);
+    if (editor.savingDraft) return;
+    const showSaveStatus = (message) => root.querySelectorAll("#save-profile-status, [data-preview-save-status]").forEach((status) => {
+      status.textContent = message;
+    });
+    if (!previous) {
+      showSaveStatus("Select or add a Dash first.");
+      return;
+    }
+    const current = editor.getCurrentConfig();
+    const canvasMenus = seedMenuCanvasOrder(current.menus || []);
+    const profile = {
+      ...previous,
+      menus: canvasMenus,
+      settings: dashSettings(current)
+    };
+    const next = { ...current, menus: canvasMenus, saved_profiles: [...savedProfiles.filter((item) => item.id !== profile.id), profile], active_profile_id: profile.id };
+    editor.beginSave();
+    showSaveStatus("Saving draft\u2026");
+    void editor.persistBuilderConfig(next).then(() => {
+      editor.commitSave(next, profile.id);
+      showSaveStatus(`Saved Dash \u201C${profile.name}\u201D.`);
+    }).catch((error) => {
+      editor.rejectSave();
+      showSaveStatus(`Could not save this Dash: ${String(error)}`);
+    }).finally(() => {
+      editor.finishSave();
+      root.querySelectorAll("[data-preview-save-draft]").forEach((button) => {
+        button.disabled = false;
+      });
+    });
+  });
+  return openBuilderDialog;
+}
+
 // src/editor/read-draft.ts
 function readCurrentConfig(root, config) {
   if (!root) return config;
@@ -3310,49 +3523,6 @@ var precedenceCss = `
          #dashboard-content{clear:none!important;float:none!important}
        }`;
 
-// src/editor/fields.ts
-var MENU_ICON_CHOICES = [
-  ["", "No icon"],
-  ["mdi:view-dashboard", "Dashboard"],
-  ["mdi:home", "Home"],
-  ["mdi:cctv", "Cameras"],
-  ["mdi:camera", "Camera"],
-  ["mdi:lightbulb", "Lights"],
-  ["mdi:thermometer", "Temperature"],
-  ["mdi:sofa", "Living room"],
-  ["mdi:food-fork-drink", "Kitchen"],
-  ["mdi:bed", "Bedroom"],
-  ["mdi:garage", "Garage"],
-  ["mdi:door", "Door"],
-  ["mdi:floor-plan", "Rooms"],
-  ["mdi:shield-home", "Security"],
-  ["mdi:television", "Media"],
-  ["mdi:weather-sunny", "Weather"],
-  ["mdi:dots-grid", "More"]
-];
-function escapeHtml(value) {
-  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-function tileCountLabel(count) {
-  return `${count} ${count === 1 ? "tile" : "tiles"}`;
-}
-function iconChoiceMarkup(value, label) {
-  return `<button type="button" data-menu-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">\xD7</span>`}<span>${escapeHtml(label)}</span></button>`;
-}
-function toggleIconChoiceMarkup(value, label) {
-  return `<button type="button" data-toggle-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">\xD7</span>`}<span>${escapeHtml(label)}</span></button>`;
-}
-var entityOptionLabel = (state) => {
-  const name = String(state?.attributes?.friendly_name || state?.entity_id || "");
-  const value = String(state?.state ?? "unknown");
-  const unit = String(state?.attributes?.unit_of_measurement || "").trim();
-  return `${name} \u2014 ${value}${unit ? ` ${unit}` : ""} \u2014 ${String(state?.entity_id || "")}`;
-};
-function getIconStateEntities(states) {
-  return Object.values(states || {}).filter((state) => String(state?.entity_id || "").includes(".")).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
-}
-var iconStateOptions = (listId, iconStateEntities) => `<datalist id="${escapeHtml(listId)}">${iconStateEntities.map((state) => `<option value="${escapeHtml(String(state.entity_id))}">${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</datalist>`;
-
 // src/editor.ts
 function deploymentErrorMessage(error) {
   if (typeof error === "string") return error;
@@ -3917,10 +4087,8 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       <nav class="section-nav${_EchoShowEditor.sectionNavCollapsed ? " collapsed" : ""}" aria-label="Builder workspace"><button type="button" class="section-nav-toggle" data-toggle-section-nav aria-expanded="${!_EchoShowEditor.sectionNavCollapsed}" aria-label="${_EchoShowEditor.sectionNavCollapsed ? "Expand" : "Collapse"} workspace navigation"><ha-icon icon="${_EchoShowEditor.sectionNavCollapsed ? "mdi:menu" : "mdi:menu-open"}"></ha-icon></button><div class="dash-apply-context" aria-label="Dash being applied"><small>Dash being applied</small><strong>${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "No Dash selected")}</strong><span>${escapeHtml(activeTarget?.label || "No Echo selected")}</span></div><button type="button" data-section-target="overview"><span class="section-nav-icon">\u2302</span><span class="section-nav-label">Overview</span></button><button type="button" data-section-target="menus"><span class="section-nav-icon">\u25A6</span><span class="section-nav-label">Menus &amp; Content</span></button><button type="button" data-section-target="controls"><span class="section-nav-icon">\u2699</span><span class="section-nav-label">Menu Bar</span></button><button type="button" data-section-target="system-setup" aria-label="System Setup" title="System Setup"><span class="section-nav-icon">\u2692</span><span class="section-nav-label">System Setup</span></button><button type="button" data-section-target="deployment"><span class="section-nav-icon">\u25A3</span><span class="section-nav-label">Deployment</span></button></nav><div class="sidebar-menu-panel" hidden>${menuWorkspaceList}</div>
       <div class="section quick-start" id="quick-start"><h3>Overview</h3><div class="hint">Choose a saved Dash, arrange its menus and controls, then apply it to an Echo.</div><ol class="quick-steps"><li><button type="button" data-section-target="overview">Choose or add a Dash</button></li><li><button type="button" data-section-target="menus">Choose menus, entities and navigation</button></li><li><button type="button" data-section-target="controls">Add clock, temperature or actions</button></li><li><button type="button" data-section-target="deployment">Save and apply to one Echo</button></li></ol><div class="readiness-grid">${readinessItems.map((item) => `<span class="readiness ${item.ok ? "ready" : "needs-attention"}">${item.ok ? "\u2713" : "!"} ${escapeHtml(item.label)}</span>`).join("")}</div>${dependencyIssues.length ? `<div class="dependency-warning"><strong>Missing card dependencies:</strong> ${escapeHtml(dependencyIssues.join(", "))}. Sync the Content Library after installing those cards before applying this Dash.</div>` : `<div class="hint readiness-ok">No missing card dependencies detected.</div>`}</div>
       ${builderPath !== wantedBuilderPath ? `<div class="section"><h3>Builder dashboard address</h3><div class="hint">Move this master builder to /${wantedBuilderPath}. Its saved setups and preview are kept; Echo dashboards are not changed.</div><button id="move-builder-path" type="button">Use builder address</button><div id="move-builder-status" class="hint" aria-live="polite"></div></div>` : ""}
-      <div class="section" id="setup-library"><h3>Dash Library (${savedProfiles.length})</h3><div class="hint">A Dash name is permanent. Select it to edit its own settings, add a blank Dash, or copy the selected Dash under a new name.</div>
-        <div class="row"><label for="saved-profile">Dash name</label><select id="saved-profile"><option value="">Select a Dash</option>${savedProfiles.map((profile) => `<option value="${escapeHtml(profile.id)}" ${profile.id === selectedProfileId ? "selected" : ""}>${escapeHtml(profile.name)}</option>`).join("")}</select></div>
-        <div class="row"><button id="add-profile" type="button">Add Dash</button><button id="copy-profile" type="button" ${selectedProfileId ? "" : "disabled"}>Copy Dash</button><button id="remove-profile" type="button" ${selectedProfileId ? "" : "disabled"}>Delete Dash</button></div><div id="dash-library-status" class="hint" aria-live="polite"></div></div>
-      <div id="builder-dialog" class="builder-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="builder-dialog-title"><div class="builder-dialog-card"><h3 id="builder-dialog-title"></h3><p id="builder-dialog-message"></p><label id="builder-dialog-input-label" for="builder-dialog-input">Name</label><input id="builder-dialog-input" type="text" autocomplete="off"><div id="builder-dialog-error" class="builder-dialog-error" aria-live="polite"></div><div class="builder-dialog-actions"><button id="builder-dialog-cancel" type="button">Cancel</button><button id="builder-dialog-confirm" type="button">Continue</button></div></div></div>
+      ${libraryMarkup(savedProfiles, selectedProfileId)}
+      ${dialogMarkup}
       <div class="section" id="dashboard-content"><h3>Menus &amp; Content (${menuProfiles.length})</h3><div class="hint">Choose a menu from the list, then edit its content in the panel beside it.</div><div class="menus-workspace">${menuWorkspaceList}<div class="menu-workspace-editor">${menuEditors}</div></div></div>
       <div class="section" id="system-setup"><h3>System Setup</h3>${savedCardLibrary}<div class="system-setup-card"><h4>Camera and detection defaults</h4><div class="row"><label>Default camera image refresh <select id="camera-refresh-default">${[100, 250, 500, 1e3, 2e3, 3e3, 5e3, 1e4, 15e3].map((value) => `<option value="${value}" ${cameraRefreshInterval === value ? "selected" : ""}>${value === 100 ? "Every 100 ms (10 fps, maximum load)" : value === 250 ? "Every 250 ms (4 fps, high load)" : value === 500 ? "Every 500 ms (2 fps)" : `Every ${value / 1e3} seconds`}</option>`).join("")}</select></label></div><div class="hint">Per-camera overrides remain inside each camera.</div><div class="detection-settings"><h4>Detection styles (${detectionTypes.length})</h4><div class="hint">Types are discovered from matching entity names.</div>${detectionEditors}<button id="add-detection-type" type="button">Add detection type</button></div></div></div>
       <div class="section" id="menu-controls"><h3>Menu Bar</h3><div class="hint">Arrange the menu buttons, live stats, and toggles shown across this Dash.</div><div class="menu-toggles menu-bar-stats"><h4>Menu-bar stats (${menuStatuses.length})</h4><div class="hint">Add a clock, choose from temperature sensors, or choose another sensor. Temperature sensors are left out of the general sensor list.</div>${statusEditors}<div class="row"><button id="add-menu-time" type="button">Add time</button><button id="add-menu-temperature" type="button">Add temperature</button><button id="add-menu-sensor" type="button">Add sensor value</button></div></div><div class="menu-toggles"><h4>Menu-bar toggles (${menuToggles.length})</h4><div class="hint">Add stateful controls such as Meeting mode. Their colour and text follow the chosen helper or switch, and you can run separate actions when turning on and off.</div>${toggleEditors}<button id="add-menu-toggle" type="button">Add toggle</button></div><div class="menu-toggles action-library"><h4>Actions Library (${actionLibrary.length})</h4><div class="hint">Create reusable TECHO5 camera buttons once, then assign and order them per camera in Camera settings.</div>${actionLibrary.map((action) => `<div class="action-library-item" data-action-library-item="${escapeHtml(action.id)}"><div class="row"><label>Label <input type="text" data-action-label value="${escapeHtml(action.label)}"></label><label>Service <input type="text" data-action-service value="${escapeHtml(action.service)}" placeholder="light.toggle"></label><label>Target entity <input type="text" data-action-target value="${escapeHtml(action.target_entity || "")}" placeholder="light.porch"></label><label>Icon <input type="text" data-action-icon value="${escapeHtml(action.icon || "")}" placeholder="mdi:lightbulb"></label></div><button type="button" data-action-remove="${escapeHtml(action.id)}">Remove</button></div>`).join("")}<button id="add-camera-action" type="button">Add reusable action</button></div>${menuBarPreviewMarkup}</div>
@@ -4820,161 +4988,32 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         _EchoShowEditor.openMenuPickers[id] = Object.fromEntries(Array.from(card.querySelectorAll("details.content-picker[data-menu-picker]"), (picker) => [picker.dataset.menuPicker || "", picker.open]));
       });
     };
-    root.querySelector("#saved-profile")?.addEventListener("change", (event) => {
-      this.selectedProfileId = event.target.value;
-      this.selectedMenuId = "";
-      const profile = savedProfiles.find((item) => item.id === this.selectedProfileId);
-      if (profile) {
-        this.emit({ ...profileSettings(profile), active_profile_id: profile.id }, true);
-      } else {
-        this.emit({ active_profile_id: "" }, true);
-      }
-    });
-    const builderDialog = root.querySelector("#builder-dialog");
-    const dialogTitle = root.querySelector("#builder-dialog-title");
-    const dialogMessage = root.querySelector("#builder-dialog-message");
-    const dialogInput = root.querySelector("#builder-dialog-input");
-    const dialogInputLabel = root.querySelector("#builder-dialog-input-label");
-    const dialogError = root.querySelector("#builder-dialog-error");
-    const dialogConfirm = root.querySelector("#builder-dialog-confirm");
-    const dialogCancel = root.querySelector("#builder-dialog-cancel");
-    let resolveDialog;
-    let dialogTrigger = null;
-    const closeBuilderDialog = (value) => {
-      if (!builderDialog) return;
-      builderDialog.hidden = true;
-      const resolve = resolveDialog;
-      resolveDialog = void 0;
-      resolve?.(value);
-      dialogTrigger?.focus();
-      dialogTrigger = null;
-    };
-    const openBuilderDialog = (options) => new Promise((resolve) => {
-      if (!builderDialog || !dialogTitle || !dialogMessage || !dialogConfirm || !dialogInput || !dialogInputLabel) {
-        resolve(void 0);
-        return;
-      }
-      resolveDialog = resolve;
-      const shadowActive = this.shadowRoot?.activeElement;
-      dialogTrigger = shadowActive instanceof HTMLElement ? shadowActive : document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      dialogTitle.textContent = options.title;
-      dialogMessage.textContent = options.message;
-      dialogConfirm.textContent = options.confirmLabel || (options.kind === "name" ? "Continue" : "Confirm");
-      dialogInputLabel.hidden = options.kind !== "name";
-      dialogInput.hidden = options.kind !== "name";
-      dialogInput.value = options.initial || "";
-      if (dialogError) dialogError.textContent = "";
-      builderDialog.hidden = false;
-      (options.kind === "name" ? dialogInput : dialogConfirm).focus();
-    });
-    dialogCancel?.addEventListener("click", () => closeBuilderDialog(void 0));
-    dialogConfirm?.addEventListener("click", () => {
-      if (dialogInput && !dialogInput.hidden) {
-        const value = dialogInput.value.trim();
-        if (!value) {
-          if (dialogError) dialogError.textContent = "Enter a name to continue.";
-          dialogInput.focus();
-          return;
-        }
-        if (savedProfiles.some((profile) => profile.name.localeCompare(value, void 0, { sensitivity: "accent" }) === 0)) {
-          if (dialogError) dialogError.textContent = `A Dash named \u201C${value}\u201D already exists. Names must be unique.`;
-          dialogInput.focus();
-          return;
-        }
-        closeBuilderDialog(value);
-        return;
-      }
-      closeBuilderDialog(true);
-    });
-    builderDialog?.addEventListener("click", (event) => {
-      if (event.target === builderDialog) closeBuilderDialog(void 0);
-    });
-    builderDialog?.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeBuilderDialog(void 0);
-        return;
-      }
-      if (event.key === "Tab") {
-        const focusables = [dialogInput, dialogCancel, dialogConfirm].filter((item) => Boolean(item && !item.hidden && !item.disabled));
-        if (!focusables.length) return;
-        const active = this.shadowRoot?.activeElement || document.activeElement;
-        const index = focusables.indexOf(active);
-        const next = focusables[(index + (event.shiftKey ? -1 : 1) + focusables.length) % focusables.length];
-        event.preventDefault();
-        next?.focus();
-        return;
-      }
-      if (event.key === "Enter" && (event.target === dialogInput || this.shadowRoot?.activeElement === dialogInput)) {
-        event.preventDefault();
-        dialogConfirm?.click();
-      }
-    });
-    const requestDashName = async (title, message) => {
-      const result = await openBuilderDialog({ title, message, kind: "name", confirmLabel: "Use name" });
-      if (typeof result !== "string" || !result) return void 0;
-      return result;
-    };
-    root.querySelector("#add-profile")?.addEventListener("click", async () => {
-      const name = await requestDashName("Create a new Dash", "Choose a permanent name for this blank Dash.");
-      if (!name) return;
-      const id = `dash-${Date.now()}`;
-      const profile = { id, name, menus: [], settings: { menus: [], menu_toggles: [], menu_statuses: [], camera_order: [], camera_overlays: {}, camera_spans: {}, camera_refresh_interval: 3e3, camera_refresh_intervals: {}, camera_person_entities: {}, person_detection: { animation: "soft-pulse", color: "#ffc107", show_badge: false, badge_text: "Person" }, detection_types: [{ id: "person", label: "Person", match: "person", animation: "soft-pulse", color: "#ffc107", show_badge: false, badge_text: "Person" }, { id: "dog", label: "Dog", match: "dog", animation: "soft-pulse", color: "#0876d1", show_badge: true, badge_text: "Dog" }], camera_detections: {}, kiosk_mode: "inherit", echo_target: "", echo_mode: "Streamed", echo_dashboard_when_idle: false } };
-      this.selectedProfileId = id;
-      this.emit({ ...profileSettings(profile), saved_profiles: [...savedProfiles, profile], active_profile_id: id }, true);
-    });
-    root.querySelector("#copy-profile")?.addEventListener("click", async () => {
-      const source = savedProfiles.find((profile) => profile.id === selectedProfileId);
-      if (!source) return;
-      const name = await requestDashName(`Copy \u201C${source.name}\u201D`, "Choose a new permanent name for the copied Dash.");
-      if (!name) return;
-      const id = `dash-${Date.now()}`;
-      const copied = { ...JSON.parse(JSON.stringify(source)), id, name };
-      this.selectedProfileId = id;
-      this.emit({ ...profileSettings(copied), saved_profiles: [...savedProfiles, copied], active_profile_id: id }, true);
-    });
-    root.querySelector("#remove-profile")?.addEventListener("click", async () => {
-      const profile = savedProfiles.find((item) => item.id === selectedProfileId);
-      if (!profile || await openBuilderDialog({ title: `Delete Dash \u201C${profile.name}\u201D?`, message: "This removes it from the builder library. Existing Echo dashboards will not be changed.", kind: "confirm", confirmLabel: "Delete Dash" }) !== true) return;
-      const next = savedProfiles.filter((item) => item.id !== profile.id);
-      this.selectedProfileId = "";
-      this.emit({ saved_profiles: next, active_profile_id: "" }, true);
-    });
-    root.querySelector("#save-profile")?.addEventListener("click", () => {
-      const previous = savedProfiles.find((profile2) => profile2.id === selectedProfileId);
-      if (this.savingDraft) return;
-      const showSaveStatus = (message) => root.querySelectorAll("#save-profile-status, [data-preview-save-status]").forEach((status) => {
-        status.textContent = message;
-      });
-      if (!previous) {
-        showSaveStatus("Select or add a Dash first.");
-        return;
-      }
-      const current = this.getCurrentConfig();
-      const canvasMenus = seedMenuCanvasOrder(current.menus || []);
-      const profile = {
-        ...previous,
-        menus: canvasMenus,
-        settings: dashSettings(current)
-      };
-      const next = { ...current, menus: canvasMenus, saved_profiles: [...savedProfiles.filter((item) => item.id !== profile.id), profile], active_profile_id: profile.id };
-      this.preserveEditorOnNextConfig = true;
-      this.savingDraft = true;
-      showSaveStatus("Saving draft\u2026");
-      void this.persistBuilderConfig(next).then(() => {
-        this.config = next;
-        this.selectedProfileId = profile.id;
+    const openBuilderDialog = bindProfileActions(root, savedProfiles, selectedProfileId, {
+      selectProfile: (id, resetMenu) => {
+        this.selectedProfileId = id;
+        if (resetMenu) this.selectedMenuId = "";
+      },
+      emit: (patch, rerender) => this.emit(patch, rerender),
+      getCurrentConfig: () => this.getCurrentConfig(),
+      get savingDraft() {
+        return owner.savingDraft;
+      },
+      beginSave: () => {
+        this.preserveEditorOnNextConfig = true;
+        this.savingDraft = true;
+      },
+      persistBuilderConfig: (config) => this.persistBuilderConfig(config),
+      commitSave: (config, id) => {
+        this.config = config;
+        this.selectedProfileId = id;
         this.hasUnsavedChanges = false;
-        showSaveStatus(`Saved Dash \u201C${profile.name}\u201D.`);
-      }).catch((error) => {
+      },
+      rejectSave: () => {
         this.preserveEditorOnNextConfig = false;
-        showSaveStatus(`Could not save this Dash: ${String(error)}`);
-      }).finally(() => {
+      },
+      finishSave: () => {
         this.savingDraft = false;
-        root.querySelectorAll("[data-preview-save-draft]").forEach((button) => {
-          button.disabled = false;
-        });
-      });
+      }
     });
     root.querySelector("#remove-stale-cameras")?.addEventListener("click", async () => {
       if (!staleCameraRefs.length) return;
