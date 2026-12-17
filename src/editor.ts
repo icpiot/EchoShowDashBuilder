@@ -27,6 +27,7 @@ import {
   cardLayoutsFor,
   getMenuProfiles,
 } from "./editor/menu-model";
+import { profileSettings, dashSettings } from "./editor/profile-model";
 
 function deploymentErrorMessage(error: unknown): string {
   if (typeof error === "string") return error;
@@ -99,62 +100,6 @@ const MENU_ICON_CHOICES: Array<[string, string]> = [
   ["mdi:weather-sunny", "Weather"],
   ["mdi:dots-grid", "More"],
 ];
-
-const profileSettings = (profile: EchoSavedDashboardProfile): Partial<EchoDashboardConfig> => profile.settings || {
-  menus: profile.menus || [],
-  default_menu_id: profile.default_menu_id || profile.menus?.[0]?.id,
-  menu_toggles: profile.menu_toggles || [],
-  menu_statuses: profile.menu_statuses || [],
-  menu_bar_layout: profile.menu_bar_layout || {},
-  menu_bar_active_color: profile.menu_bar_active_color || "#03a9f4",
-  camera_order: profile.camera_order || [],
-  camera_layout_mode: profile.camera_layout_mode || "auto",
-  camera_positions: profile.camera_positions || {},
-  camera_overlays: profile.camera_overlays || {},
-  camera_spans: profile.camera_spans || {},
-  camera_heights: profile.camera_heights || {},
-  camera_refresh_interval: profile.camera_refresh_interval || 3000,
-  camera_refresh_intervals: profile.camera_refresh_intervals || {},
-  camera_person_entities: profile.camera_person_entities || {},
-  person_detection: profile.person_detection || {},
-  detection_types: profile.detection_types || [],
-  camera_detections: profile.camera_detections || {},
-  action_library: profile.action_library || [],
-  camera_actions: profile.camera_actions || {},
-  kiosk_mode: profile.kiosk_mode || "inherit",
-  echo_target: profile.echo_target || "",
-  echo_mode: "Streamed",
-  echo_dashboard_when_idle: Boolean(profile.echo_dashboard_when_idle),
-};
-
-const dashSettings = (config: EchoDashboardConfig): Partial<EchoDashboardConfig> => ({
-  menus: config.menus || [],
-  default_menu_id: config.default_menu_id || config.menus?.[0]?.id,
-  menu_toggles: config.menu_toggles || [],
-  menu_statuses: config.menu_statuses || [],
-  menu_bar_layout: config.menu_bar_layout || {},
-  menu_bar_active_color: config.menu_bar_active_color || "#03a9f4",
-  camera_order: config.camera_order || [],
-  camera_layout_mode: config.camera_layout_mode || "auto",
-  camera_positions: config.camera_positions || {},
-  camera_overlays: config.camera_overlays || {},
-  camera_spans: config.camera_spans || {},
-  camera_heights: config.camera_heights || {},
-  camera_refresh_interval: config.camera_refresh_interval || 3000,
-  camera_refresh_intervals: config.camera_refresh_intervals || {},
-  camera_person_entities: config.camera_person_entities || {},
-  person_detection: config.person_detection || {},
-  detection_types: config.detection_types || [],
-  camera_detections: config.camera_detections || {},
-  action_library: config.action_library || [],
-  camera_actions: config.camera_actions || {},
-  kiosk_mode: kioskModeSetting(config.kiosk_mode, "inherit"),
-  echo_target: config.echo_target || "",
-  echo_mode: "Streamed",
-  echo_dashboard_when_idle: Boolean(config.echo_dashboard_when_idle),
-  dashcast_url: String(config.dashcast_url || ""),
-  dashcast_enabled: Boolean(config.dashcast_enabled),
-});
 
 function escapeHtml(value: unknown): string {
   return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

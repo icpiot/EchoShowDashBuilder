@@ -78,3 +78,46 @@ test("toggle order is local to each side and repeated IDs share their last order
   assert.equal(menus.moveToggleToPosition(toggles, "b", "left", 0), toggles);
   assert.deepEqual(menus.normaliseMenuToggles(null), []);
 });
+
+// dashboard-strategy registers its two custom elements when imported.
+globalThis.HTMLElement = class {};
+globalThis.customElements = { get() {}, define() {} };
+const { profileSettings, dashSettings } = await load("editor/profile-model");
+
+test("explicit profile settings win, even when empty, without copying or defaulting", () => {
+  for (const settings of [{}, { menus: [], unknown: false, kiosk_mode: false }]) {
+    const profile = { settings, menus: [{ id: "old" }], echo_mode: "local" };
+    assert.equal(profileSettings(profile), settings);
+    assert.deepEqual(Object.keys(settings), settings.menus ? ["menus", "unknown", "kiosk_mode"] : []);
+  }
+});
+
+test("profile and draft projections retain different kiosk, refresh and DashCast defaults", () => {
+  const input = {
+    menus: [{ id: "entry" }], kiosk_mode: false, echo_mode: "local", camera_refresh_interval: 0,
+    echo_dashboard_when_idle: 1, dashcast_enabled: true, dashcast_url: "/example",
+    camera_overlays: { front: { zoom: 120 } }, camera_positions: { front: { row: 2 } },
+    menu_bar_active_color: "", saved_profiles: [{ id: "other" }], extra: 1,
+  };
+  const original = structuredClone(input);
+  const profile = profileSettings(input);
+  const draft = dashSettings(input);
+  for (const projected of [profile, draft]) {
+    assert.equal(projected.menus, input.menus);
+    assert.equal(projected.default_menu_id, "entry");
+    assert.equal(projected.echo_mode, "Streamed");
+    assert.equal(projected.echo_dashboard_when_idle, true);
+    assert.equal(projected.camera_refresh_interval, 3000);
+    assert.equal(projected.camera_overlays, input.camera_overlays);
+    assert.equal(projected.camera_positions, input.camera_positions);
+    assert.equal(projected.menu_bar_active_color, "#03a9f4");
+    assert.ok(!("saved_profiles" in projected || "extra" in projected));
+  }
+  assert.equal(profile.kiosk_mode, "inherit");
+  assert.equal(draft.kiosk_mode, "disabled");
+  assert.equal("dashcast_enabled" in profile, false);
+  assert.equal("dashcast_url" in profile, false);
+  assert.deepEqual([draft.dashcast_enabled, draft.dashcast_url], [true, "/example"]);
+  assert.equal(dashSettings({ kiosk_mode: true }).kiosk_mode, "enabled");
+  assert.deepEqual(input, original);
+});
