@@ -394,6 +394,35 @@ function menuBarGrid(ids, layout, firstId) {
   return { columns, rows, positions };
 }
 
+// src/echo-call.ts
+var nodeIdFor = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 63).replace(/_$/, "");
+function matchesEchoCallNode(name, nodeId) {
+  return typeof name === "string" && nodeIdFor(name) === nodeId;
+}
+function echoCallAvailability(states, nodeId) {
+  const read = (domain, suffix) => {
+    const exact = states[`${domain}.${nodeId}_${suffix}`];
+    if (exact) return exact.state;
+    const matches = Object.keys(states).filter((key) => key.startsWith(`${domain}.`) && key.endsWith(`_${nodeId}_${suffix}`));
+    return matches.length === 1 ? states[matches[0]].state : void 0;
+  };
+  const dnd = read("switch", "intercom_do_not_disturb");
+  if (dnd === "on") return { blocked: true, label: "Do Not Disturb is on" };
+  if (dnd === "unavailable") return { blocked: true, label: "Echo unavailable" };
+  if (read("binary_sensor", "lens_cover") === "off") return { blocked: false, label: "Camera cover closed" };
+  return { blocked: false, label: "" };
+}
+function echoCallDevices(services = {}, registry = []) {
+  return Object.keys(services).flatMap((service) => {
+    const suffix = "_intercom_call";
+    if (!service.endsWith(suffix)) return [];
+    const id = service.slice(0, -suffix.length);
+    const registeredName = registry.find((device) => device.name && nodeIdFor(device.name) === id)?.name;
+    const name = registeredName || id.replace(/_/g, " ");
+    return [{ id, name, service }];
+  }).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 // src/runtime/menu-state.ts
 var localPath = (value) => {
   const path = String(value ?? "").trim();
@@ -427,6 +456,10 @@ var setMenuVisibility = (element, config) => {
   apply();
 };
 
+// src/runtime/tile-markup.ts
+var styles = `:host{display:block;color:var(--primary-text-color,#fff);font-family:var(--paper-font-body1_-_font-family,Arial,sans-serif)}*{box-sizing:border-box}.menu-bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,1.25fr) minmax(0,1fr);gap:6px;align-items:stretch;max-width:100%;margin:0 auto 4px;padding:0 4px}.menu,.toggle-group{display:flex;gap:6px;min-width:0}.menu{display:grid;grid-template-columns:repeat(var(--menu-count,1),minmax(0,1fr));min-width:0}.toggle-group{min-width:0}.toggle-group.right{justify-content:flex-start}.menu button,.toggle-group button{display:flex;align-items:center;gap:6px;min-width:0;min-height:46px;border:0;border-radius:10px;padding:8px 10px;background:var(--ha-card-background,#20252b);color:#f5f7fa;font:inherit;font-size:clamp(12px,2vw,18px);white-space:nowrap;cursor:pointer}.menu button{width:100%}.menu button.icon-left,.toggle-group button.icon-left{justify-content:flex-start}.menu button.icon-center,.toggle-group button.icon-center{justify-content:center}.menu button.icon-right,.toggle-group button.icon-right{justify-content:flex-end}.menu button.active{background:var(--primary-color,#03a9f4);color:#fff}.toggle-group button.active{background:var(--toggle-active,var(--success-color,#4caf50));color:#fff}.toggle-group button{flex:1 1 0;max-width:none;overflow:hidden;text-overflow:ellipsis}.toggle-group button span{display:grid;gap:1px;line-height:1.1;min-width:0;overflow:hidden;text-overflow:ellipsis}.toggle-group button small{font-size:.68em;opacity:.82}@media(max-width:700px){.menu-bar{grid-template-columns:1fr 1fr}.menu{grid-column:1/-1;order:-1}.toggle-group{min-width:0}}@media(max-width:420px){.menu-bar{grid-template-columns:1fr}.menu{grid-column:auto}.toggle-group{width:100%}}.wall{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));gap:var(--gap,6px)}.wall.compact .tile{max-width:var(--tile-max-width);margin-inline:auto}.tile{min-width:0;width:100%;position:relative;background:#090b0d;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;aspect-ratio:16/9;height:var(--tile-height,auto);cursor:pointer}.tile img{display:block;width:100%;height:100%;object-fit:contain}.tile.person-detected{outline:3px solid var(--person-glow,#ffc107);outline-offset:-3px;box-shadow:0 0 16px 3px var(--person-glow,#ffc107);z-index:1}.tile[data-detection-animation="soft-pulse"].person-detected{animation:echo-person-pulse 1.8s ease-in-out infinite}.tile[data-detection-animation="beacon"].person-detected{animation:echo-person-pulse .75s ease-in-out infinite}.tile[data-detection-animation="corner"].person-detected{outline:none;box-shadow:none}.person-badge{position:absolute;top:7px;right:7px;padding:3px 7px;border-radius:999px;background:var(--person-glow,#ffc107);color:#111;font-size:clamp(10px,1.3vw,13px);font-weight:700;box-shadow:0 1px 4px #0008}.person-badge[hidden]{display:none}.builder-tile-actions{position:absolute;top:5px;right:5px;z-index:4;display:flex;gap:2px;padding:3px;border-radius:5px;background:rgba(8,15,22,.78);pointer-events:auto}.builder-tile-resize{position:absolute;right:4px;bottom:4px;width:18px;height:18px;z-index:4;cursor:nwse-resize;border-right:2px solid #fff;border-bottom:2px solid #fff;filter:drop-shadow(0 1px 1px #000);opacity:.85}.builder-tile-resize:hover{opacity:1}.builder-tile-actions button{width:22px;height:22px;min-width:22px;padding:0;border:1px solid rgba(255,255,255,.7);border-radius:3px;background:#18232c;color:#fff;font:600 12px/1 Arial;cursor:pointer}.builder-tile-actions button:hover,.builder-tile-actions button:focus-visible{background:#078caf;outline:2px solid #fff;outline-offset:1px}@keyframes echo-person-pulse{50%{outline-color:color-mix(in srgb,var(--person-glow,#ffc107) 35%,transparent);box-shadow:0 0 6px 1px var(--person-glow,#ffc107)}}.label{position:absolute;left:0;right:0;color:#fff;padding:5px 8px;background:linear-gradient(transparent,rgba(0,0,0,.8));font-size:clamp(11px,1.6vw,15px);text-shadow:0 1px 2px #000}.label.top{top:0;bottom:auto;background:linear-gradient(rgba(0,0,0,.8),transparent)}.label.bottom{bottom:0}.label.left{text-align:left}.label.center{text-align:center}.label.right{text-align:right}.label[hidden]{display:none}.empty{padding:16px;text-align:center;opacity:.7}`;
+var escapeAttribute = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
 // src/runtime/header-style.ts
 var menuBarScrollbar = (selector) => `
   ${selector}{scrollbar-width:auto}
@@ -450,39 +483,6 @@ function fitMenuBarLabels(grid, selector) {
     if (available > 0 && natural > available) label.style.fontSize = `${Math.max(8, Math.floor(size * available / natural * 0.94 * 10) / 10)}px`;
   });
 }
-
-// src/echo-call.ts
-var nodeIdFor = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 63).replace(/_$/, "");
-function matchesEchoCallNode(name, nodeId) {
-  return typeof name === "string" && nodeIdFor(name) === nodeId;
-}
-function echoCallAvailability(states, nodeId) {
-  const read = (domain, suffix) => {
-    const exact = states[`${domain}.${nodeId}_${suffix}`];
-    if (exact) return exact.state;
-    const matches = Object.keys(states).filter((key) => key.startsWith(`${domain}.`) && key.endsWith(`_${nodeId}_${suffix}`));
-    return matches.length === 1 ? states[matches[0]].state : void 0;
-  };
-  const dnd = read("switch", "intercom_do_not_disturb");
-  if (dnd === "on") return { blocked: true, label: "Do Not Disturb is on" };
-  if (dnd === "unavailable") return { blocked: true, label: "Echo unavailable" };
-  if (read("binary_sensor", "lens_cover") === "off") return { blocked: false, label: "Camera cover closed" };
-  return { blocked: false, label: "" };
-}
-function echoCallDevices(services = {}, registry = []) {
-  return Object.keys(services).flatMap((service) => {
-    const suffix = "_intercom_call";
-    if (!service.endsWith(suffix)) return [];
-    const id = service.slice(0, -suffix.length);
-    const registeredName = registry.find((device) => device.name && nodeIdFor(device.name) === id)?.name;
-    const name = registeredName || id.replace(/_/g, " ");
-    return [{ id, name, service }];
-  }).sort((a, b) => a.name.localeCompare(b.name));
-}
-
-// src/runtime/tile-markup.ts
-var styles = `:host{display:block;color:var(--primary-text-color,#fff);font-family:var(--paper-font-body1_-_font-family,Arial,sans-serif)}*{box-sizing:border-box}.menu-bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,1.25fr) minmax(0,1fr);gap:6px;align-items:stretch;max-width:100%;margin:0 auto 4px;padding:0 4px}.menu,.toggle-group{display:flex;gap:6px;min-width:0}.menu{display:grid;grid-template-columns:repeat(var(--menu-count,1),minmax(0,1fr));min-width:0}.toggle-group{min-width:0}.toggle-group.right{justify-content:flex-start}.menu button,.toggle-group button{display:flex;align-items:center;gap:6px;min-width:0;min-height:46px;border:0;border-radius:10px;padding:8px 10px;background:var(--ha-card-background,#20252b);color:#f5f7fa;font:inherit;font-size:clamp(12px,2vw,18px);white-space:nowrap;cursor:pointer}.menu button{width:100%}.menu button.icon-left,.toggle-group button.icon-left{justify-content:flex-start}.menu button.icon-center,.toggle-group button.icon-center{justify-content:center}.menu button.icon-right,.toggle-group button.icon-right{justify-content:flex-end}.menu button.active{background:var(--primary-color,#03a9f4);color:#fff}.toggle-group button.active{background:var(--toggle-active,var(--success-color,#4caf50));color:#fff}.toggle-group button{flex:1 1 0;max-width:none;overflow:hidden;text-overflow:ellipsis}.toggle-group button span{display:grid;gap:1px;line-height:1.1;min-width:0;overflow:hidden;text-overflow:ellipsis}.toggle-group button small{font-size:.68em;opacity:.82}@media(max-width:700px){.menu-bar{grid-template-columns:1fr 1fr}.menu{grid-column:1/-1;order:-1}.toggle-group{min-width:0}}@media(max-width:420px){.menu-bar{grid-template-columns:1fr}.menu{grid-column:auto}.toggle-group{width:100%}}.wall{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));gap:var(--gap,6px)}.wall.compact .tile{max-width:var(--tile-max-width);margin-inline:auto}.tile{min-width:0;width:100%;position:relative;background:#090b0d;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;aspect-ratio:16/9;height:var(--tile-height,auto);cursor:pointer}.tile img{display:block;width:100%;height:100%;object-fit:contain}.tile.person-detected{outline:3px solid var(--person-glow,#ffc107);outline-offset:-3px;box-shadow:0 0 16px 3px var(--person-glow,#ffc107);z-index:1}.tile[data-detection-animation="soft-pulse"].person-detected{animation:echo-person-pulse 1.8s ease-in-out infinite}.tile[data-detection-animation="beacon"].person-detected{animation:echo-person-pulse .75s ease-in-out infinite}.tile[data-detection-animation="corner"].person-detected{outline:none;box-shadow:none}.person-badge{position:absolute;top:7px;right:7px;padding:3px 7px;border-radius:999px;background:var(--person-glow,#ffc107);color:#111;font-size:clamp(10px,1.3vw,13px);font-weight:700;box-shadow:0 1px 4px #0008}.person-badge[hidden]{display:none}.builder-tile-actions{position:absolute;top:5px;right:5px;z-index:4;display:flex;gap:2px;padding:3px;border-radius:5px;background:rgba(8,15,22,.78);pointer-events:auto}.builder-tile-resize{position:absolute;right:4px;bottom:4px;width:18px;height:18px;z-index:4;cursor:nwse-resize;border-right:2px solid #fff;border-bottom:2px solid #fff;filter:drop-shadow(0 1px 1px #000);opacity:.85}.builder-tile-resize:hover{opacity:1}.builder-tile-actions button{width:22px;height:22px;min-width:22px;padding:0;border:1px solid rgba(255,255,255,.7);border-radius:3px;background:#18232c;color:#fff;font:600 12px/1 Arial;cursor:pointer}.builder-tile-actions button:hover,.builder-tile-actions button:focus-visible{background:#078caf;outline:2px solid #fff;outline-offset:1px}@keyframes echo-person-pulse{50%{outline-color:color-mix(in srgb,var(--person-glow,#ffc107) 35%,transparent);box-shadow:0 0 6px 1px var(--person-glow,#ffc107)}}.label{position:absolute;left:0;right:0;color:#fff;padding:5px 8px;background:linear-gradient(transparent,rgba(0,0,0,.8));font-size:clamp(11px,1.6vw,15px);text-shadow:0 1px 2px #000}.label.top{top:0;bottom:auto;background:linear-gradient(rgba(0,0,0,.8),transparent)}.label.bottom{bottom:0}.label.left{text-align:left}.label.center{text-align:center}.label.right{text-align:right}.label[hidden]{display:none}.empty{padding:16px;text-align:center;opacity:.7}`;
-var escapeAttribute = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
 // src/runtime/menu.ts
 var EchoMenu = class extends HTMLElement {
@@ -1158,114 +1158,7 @@ var EchoCardLayout = class extends HTMLElement {
   }
 };
 
-// src/runtime/menu-content.ts
-var EchoMenuMessage = class extends HTMLElement {
-  constructor() {
-    super(...arguments);
-    this.config = {};
-  }
-  setConfig(config) {
-    this.config = config || {};
-    this.render();
-    setMenuVisibility(this, this.config);
-  }
-  connectedCallback() {
-    this.render();
-    setMenuVisibility(this, this.config);
-  }
-  render() {
-    this.textContent = String(this.config.message || "");
-  }
-};
-var EchoMenuContent = class extends HTMLElement {
-  constructor() {
-    super(...arguments);
-    this.config = {};
-    this.layoutQueued = false;
-    this.onResize = () => this.queueLayout();
-  }
-  setConfig(config) {
-    this.config = config || {};
-    this.render();
-    setMenuVisibility(this, this.config);
-  }
-  set hass(value) {
-    this._hass = value;
-    this.shadowRoot?.querySelectorAll("[data-echo-content-card]").forEach((card) => {
-      card.hass = value;
-    });
-  }
-  connectedCallback() {
-    this.observer = new ResizeObserver(this.onResize);
-    this.observer.observe(this);
-    window.addEventListener("resize", this.onResize);
-  }
-  disconnectedCallback() {
-    this.observer?.disconnect();
-    this.contentObserver?.disconnect();
-    window.removeEventListener("resize", this.onResize);
-  }
-  /**
-   * Coalesce viewport and content size changes into one layout pass.
-   */
-  queueLayout() {
-    if (this.layoutQueued) return;
-    this.layoutQueued = true;
-    requestAnimationFrame(() => {
-      this.layoutQueued = false;
-      this.updateLayout();
-    });
-  }
-  updateLayout() {
-    const shell = this.shadowRoot?.querySelector(".shell");
-    const content = this.shadowRoot?.querySelector(".content");
-    if (!shell || !content || this.style.display === "none") return;
-    const previewScale = Number(this.config.preview_width) > 0 ? Math.min(1, (this.clientWidth || Number(this.config.preview_width)) / Number(this.config.preview_width)) : 1;
-    const available = Number(this.config.preview_height) > 0 ? Number(this.config.preview_height) * previewScale : Math.max(80, Math.floor(window.innerHeight - this.getBoundingClientRect().top - 6));
-    shell.style.height = `${available}px`;
-    if (this.config.content_overflow === "scroll") return;
-    const children = Array.from(content.children);
-    const canvas = children.find((child) => child.localName === "echo-menu-canvas");
-    if (canvas) {
-      content.style.height = "100%";
-      content.style.gridTemplateRows = children.map((child) => child === canvas ? "minmax(0,1fr)" : "auto").join(" ");
-      canvas.setAttribute("data-fit-preview", "");
-    }
-  }
-  async render() {
-    const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
-    const scrolling = this.config.content_overflow === "scroll";
-    root.innerHTML = `<style>:host{display:block;justify-self:stretch;align-self:stretch;width:100%;max-width:100%;min-width:0;box-sizing:border-box;overflow:${scrolling ? "visible" : "hidden"}}.shell{position:relative;width:100%;max-width:100%;min-width:0;box-sizing:border-box;min-height:80px;overflow:${scrolling ? "auto" : "hidden"};overscroll-behavior:contain;scrollbar-width:${scrolling ? "thin" : "none"}}.shell::-webkit-scrollbar{display:${scrolling ? "block" : "none"};width:${scrolling ? "7px" : "0"};height:${scrolling ? "7px" : "0"}}.content{display:grid;grid-template-columns:minmax(0,1fr);width:100%;max-width:100%;min-width:0;box-sizing:border-box;gap:6px;padding:0 4px 4px;overflow:${scrolling ? "visible" : "hidden"}}.content>*{min-width:0;max-width:100%;width:100%;box-sizing:border-box}</style><section class="shell" aria-label="Menu content"><div class="content"></div></section>`;
-    const content = root.querySelector(".content");
-    this.contentObserver?.disconnect();
-    this.contentObserver = new ResizeObserver(() => this.queueLayout());
-    this.contentObserver.observe(content);
-    const cards = Array.isArray(this.config.cards) ? this.config.cards : [];
-    try {
-      const helpers = await window.loadCardHelpers?.();
-      if (!helpers?.createCardElement) throw new Error("Card helpers unavailable");
-      for (const config of cards) {
-        if (!config || typeof config !== "object") continue;
-        const card = helpers.createCardElement(config);
-        card.dataset.echoContentCard = "";
-        if (this._hass) card.hass = this._hass;
-        content.appendChild(card);
-      }
-    } catch {
-      content.innerHTML = '<div class="empty">Menu content could not be loaded.</div>';
-    }
-    requestAnimationFrame(() => {
-      this.updateLayout();
-      requestAnimationFrame(() => this.updateLayout());
-    });
-  }
-};
-
-// src/cards.ts
-if (!customElements.get("echo-menu")) customElements.define("echo-menu", EchoMenu);
-if (!customElements.get("echo-camera-tile")) customElements.define("echo-camera-tile", EchoCameraTile);
-if (!customElements.get("echo-light-controls")) customElements.define("echo-light-controls", EchoLightControls);
-if (!customElements.get("echo-temperature-readings")) customElements.define("echo-temperature-readings", EchoTemperatureReadings);
+// src/runtime/canvas.ts
 function gridTrackStarts(template, gap) {
   const starts = [0];
   for (const track of template.matchAll(/([\d.]+)px/g)) starts.push(starts[starts.length - 1] + Number(track[1]) + (parseFloat(gap) || 0));
@@ -1995,6 +1888,115 @@ var EchoMenuCanvas = class extends HTMLElement {
     }
   }
 };
+
+// src/runtime/menu-content.ts
+var EchoMenuMessage = class extends HTMLElement {
+  constructor() {
+    super(...arguments);
+    this.config = {};
+  }
+  setConfig(config) {
+    this.config = config || {};
+    this.render();
+    setMenuVisibility(this, this.config);
+  }
+  connectedCallback() {
+    this.render();
+    setMenuVisibility(this, this.config);
+  }
+  render() {
+    this.textContent = String(this.config.message || "");
+  }
+};
+var EchoMenuContent = class extends HTMLElement {
+  constructor() {
+    super(...arguments);
+    this.config = {};
+    this.layoutQueued = false;
+    this.onResize = () => this.queueLayout();
+  }
+  setConfig(config) {
+    this.config = config || {};
+    this.render();
+    setMenuVisibility(this, this.config);
+  }
+  set hass(value) {
+    this._hass = value;
+    this.shadowRoot?.querySelectorAll("[data-echo-content-card]").forEach((card) => {
+      card.hass = value;
+    });
+  }
+  connectedCallback() {
+    this.observer = new ResizeObserver(this.onResize);
+    this.observer.observe(this);
+    window.addEventListener("resize", this.onResize);
+  }
+  disconnectedCallback() {
+    this.observer?.disconnect();
+    this.contentObserver?.disconnect();
+    window.removeEventListener("resize", this.onResize);
+  }
+  /**
+   * Coalesce viewport and content size changes into one layout pass.
+   */
+  queueLayout() {
+    if (this.layoutQueued) return;
+    this.layoutQueued = true;
+    requestAnimationFrame(() => {
+      this.layoutQueued = false;
+      this.updateLayout();
+    });
+  }
+  updateLayout() {
+    const shell = this.shadowRoot?.querySelector(".shell");
+    const content = this.shadowRoot?.querySelector(".content");
+    if (!shell || !content || this.style.display === "none") return;
+    const previewScale = Number(this.config.preview_width) > 0 ? Math.min(1, (this.clientWidth || Number(this.config.preview_width)) / Number(this.config.preview_width)) : 1;
+    const available = Number(this.config.preview_height) > 0 ? Number(this.config.preview_height) * previewScale : Math.max(80, Math.floor(window.innerHeight - this.getBoundingClientRect().top - 6));
+    shell.style.height = `${available}px`;
+    if (this.config.content_overflow === "scroll") return;
+    const children = Array.from(content.children);
+    const canvas = children.find((child) => child.localName === "echo-menu-canvas");
+    if (canvas) {
+      content.style.height = "100%";
+      content.style.gridTemplateRows = children.map((child) => child === canvas ? "minmax(0,1fr)" : "auto").join(" ");
+      canvas.setAttribute("data-fit-preview", "");
+    }
+  }
+  async render() {
+    const root = this.shadowRoot ?? this.attachShadow({ mode: "open" });
+    const scrolling = this.config.content_overflow === "scroll";
+    root.innerHTML = `<style>:host{display:block;justify-self:stretch;align-self:stretch;width:100%;max-width:100%;min-width:0;box-sizing:border-box;overflow:${scrolling ? "visible" : "hidden"}}.shell{position:relative;width:100%;max-width:100%;min-width:0;box-sizing:border-box;min-height:80px;overflow:${scrolling ? "auto" : "hidden"};overscroll-behavior:contain;scrollbar-width:${scrolling ? "thin" : "none"}}.shell::-webkit-scrollbar{display:${scrolling ? "block" : "none"};width:${scrolling ? "7px" : "0"};height:${scrolling ? "7px" : "0"}}.content{display:grid;grid-template-columns:minmax(0,1fr);width:100%;max-width:100%;min-width:0;box-sizing:border-box;gap:6px;padding:0 4px 4px;overflow:${scrolling ? "visible" : "hidden"}}.content>*{min-width:0;max-width:100%;width:100%;box-sizing:border-box}</style><section class="shell" aria-label="Menu content"><div class="content"></div></section>`;
+    const content = root.querySelector(".content");
+    this.contentObserver?.disconnect();
+    this.contentObserver = new ResizeObserver(() => this.queueLayout());
+    this.contentObserver.observe(content);
+    const cards = Array.isArray(this.config.cards) ? this.config.cards : [];
+    try {
+      const helpers = await window.loadCardHelpers?.();
+      if (!helpers?.createCardElement) throw new Error("Card helpers unavailable");
+      for (const config of cards) {
+        if (!config || typeof config !== "object") continue;
+        const card = helpers.createCardElement(config);
+        card.dataset.echoContentCard = "";
+        if (this._hass) card.hass = this._hass;
+        content.appendChild(card);
+      }
+    } catch {
+      content.innerHTML = '<div class="empty">Menu content could not be loaded.</div>';
+    }
+    requestAnimationFrame(() => {
+      this.updateLayout();
+      requestAnimationFrame(() => this.updateLayout());
+    });
+  }
+};
+
+// src/cards.ts
+if (!customElements.get("echo-menu")) customElements.define("echo-menu", EchoMenu);
+if (!customElements.get("echo-camera-tile")) customElements.define("echo-camera-tile", EchoCameraTile);
+if (!customElements.get("echo-light-controls")) customElements.define("echo-light-controls", EchoLightControls);
+if (!customElements.get("echo-temperature-readings")) customElements.define("echo-temperature-readings", EchoTemperatureReadings);
 if (!customElements.get("echo-card-layout")) customElements.define("echo-card-layout", EchoCardLayout);
 if (!customElements.get("echo-menu-canvas")) customElements.define("echo-menu-canvas", EchoMenuCanvas);
 if (!customElements.get("echo-menu-message")) customElements.define("echo-menu-message", EchoMenuMessage);
