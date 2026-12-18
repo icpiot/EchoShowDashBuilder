@@ -2040,6 +2040,330 @@ if (!customElements.get("echo-menu-canvas")) customElements.define("echo-menu-ca
 if (!customElements.get("echo-menu-message")) customElements.define("echo-menu-message", EchoMenuMessage);
 if (!customElements.get("echo-menu-content")) customElements.define("echo-menu-content", EchoMenuContent);
 
+// src/editor/menu-model.ts
+var tileHeightOptions = (height) => Array.from({ length: MAX_CONTENT_GRID_ROWS }, (_, index) => {
+  const rows = index + 1;
+  return `<option value="${rows}" ${rows === tileRowSpan(height) ? "selected" : ""}>${rows} ${rows === 1 ? "row" : "rows"}</option>`;
+}).join("");
+function menuTileLayoutMode(menu) {
+  return menu?.layout_mode === "manual" ? "manual" : "auto";
+}
+function seedMenuCanvasOrder(menus) {
+  return menus.map((menu) => {
+    if (menu.action === "navigate" || menu.canvas_order?.length) return menu;
+    const ids = [
+      ...(menu.lights || []).map((id) => `light:${id}`),
+      ...(menu.temperatures || []).map((id) => `sensor:${id}`),
+      ...(menu.cameras || []).map((id) => `camera:${id}`),
+      ...(menu.lovelace_card_ids || (menu.lovelace_card_id ? [menu.lovelace_card_id] : [])).map((id) => `card:${id}`)
+    ];
+    return ids.length ? { ...menu, canvas_order: ids } : menu;
+  });
+}
+function migrateMenuLayoutModes(config) {
+  const menus = config.menus || [];
+  if (config.camera_layout_mode !== "manual" || !menus.length || menus.some((menu) => menu.layout_mode)) return config;
+  return { ...config, menus: menus.map((menu, index) => ({ ...menu, layout_mode: index === 0 ? "manual" : "auto" })) };
+}
+function selectedLovelaceCardIds(menus) {
+  return new Set(menus.flatMap((menu) => {
+    if (menu.lovelace_card_ids?.length) return menu.lovelace_card_ids;
+    return menu.lovelace_card_id ? [menu.lovelace_card_id] : [];
+  }).map(String));
+}
+function moveCameraToPosition(order, entity, requestedPosition) {
+  const next = [...order];
+  const from = next.indexOf(entity);
+  if (from < 0 || !Number.isFinite(requestedPosition)) return next;
+  const to = Math.max(0, Math.min(next.length - 1, Math.trunc(requestedPosition)));
+  if (from === to) return next;
+  if (from < to) {
+    for (let index = from; index < to; index += 1) next[index] = next[index + 1];
+  } else {
+    for (let index = from; index > to; index -= 1) next[index] = next[index - 1];
+  }
+  next[to] = entity;
+  return next;
+}
+function moveCardToPosition(ids, cardId, requestedPosition) {
+  const next = [...ids];
+  const from = next.indexOf(cardId);
+  if (from < 0 || !Number.isFinite(requestedPosition)) return next;
+  const to = Math.max(0, Math.min(next.length - 1, Math.trunc(requestedPosition)));
+  if (from === to) return next;
+  const [card] = next.splice(from, 1);
+  next.splice(to, 0, card);
+  return next;
+}
+function normaliseMenuToggles(value) {
+  const toggles = Array.isArray(value) ? value : [];
+  const groups = { left: 0, right: 0 };
+  return toggles.map((toggle, index) => {
+    const placement = toggle?.placement === "right" ? "right" : "left";
+    groups[placement] += 1;
+    return {
+      id: String(toggle?.id || `toggle-${index + 1}`),
+      label: String(toggle?.label || `Toggle ${index + 1}`),
+      on_label: String(toggle?.on_label || ""),
+      off_label: String(toggle?.off_label || ""),
+      icon: String(toggle?.icon || ""),
+      icon_entity: String(toggle?.icon_entity || ""),
+      icon_placement: toggle?.icon_placement === "center" || toggle?.icon_placement === "right" ? toggle.icon_placement : "left",
+      state_entity: String(toggle?.state_entity || ""),
+      placement,
+      order: groups[placement],
+      active_color: String(toggle?.active_color || "#13cde5"),
+      on_service: String(toggle?.on_service || ""),
+      on_service_data: String(toggle?.on_service_data || ""),
+      off_service: String(toggle?.off_service || ""),
+      off_service_data: String(toggle?.off_service_data || ""),
+      sync_state: toggle?.sync_state !== false,
+      type: toggle?.type === "automation" ? "automation" : "script",
+      on_target: String(toggle?.on_target || ""),
+      off_target: String(toggle?.off_target || ""),
+      subtitle: String(toggle?.subtitle || ""),
+      confirm: toggle?.confirm === true,
+      off_long_press: toggle?.off_long_press === true,
+      hide_unavailable: toggle?.hide_unavailable === true
+    };
+  });
+}
+function cardLayoutsFor(ids, existing) {
+  return ids.reduce((layouts, id, index) => {
+    const current = existing?.[id] || {};
+    layouts[id] = {
+      order: Math.max(1, Math.min(ids.length, Number(current.order) || index + 1)),
+      width: Math.max(1, Math.min(3, Number(current.width) || 1)),
+      height: Math.max(1, Math.min(2, Number(current.height) || 1))
+    };
+    return layouts;
+  }, {});
+}
+function getMenuProfiles(config, cameras, lights, temperatures = []) {
+  if (Array.isArray(config.menus)) {
+    return config.menus.map((menu, index) => ({
+      id: String(menu.id || `menu-${index + 1}`),
+      label: String(menu.label || `Menu ${index + 1}`),
+      // Old setups with no icon field keep their familiar default. A blank
+      // icon field is intentional and must remain blank when the editor saves.
+      icon: Object.prototype.hasOwnProperty.call(menu, "icon") ? String(menu.icon || "") : "mdi:view-dashboard",
+      icon_entity: String(menu.icon_entity || ""),
+      icon_placement: menu.icon_placement === "center" || menu.icon_placement === "right" ? menu.icon_placement : "left",
+      cameras: Array.isArray(menu.cameras) ? menu.cameras : [],
+      lights: Array.isArray(menu.lights) ? [...menu.lights].sort((a, b) => a === "light.office_lamp" ? -1 : b === "light.office_lamp" ? 1 : 0) : [],
+      temperatures: Array.isArray(menu.temperatures) ? menu.temperatures : [],
+      action: menu.action === "navigate" ? "navigate" : "view",
+      destination: String(menu.destination || ""),
+      source: "menu",
+      lovelace_card_ids: Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.map(String) : menu.lovelace_card_id ? [String(menu.lovelace_card_id)] : [],
+      lovelace_card_id: String(menu.lovelace_card_id || ""),
+      lovelace_card_layouts: cardLayoutsFor(Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.map(String) : menu.lovelace_card_id ? [String(menu.lovelace_card_id)] : [], menu.lovelace_card_layouts),
+      content_overflow: menu.content_overflow === "scroll" ? "scroll" : "fit",
+      columns: Number(menu.columns) > 0 ? Math.max(1, Math.min(10, Number(menu.columns))) : void 0,
+      // Scrollable content owns its height and therefore cannot also have a
+      // fixed grid-row ceiling.  Keep the persisted model unambiguous.
+      rows: Number(menu.rows) > 0 ? Math.max(1, Math.min(MAX_CONTENT_GRID_ROWS, Number(menu.rows))) : void 0,
+      layout_mode: menu.layout_mode === "manual" ? "manual" : "auto",
+      item_layouts: menu.item_layouts || {},
+      canvas_order: Array.isArray(menu.canvas_order) ? menu.canvas_order.map(String) : void 0,
+      canvas_layouts: menu.canvas_layouts || {}
+    }));
+  }
+  const legacy = Array.isArray(config.menu) && config.menu.length ? config.menu : ["cameras"];
+  return legacy.map((key, index) => ({
+    id: key || `menu-${index + 1}`,
+    label: key ? key[0].toUpperCase() + key.slice(1) : `Menu ${index + 1}`,
+    icon: key === "cameras" ? "mdi:cctv" : key === "lights" ? "mdi:lightbulb" : "mdi:home",
+    cameras: key === "cameras" ? config.included_cameras || cameras.map((camera) => camera.entityId) : [],
+    lights: key === "lights" ? config.included_lights || lights.map((light) => light.entity_id) : [],
+    temperatures: key === "temperature" ? config.included_temperatures || temperatures.map((sensor) => sensor.entity_id) : [],
+    canvas_order: void 0,
+    canvas_layouts: {},
+    action: "view",
+    destination: ""
+  }));
+}
+
+// src/editor/menu-actions.ts
+function rememberOpenPickers(root, openMenuPickers) {
+  root.querySelectorAll("[data-menu-card]").forEach((card) => {
+    const id = card.dataset.menuCard || "";
+    openMenuPickers[id] = Object.fromEntries(Array.from(card.querySelectorAll("details.content-picker[data-menu-picker]"), (picker) => [picker.dataset.menuPicker || "", picker.open]));
+  });
+}
+function bindMenuBasics(root, state, emitCurrentConfig, getCurrentConfig, mountRuntimePreview) {
+  const { readMenuProfiles: readMenuProfiles2, emit } = state;
+  root.querySelectorAll("[data-menu-default]").forEach((input) => input.addEventListener("change", () => {
+    const menus = readMenuProfiles2();
+    const menuId = input.closest("[data-menu-card]")?.dataset.menuCard || "";
+    const default_menu_id = input.checked ? menuId : menus[0]?.id || "";
+    emit({ menus, default_menu_id }, true);
+  }));
+  root.querySelectorAll("[data-menu-order]").forEach((input) => input.addEventListener("change", () => {
+    const menus = readMenuProfiles2();
+    const menuId = input.closest("[data-menu-card]")?.dataset.menuCard || "";
+    const from = menus.findIndex((menu) => menu.id === menuId);
+    const to = Math.max(0, Math.min(menus.length - 1, Number(input.value) - 1));
+    if (from < 0 || from === to) return;
+    const [moved] = menus.splice(from, 1);
+    menus.splice(to, 0, moved);
+    emit({ menus }, true);
+  }));
+  root.querySelectorAll("[data-menu-action], [data-menu-destination], [data-menu-source], [data-menu-icon-placement], [data-menu-content-overflow], [data-menu-columns], [data-menu-rows], [data-preview-content-overflow], [data-preview-columns], [data-preview-rows], [data-preview-layout-mode], [data-order], [data-overlay-h], [data-overlay-v], [data-span], [data-camera-fit], [data-camera-refresh], #camera-refresh-default, #kiosk-mode").forEach((input) => input.addEventListener("change", () => {
+    const changedColumns = input.matches("[data-preview-columns]") ? Math.max(0, Math.min(10, Number(input.value) || 0)) : void 0;
+    const changedRows = input.matches("[data-preview-rows]") ? Math.max(0, Math.min(MAX_CONTENT_GRID_ROWS, Number(input.value) || 0)) : void 0;
+    emitCurrentConfig();
+    if (input.matches("[data-camera-fit], [data-menu-columns], [data-menu-rows], [data-menu-content-overflow], [data-preview-columns], [data-preview-rows], [data-preview-content-overflow], [data-preview-layout-mode]")) {
+      const current = getCurrentConfig().menus.find((menu) => menu.id === state.selectedMenuId);
+      if (current) {
+        if (changedColumns !== void 0) current.columns = changedColumns || void 0;
+        if (changedRows !== void 0) current.rows = changedRows || void 0;
+        void mountRuntimePreview(current);
+      }
+    }
+  }));
+}
+function bindMenuUpdates(root, { readMenuProfiles: readMenuProfiles2, emit }) {
+  const updateMenus = (rerender = false, persist = true) => {
+    if (persist) emit({ menus: readMenuProfiles2() }, rerender);
+    if (!rerender) {
+      root.querySelectorAll("[data-menu-card]").forEach((card, index) => {
+        const menu = readMenuProfiles2()[index];
+        if (!menu) return;
+        const counts = {
+          cameras: ["[data-menu-camera]", "Cameras", menu.cameras?.length || 0],
+          lights: ["[data-menu-light]", "Choose lights", menu.lights?.length || 0],
+          temperatures: ["[data-menu-temperature]", "Temperature sensors", menu.temperatures?.length || 0],
+          cards: ["[data-menu-lovelace-card]:checked", "Saved cards", menu.lovelace_card_ids?.length || 0]
+        };
+        card.querySelectorAll("details.content-picker[data-menu-picker]").forEach((picker) => {
+          const [selector, name, count] = counts[picker.dataset.menuPicker || ""] || ["", "", 0];
+          const title = picker.querySelector("summary");
+          if (title) {
+            title.textContent = `${name} \xB7 ${count} selected`;
+          }
+        });
+      });
+    }
+  };
+  root.querySelectorAll("[data-menu-label], [data-menu-icon], [data-menu-icon-entity], [data-menu-custom-destination]").forEach((input) => input.addEventListener("change", () => {
+    const card = input.closest("[data-menu-card]");
+    const index = Array.from(root.querySelectorAll("[data-menu-card]")).indexOf(card);
+    const label = card?.querySelector("[data-menu-label]")?.value.trim() || `Menu ${index + 1}`;
+    if (card) card.querySelector("summary").textContent = `Menu ${index + 1}: ${label}`;
+    updateMenus();
+  }));
+  return updateMenus;
+}
+function bindInclusion(root, state, applyDraft) {
+  const { readMenuProfiles: readMenuProfiles2, emit, rememberPickers } = state;
+  root.querySelectorAll("[data-menu-action]").forEach((select) => select.addEventListener("change", () => {
+    const menus = readMenuProfiles2();
+    const menu = menus.find((item) => item.id === select.closest("[data-menu-card]")?.dataset.menuCard);
+    emit({ menus }, true);
+  }));
+  root.querySelectorAll("[data-menu-lovelace-card], [data-menu-camera], [data-menu-light], [data-menu-temperature]").forEach((input) => input.addEventListener("change", () => {
+    const card = input.closest("[data-menu-card]");
+    const picker = input.closest("details[data-menu-picker]");
+    picker?.querySelector(".tile-add-warning")?.remove();
+    const current = readMenuProfiles2();
+    const menu = current.find((item) => item.id === card?.dataset.menuCard);
+    if (!menu) return;
+    const kind = input.hasAttribute("data-menu-camera") ? "camera" : input.hasAttribute("data-menu-light") ? "light" : input.hasAttribute("data-menu-temperature") ? "sensor" : "card";
+    if (input.checked) {
+      const id = `${kind}:${input.value}`;
+      const canvas = root.querySelector(".runtime-preview-content echo-menu-canvas");
+      const grid = menu.id === state.selectedMenuId ? canvas?.getGridPlacement() : void 0;
+      const reject = (message) => {
+        input.checked = false;
+        const warning = document.createElement("p");
+        warning.className = "tile-add-warning";
+        warning.setAttribute("role", "alert");
+        warning.textContent = message;
+        input.closest("label")?.after(warning);
+      };
+      if (!grid) {
+        reject("The menu preview is loading. Try adding the tile again.");
+        return;
+      }
+      const occupied = Object.values(grid.positions);
+      const maxRows = menu.content_overflow === "scroll" ? grid.rows + 1 : Math.max(1, menu.rows || grid.rows);
+      let free;
+      for (let row = 1; row <= maxRows && !free; row++) {
+        for (let column = 1; column <= grid.columns; column++) {
+          if (occupied.some((tile) => row >= tile.row && row < tile.row + tile.height && column >= tile.column && column < tile.column + tile.width)) continue;
+          free = { row, column, width: 1, height: 1 };
+          break;
+        }
+      }
+      if (!free) {
+        reject("No room for this tile. Add grid rows or columns, or change Content below menu to Scrollable.");
+        return;
+      }
+      if (occupied.length || menu.rows || menu.columns || menu.layout_mode === "manual") {
+        menu.canvas_layouts = { ...menu.canvas_layouts, ...grid.positions, [id]: free };
+        menu.canvas_order = [.../* @__PURE__ */ new Set([...menu.canvas_order || [], ...Object.keys(grid.positions), id])];
+        menu.layout_mode = "manual";
+        menu.columns = grid.columns;
+      }
+    }
+    if (kind === "card") menu.lovelace_card_layouts = cardLayoutsFor(menu.lovelace_card_ids || [], menu.lovelace_card_layouts);
+    rememberPickers();
+    applyDraft(current);
+  }));
+}
+function bindMenuOrdering(root, { readMenuProfiles: readMenuProfiles2, emit, rememberPickers }, filterArea) {
+  root.querySelectorAll("[data-menu-destination]").forEach((select) => select.addEventListener("change", () => {
+    emit({ menus: readMenuProfiles2() }, true);
+  }));
+  root.querySelectorAll("[data-light-order]").forEach((select) => select.addEventListener("change", () => {
+    const card = select.closest("[data-menu-card]");
+    const menuId = card?.dataset.menuCard || "";
+    const lightId = select.dataset.lightId || "";
+    if (!menuId || !lightId) return;
+    const menus = readMenuProfiles2();
+    const menu = menus.find((entry) => entry.id === menuId);
+    if (!menu) return;
+    menu.lights = moveCardToPosition([...menu.lights || []], lightId, Number(select.value) - 1);
+    emit({ menus }, true);
+  }));
+  root.querySelectorAll("[data-menu-area]").forEach((select) => select.addEventListener("change", () => {
+    const card = select.closest("[data-menu-card]");
+    const menuId = card?.dataset.menuCard;
+    if (!menuId) return;
+    rememberPickers();
+    filterArea(menuId, select.value);
+  }));
+}
+function bindMenuList(root, state, openMenuCards) {
+  const { readMenuProfiles: readMenuProfiles2, emit } = state;
+  root.querySelectorAll("[data-remove-menu]").forEach((button) => button.addEventListener("click", () => {
+    const removedId = button.closest("[data-menu-card]")?.dataset.menuCard;
+    const next = readMenuProfiles2().filter((menu) => menu.id !== removedId);
+    if (next.length) {
+      state.selectedMenuId = next[0].id;
+      const default_menu_id = state.defaultMenuId === removedId ? next[0].id : state.defaultMenuId || next[0].id;
+      emit({ menus: next, default_menu_id }, true);
+    }
+  }));
+  root.querySelector("#add-menu")?.addEventListener("click", () => {
+    const next = readMenuProfiles2();
+    let index = next.length + 1;
+    while (next.some((menu) => menu.id === `menu-${index}`)) index += 1;
+    next.push({ id: `menu-${index}`, label: `Menu ${index}`, icon: "mdi:view-dashboard", cameras: [], lights: [], temperatures: [], action: "view", destination: "" });
+    state.selectedMenuId = `menu-${index}`;
+    openMenuCards[`menu-${index}`] = true;
+    emit({ menus: next, default_menu_id: state.defaultMenuId || next[0]?.id }, true);
+    setTimeout(() => {
+      const card = state.root?.querySelector(`[data-menu-card="${CSS.escape(`menu-${index}`)}"]`);
+      if (card) {
+        card.open = true;
+        openMenuCards[`menu-${index}`] = true;
+      }
+    }, 0);
+  });
+}
+
 // src/editor/fields.ts
 var MENU_ICON_CHOICES = [
   ["", "No icon"],
@@ -2270,150 +2594,6 @@ function detectionMarkup({ detectionTypes }) {
 }
 function setupMarkup({ detectionTypes, cameraRefreshInterval }, savedCardLibrary, detectionEditors) {
   return `<div class="section" id="system-setup"><h3>System Setup</h3>${savedCardLibrary}<div class="system-setup-card"><h4>Camera and detection defaults</h4><div class="row"><label>Default camera image refresh <select id="camera-refresh-default">${[100, 250, 500, 1e3, 2e3, 3e3, 5e3, 1e4, 15e3].map((value) => `<option value="${value}" ${cameraRefreshInterval === value ? "selected" : ""}>${value === 100 ? "Every 100 ms (10 fps, maximum load)" : value === 250 ? "Every 250 ms (4 fps, high load)" : value === 500 ? "Every 500 ms (2 fps)" : `Every ${value / 1e3} seconds`}</option>`).join("")}</select></label></div><div class="hint">Per-camera overrides remain inside each camera.</div><div class="detection-settings"><h4>Detection styles (${detectionTypes.length})</h4><div class="hint">Types are discovered from matching entity names.</div>${detectionEditors}<button id="add-detection-type" type="button">Add detection type</button></div></div></div>`;
-}
-
-// src/editor/menu-model.ts
-var tileHeightOptions = (height) => Array.from({ length: MAX_CONTENT_GRID_ROWS }, (_, index) => {
-  const rows = index + 1;
-  return `<option value="${rows}" ${rows === tileRowSpan(height) ? "selected" : ""}>${rows} ${rows === 1 ? "row" : "rows"}</option>`;
-}).join("");
-function menuTileLayoutMode(menu) {
-  return menu?.layout_mode === "manual" ? "manual" : "auto";
-}
-function seedMenuCanvasOrder(menus) {
-  return menus.map((menu) => {
-    if (menu.action === "navigate" || menu.canvas_order?.length) return menu;
-    const ids = [
-      ...(menu.lights || []).map((id) => `light:${id}`),
-      ...(menu.temperatures || []).map((id) => `sensor:${id}`),
-      ...(menu.cameras || []).map((id) => `camera:${id}`),
-      ...(menu.lovelace_card_ids || (menu.lovelace_card_id ? [menu.lovelace_card_id] : [])).map((id) => `card:${id}`)
-    ];
-    return ids.length ? { ...menu, canvas_order: ids } : menu;
-  });
-}
-function migrateMenuLayoutModes(config) {
-  const menus = config.menus || [];
-  if (config.camera_layout_mode !== "manual" || !menus.length || menus.some((menu) => menu.layout_mode)) return config;
-  return { ...config, menus: menus.map((menu, index) => ({ ...menu, layout_mode: index === 0 ? "manual" : "auto" })) };
-}
-function selectedLovelaceCardIds(menus) {
-  return new Set(menus.flatMap((menu) => {
-    if (menu.lovelace_card_ids?.length) return menu.lovelace_card_ids;
-    return menu.lovelace_card_id ? [menu.lovelace_card_id] : [];
-  }).map(String));
-}
-function moveCameraToPosition(order, entity, requestedPosition) {
-  const next = [...order];
-  const from = next.indexOf(entity);
-  if (from < 0 || !Number.isFinite(requestedPosition)) return next;
-  const to = Math.max(0, Math.min(next.length - 1, Math.trunc(requestedPosition)));
-  if (from === to) return next;
-  if (from < to) {
-    for (let index = from; index < to; index += 1) next[index] = next[index + 1];
-  } else {
-    for (let index = from; index > to; index -= 1) next[index] = next[index - 1];
-  }
-  next[to] = entity;
-  return next;
-}
-function moveCardToPosition(ids, cardId, requestedPosition) {
-  const next = [...ids];
-  const from = next.indexOf(cardId);
-  if (from < 0 || !Number.isFinite(requestedPosition)) return next;
-  const to = Math.max(0, Math.min(next.length - 1, Math.trunc(requestedPosition)));
-  if (from === to) return next;
-  const [card] = next.splice(from, 1);
-  next.splice(to, 0, card);
-  return next;
-}
-function normaliseMenuToggles(value) {
-  const toggles = Array.isArray(value) ? value : [];
-  const groups = { left: 0, right: 0 };
-  return toggles.map((toggle, index) => {
-    const placement = toggle?.placement === "right" ? "right" : "left";
-    groups[placement] += 1;
-    return {
-      id: String(toggle?.id || `toggle-${index + 1}`),
-      label: String(toggle?.label || `Toggle ${index + 1}`),
-      on_label: String(toggle?.on_label || ""),
-      off_label: String(toggle?.off_label || ""),
-      icon: String(toggle?.icon || ""),
-      icon_entity: String(toggle?.icon_entity || ""),
-      icon_placement: toggle?.icon_placement === "center" || toggle?.icon_placement === "right" ? toggle.icon_placement : "left",
-      state_entity: String(toggle?.state_entity || ""),
-      placement,
-      order: groups[placement],
-      active_color: String(toggle?.active_color || "#13cde5"),
-      on_service: String(toggle?.on_service || ""),
-      on_service_data: String(toggle?.on_service_data || ""),
-      off_service: String(toggle?.off_service || ""),
-      off_service_data: String(toggle?.off_service_data || ""),
-      sync_state: toggle?.sync_state !== false,
-      type: toggle?.type === "automation" ? "automation" : "script",
-      on_target: String(toggle?.on_target || ""),
-      off_target: String(toggle?.off_target || ""),
-      subtitle: String(toggle?.subtitle || ""),
-      confirm: toggle?.confirm === true,
-      off_long_press: toggle?.off_long_press === true,
-      hide_unavailable: toggle?.hide_unavailable === true
-    };
-  });
-}
-function cardLayoutsFor(ids, existing) {
-  return ids.reduce((layouts, id, index) => {
-    const current = existing?.[id] || {};
-    layouts[id] = {
-      order: Math.max(1, Math.min(ids.length, Number(current.order) || index + 1)),
-      width: Math.max(1, Math.min(3, Number(current.width) || 1)),
-      height: Math.max(1, Math.min(2, Number(current.height) || 1))
-    };
-    return layouts;
-  }, {});
-}
-function getMenuProfiles(config, cameras, lights, temperatures = []) {
-  if (Array.isArray(config.menus)) {
-    return config.menus.map((menu, index) => ({
-      id: String(menu.id || `menu-${index + 1}`),
-      label: String(menu.label || `Menu ${index + 1}`),
-      // Old setups with no icon field keep their familiar default. A blank
-      // icon field is intentional and must remain blank when the editor saves.
-      icon: Object.prototype.hasOwnProperty.call(menu, "icon") ? String(menu.icon || "") : "mdi:view-dashboard",
-      icon_entity: String(menu.icon_entity || ""),
-      icon_placement: menu.icon_placement === "center" || menu.icon_placement === "right" ? menu.icon_placement : "left",
-      cameras: Array.isArray(menu.cameras) ? menu.cameras : [],
-      lights: Array.isArray(menu.lights) ? [...menu.lights].sort((a, b) => a === "light.office_lamp" ? -1 : b === "light.office_lamp" ? 1 : 0) : [],
-      temperatures: Array.isArray(menu.temperatures) ? menu.temperatures : [],
-      action: menu.action === "navigate" ? "navigate" : "view",
-      destination: String(menu.destination || ""),
-      source: "menu",
-      lovelace_card_ids: Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.map(String) : menu.lovelace_card_id ? [String(menu.lovelace_card_id)] : [],
-      lovelace_card_id: String(menu.lovelace_card_id || ""),
-      lovelace_card_layouts: cardLayoutsFor(Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.map(String) : menu.lovelace_card_id ? [String(menu.lovelace_card_id)] : [], menu.lovelace_card_layouts),
-      content_overflow: menu.content_overflow === "scroll" ? "scroll" : "fit",
-      columns: Number(menu.columns) > 0 ? Math.max(1, Math.min(10, Number(menu.columns))) : void 0,
-      // Scrollable content owns its height and therefore cannot also have a
-      // fixed grid-row ceiling.  Keep the persisted model unambiguous.
-      rows: Number(menu.rows) > 0 ? Math.max(1, Math.min(MAX_CONTENT_GRID_ROWS, Number(menu.rows))) : void 0,
-      layout_mode: menu.layout_mode === "manual" ? "manual" : "auto",
-      item_layouts: menu.item_layouts || {},
-      canvas_order: Array.isArray(menu.canvas_order) ? menu.canvas_order.map(String) : void 0,
-      canvas_layouts: menu.canvas_layouts || {}
-    }));
-  }
-  const legacy = Array.isArray(config.menu) && config.menu.length ? config.menu : ["cameras"];
-  return legacy.map((key, index) => ({
-    id: key || `menu-${index + 1}`,
-    label: key ? key[0].toUpperCase() + key.slice(1) : `Menu ${index + 1}`,
-    icon: key === "cameras" ? "mdi:cctv" : key === "lights" ? "mdi:lightbulb" : "mdi:home",
-    cameras: key === "cameras" ? config.included_cameras || cameras.map((camera) => camera.entityId) : [],
-    lights: key === "lights" ? config.included_lights || lights.map((light) => light.entity_id) : [],
-    temperatures: key === "temperature" ? config.included_temperatures || temperatures.map((sensor) => sensor.entity_id) : [],
-    canvas_order: void 0,
-    canvas_layouts: {},
-    action: "view",
-    destination: ""
-  }));
 }
 
 // src/editor/preview-frame.ts
@@ -5717,7 +5897,6 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       }
     }));
     selectPage(this.activeWorkspacePage);
-    const owner = this;
     bindDashboardMaintenance(root, {
       callWS: (message) => this.callWS(message),
       location: window.location,
@@ -5736,11 +5915,23 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       render: () => this.render()
     });
     const readMenuProfiles2 = () => readMenuProfiles(root, this.shadowRoot, this.config, menuProfiles);
-    const rememberOpenPickers = () => {
-      root.querySelectorAll("[data-menu-card]").forEach((card) => {
-        const id = card.dataset.menuCard || "";
-        _EchoShowEditor.openMenuPickers[id] = Object.fromEntries(Array.from(card.querySelectorAll("details.content-picker[data-menu-picker]"), (picker) => [picker.dataset.menuPicker || "", picker.open]));
-      });
+    const owner = this;
+    const menuActions = {
+      readMenuProfiles: readMenuProfiles2,
+      emit: headerControls.emit,
+      get selectedMenuId() {
+        return owner.selectedMenuId;
+      },
+      set selectedMenuId(id) {
+        owner.selectedMenuId = id;
+      },
+      get defaultMenuId() {
+        return owner.config.default_menu_id;
+      },
+      get root() {
+        return owner.shadowRoot;
+      },
+      rememberPickers: () => rememberOpenPickers(root, _EchoShowEditor.openMenuPickers)
     };
     const openBuilderDialog = bindProfileActions(root, savedProfiles, selectedProfileId, {
       selectProfile: (id, resetMenu) => {
@@ -5794,35 +5985,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     };
     const bindPreviewDevicePreset = (scope) => scope.querySelectorAll("[data-preview-device-preset]").forEach((input) => input.addEventListener("change", () => refreshPreviewDevicePreset(input)));
     bindPreviewDevicePreset(root);
-    root.querySelectorAll("[data-menu-default]").forEach((input) => input.addEventListener("change", () => {
-      const menus = readMenuProfiles2();
-      const menuId = input.closest("[data-menu-card]")?.dataset.menuCard || "";
-      const default_menu_id = input.checked ? menuId : menus[0]?.id || "";
-      this.emit({ menus, default_menu_id }, true);
-    }));
-    root.querySelectorAll("[data-menu-order]").forEach((input) => input.addEventListener("change", () => {
-      const menus = readMenuProfiles2();
-      const menuId = input.closest("[data-menu-card]")?.dataset.menuCard || "";
-      const from = menus.findIndex((menu) => menu.id === menuId);
-      const to = Math.max(0, Math.min(menus.length - 1, Number(input.value) - 1));
-      if (from < 0 || from === to) return;
-      const [moved] = menus.splice(from, 1);
-      menus.splice(to, 0, moved);
-      this.emit({ menus }, true);
-    }));
-    root.querySelectorAll("[data-menu-action], [data-menu-destination], [data-menu-source], [data-menu-icon-placement], [data-menu-content-overflow], [data-menu-columns], [data-menu-rows], [data-preview-content-overflow], [data-preview-columns], [data-preview-rows], [data-preview-layout-mode], [data-order], [data-overlay-h], [data-overlay-v], [data-span], [data-camera-fit], [data-camera-refresh], #camera-refresh-default, #kiosk-mode").forEach((input) => input.addEventListener("change", () => {
-      const changedColumns = input.matches("[data-preview-columns]") ? Math.max(0, Math.min(10, Number(input.value) || 0)) : void 0;
-      const changedRows = input.matches("[data-preview-rows]") ? Math.max(0, Math.min(MAX_CONTENT_GRID_ROWS, Number(input.value) || 0)) : void 0;
-      this.emitCurrentConfig();
-      if (input.matches("[data-camera-fit], [data-menu-columns], [data-menu-rows], [data-menu-content-overflow], [data-preview-columns], [data-preview-rows], [data-preview-content-overflow], [data-preview-layout-mode]")) {
-        const current = this.getCurrentConfig().menus.find((menu) => menu.id === this.selectedMenuId);
-        if (current) {
-          if (changedColumns !== void 0) current.columns = changedColumns || void 0;
-          if (changedRows !== void 0) current.rows = changedRows || void 0;
-          void mountRuntimePreview(current);
-        }
-      }
-    }));
+    bindMenuBasics(root, menuActions, () => this.emitCurrentConfig(), headerControls.getCurrentConfig, mountRuntimePreview);
     root.querySelectorAll("[data-preview-content-overflow]").forEach((input) => input.addEventListener("change", () => {
       const rows = input.closest("[data-preview-settings]")?.querySelector("[data-preview-rows]");
       const warning = input.closest("[data-preview-settings]")?.querySelector(".preview-row-warning");
@@ -5913,97 +6076,18 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       const current = this.getCurrentConfig().menus.find((menu) => menu.id === this.selectedMenuId);
       if (current) current.columns = Math.max(0, Math.min(10, Number(input.value) || 0)) || void 0;
     }, true));
-    const updateMenus = (rerender = false, persist = true) => {
-      if (persist) this.emit({ menus: readMenuProfiles2() }, rerender);
-      if (!rerender) {
-        root.querySelectorAll("[data-menu-card]").forEach((card, index) => {
-          const menu = readMenuProfiles2()[index];
-          if (!menu) return;
-          const counts = {
-            cameras: ["[data-menu-camera]", "Cameras", menu.cameras?.length || 0],
-            lights: ["[data-menu-light]", "Choose lights", menu.lights?.length || 0],
-            temperatures: ["[data-menu-temperature]", "Temperature sensors", menu.temperatures?.length || 0],
-            cards: ["[data-menu-lovelace-card]:checked", "Saved cards", menu.lovelace_card_ids?.length || 0]
-          };
-          card.querySelectorAll("details.content-picker[data-menu-picker]").forEach((picker) => {
-            const [selector, name, count] = counts[picker.dataset.menuPicker || ""] || ["", "", 0];
-            const title = picker.querySelector("summary");
-            if (title) {
-              title.textContent = `${name} \xB7 ${count} selected`;
-            }
-          });
-        });
-      }
-    };
-    root.querySelectorAll("[data-menu-label], [data-menu-icon], [data-menu-icon-entity], [data-menu-custom-destination]").forEach((input) => input.addEventListener("change", () => {
-      const card = input.closest("[data-menu-card]");
-      const index = Array.from(root.querySelectorAll("[data-menu-card]")).indexOf(card);
-      const label = card?.querySelector("[data-menu-label]")?.value.trim() || `Menu ${index + 1}`;
-      if (card) card.querySelector("summary").textContent = `Menu ${index + 1}: ${label}`;
-      updateMenus();
-    }));
+    const updateMenus = bindMenuUpdates(root, menuActions);
     bindIconPickers(
       root,
       loadIcons,
       updateMenus,
       () => this.emit({ menu_toggles: readMenuToggles() }, false)
     );
-    root.querySelectorAll("[data-menu-action]").forEach((select) => select.addEventListener("change", () => {
-      const menus = readMenuProfiles2();
-      const menu = menus.find((item) => item.id === select.closest("[data-menu-card]")?.dataset.menuCard);
-      this.emit({ menus }, true);
-    }));
-    root.querySelectorAll("[data-menu-lovelace-card], [data-menu-camera], [data-menu-light], [data-menu-temperature]").forEach((input) => input.addEventListener("change", () => {
-      const card = input.closest("[data-menu-card]");
-      const picker = input.closest("details[data-menu-picker]");
-      picker?.querySelector(".tile-add-warning")?.remove();
-      const current = readMenuProfiles2();
-      const menu = current.find((item) => item.id === card?.dataset.menuCard);
-      if (!menu) return;
-      const kind = input.hasAttribute("data-menu-camera") ? "camera" : input.hasAttribute("data-menu-light") ? "light" : input.hasAttribute("data-menu-temperature") ? "sensor" : "card";
-      if (input.checked) {
-        const id = `${kind}:${input.value}`;
-        const canvas = root.querySelector(".runtime-preview-content echo-menu-canvas");
-        const grid = menu.id === this.selectedMenuId ? canvas?.getGridPlacement() : void 0;
-        const reject = (message) => {
-          input.checked = false;
-          const warning = document.createElement("p");
-          warning.className = "tile-add-warning";
-          warning.setAttribute("role", "alert");
-          warning.textContent = message;
-          input.closest("label")?.after(warning);
-        };
-        if (!grid) {
-          reject("The menu preview is loading. Try adding the tile again.");
-          return;
-        }
-        const occupied = Object.values(grid.positions);
-        const maxRows = menu.content_overflow === "scroll" ? grid.rows + 1 : Math.max(1, menu.rows || grid.rows);
-        let free;
-        for (let row = 1; row <= maxRows && !free; row++) {
-          for (let column = 1; column <= grid.columns; column++) {
-            if (occupied.some((tile) => row >= tile.row && row < tile.row + tile.height && column >= tile.column && column < tile.column + tile.width)) continue;
-            free = { row, column, width: 1, height: 1 };
-            break;
-          }
-        }
-        if (!free) {
-          reject("No room for this tile. Add grid rows or columns, or change Content below menu to Scrollable.");
-          return;
-        }
-        if (occupied.length || menu.rows || menu.columns || menu.layout_mode === "manual") {
-          menu.canvas_layouts = { ...menu.canvas_layouts, ...grid.positions, [id]: free };
-          menu.canvas_order = [.../* @__PURE__ */ new Set([...menu.canvas_order || [], ...Object.keys(grid.positions), id])];
-          menu.layout_mode = "manual";
-          menu.columns = grid.columns;
-        }
-      }
-      if (kind === "card") menu.lovelace_card_layouts = cardLayoutsFor(menu.lovelace_card_ids || [], menu.lovelace_card_layouts);
-      rememberOpenPickers();
+    bindInclusion(root, menuActions, (current) => {
       this.config = { ...this.config, menus: current };
       this.hasUnsavedChanges = true;
       this.render();
-    }));
+    });
     root.querySelectorAll("[data-card-order], [data-card-width], [data-card-height]").forEach((select) => select.addEventListener("change", () => {
       const menuCard = select.closest("[data-menu-card]");
       const menuId = menuCard?.dataset.menuCard || "";
@@ -6156,28 +6240,10 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         this.render();
       });
     });
-    root.querySelectorAll("[data-menu-destination]").forEach((select) => select.addEventListener("change", () => {
-      this.emit({ menus: readMenuProfiles2() }, true);
-    }));
-    root.querySelectorAll("[data-light-order]").forEach((select) => select.addEventListener("change", () => {
-      const card = select.closest("[data-menu-card]");
-      const menuId = card?.dataset.menuCard || "";
-      const lightId = select.dataset.lightId || "";
-      if (!menuId || !lightId) return;
-      const menus = readMenuProfiles2();
-      const menu = menus.find((entry) => entry.id === menuId);
-      if (!menu) return;
-      menu.lights = moveCardToPosition([...menu.lights || []], lightId, Number(select.value) - 1);
-      this.emit({ menus }, true);
-    }));
-    root.querySelectorAll("[data-menu-area]").forEach((select) => select.addEventListener("change", () => {
-      const card = select.closest("[data-menu-card]");
-      const menuId = card?.dataset.menuCard;
-      if (!menuId) return;
-      rememberOpenPickers();
-      this.menuAreaFilters[menuId] = select.value;
+    bindMenuOrdering(root, menuActions, (menuId, value) => {
+      this.menuAreaFilters[menuId] = value;
       this.render();
-    }));
+    });
     const editor = this;
     bindHolderActions(root, cardLibrary, menuProfiles, {
       get config() {
@@ -6195,31 +6261,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       emit: (patch, rerender) => this.emit(patch, rerender),
       render: () => this.render()
     });
-    root.querySelectorAll("[data-remove-menu]").forEach((button) => button.addEventListener("click", () => {
-      const removedId = button.closest("[data-menu-card]")?.dataset.menuCard;
-      const next = readMenuProfiles2().filter((menu) => menu.id !== removedId);
-      if (next.length) {
-        this.selectedMenuId = next[0].id;
-        const default_menu_id = this.config.default_menu_id === removedId ? next[0].id : this.config.default_menu_id || next[0].id;
-        this.emit({ menus: next, default_menu_id }, true);
-      }
-    }));
-    root.querySelector("#add-menu")?.addEventListener("click", () => {
-      const next = readMenuProfiles2();
-      let index = next.length + 1;
-      while (next.some((menu) => menu.id === `menu-${index}`)) index += 1;
-      next.push({ id: `menu-${index}`, label: `Menu ${index}`, icon: "mdi:view-dashboard", cameras: [], lights: [], temperatures: [], action: "view", destination: "" });
-      this.selectedMenuId = `menu-${index}`;
-      _EchoShowEditor.openMenuCards[`menu-${index}`] = true;
-      this.emit({ menus: next, default_menu_id: this.config.default_menu_id || next[0]?.id }, true);
-      setTimeout(() => {
-        const card = this.shadowRoot?.querySelector(`[data-menu-card="${CSS.escape(`menu-${index}`)}"]`);
-        if (card) {
-          card.open = true;
-          _EchoShowEditor.openMenuCards[`menu-${index}`] = true;
-        }
-      }, 0);
-    });
+    bindMenuList(root, menuActions, _EchoShowEditor.openMenuCards);
     const readMenuToggles = bindStatusControls(root, headerControls);
     const readActionLibrary = () => this.getCurrentConfig().action_library || [];
     root.querySelector("#add-camera-action")?.addEventListener("click", () => {

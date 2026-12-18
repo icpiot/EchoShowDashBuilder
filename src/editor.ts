@@ -1,3 +1,6 @@
+import {
+  bindInclusion, bindMenuBasics, bindMenuList, bindMenuOrdering, bindMenuUpdates, rememberOpenPickers,
+} from "./editor/menu-actions";
 import { bindIconPickers, loadMdiIconNames, type IconCache } from "./editor/icons";
 import { arrangeMenuPanels, markSelectedMenu, menuContentMarkup, menuEditors, menuStructure } from "./editor/menu-view";
 import {
@@ -24,7 +27,6 @@ import { bindHolderActions, resolveLovelaceCards } from "./editor/card-holder";
 import { cameraWallLayout } from "./camera-wall-layout";
 import { MAX_CONTENT_GRID_ROWS, tileRowSpan } from "./grid-size";
 import { menuBarLayoutKey } from "./menu-bar-grid";
-import type { CanvasPosition } from "./runtime/ha";
 import {
   tileHeightOptions,
   menuTileLayoutMode,
@@ -752,7 +754,6 @@ class EchoShowEditor extends HTMLElement {
       if (card) { card.open = true; card.scrollIntoView({ behavior: "smooth", block: "start" }); }
     }));
     selectPage(this.activeWorkspacePage);
-    const owner = this;
     bindDashboardMaintenance(root, {
       callWS: (message) => this.callWS(message),
       location: window.location,
@@ -765,11 +766,14 @@ class EchoShowEditor extends HTMLElement {
       render: () => this.render(),
     });
     const readMenuProfiles = () => readMenuProfilesFromForm(root, this.shadowRoot, this.config, menuProfiles);
-    const rememberOpenPickers = () => {
-      root.querySelectorAll<HTMLElement>("[data-menu-card]").forEach((card) => {
-        const id = card.dataset.menuCard || "";
-        EchoShowEditor.openMenuPickers[id] = Object.fromEntries(Array.from(card.querySelectorAll<HTMLDetailsElement>("details.content-picker[data-menu-picker]"), (picker) => [picker.dataset.menuPicker || "", picker.open]));
-      });
+    const owner = this;
+    const menuActions = {
+      readMenuProfiles, emit: headerControls.emit,
+      get selectedMenuId() { return owner.selectedMenuId; },
+      set selectedMenuId(id: string) { owner.selectedMenuId = id; },
+      get defaultMenuId() { return owner.config.default_menu_id; },
+      get root() { return owner.shadowRoot; },
+      rememberPickers: () => rememberOpenPickers(root, EchoShowEditor.openMenuPickers),
     };
     const openBuilderDialog = bindProfileActions(root, savedProfiles, selectedProfileId, {
       selectProfile: (id, resetMenu) => {
@@ -829,9 +833,7 @@ class EchoShowEditor extends HTMLElement {
     };
     const bindPreviewDevicePreset = (scope: ParentNode) => scope.querySelectorAll<HTMLSelectElement>("[data-preview-device-preset]").forEach((input) => input.addEventListener("change", () => refreshPreviewDevicePreset(input)));
     bindPreviewDevicePreset(root);
-    root.querySelectorAll<HTMLInputElement>("[data-menu-default]").forEach((input) => input.addEventListener("change", () => { const menus = readMenuProfiles(); const menuId = input.closest<HTMLElement>("[data-menu-card]")?.dataset.menuCard || ""; const default_menu_id = input.checked ? menuId : (menus[0]?.id || ""); this.emit({ menus, default_menu_id }, true); }));
-    root.querySelectorAll<HTMLSelectElement>("[data-menu-order]").forEach((input) => input.addEventListener("change", () => { const menus = readMenuProfiles(); const menuId = input.closest<HTMLElement>("[data-menu-card]")?.dataset.menuCard || ""; const from = menus.findIndex((menu) => menu.id === menuId); const to = Math.max(0, Math.min(menus.length - 1, Number(input.value) - 1)); if (from < 0 || from === to) return; const [moved] = menus.splice(from, 1); menus.splice(to, 0, moved); this.emit({ menus }, true); }));
-    root.querySelectorAll<HTMLSelectElement>("[data-menu-action], [data-menu-destination], [data-menu-source], [data-menu-icon-placement], [data-menu-content-overflow], [data-menu-columns], [data-menu-rows], [data-preview-content-overflow], [data-preview-columns], [data-preview-rows], [data-preview-layout-mode], [data-order], [data-overlay-h], [data-overlay-v], [data-span], [data-camera-fit], [data-camera-refresh], #camera-refresh-default, #kiosk-mode").forEach((input) => input.addEventListener("change", () => { const changedColumns = input.matches("[data-preview-columns]") ? Math.max(0, Math.min(10, Number(input.value) || 0)) : undefined; const changedRows = input.matches("[data-preview-rows]") ? Math.max(0, Math.min(MAX_CONTENT_GRID_ROWS, Number(input.value) || 0)) : undefined; this.emitCurrentConfig(); if (input.matches("[data-camera-fit], [data-menu-columns], [data-menu-rows], [data-menu-content-overflow], [data-preview-columns], [data-preview-rows], [data-preview-content-overflow], [data-preview-layout-mode]")) { const current = this.getCurrentConfig().menus.find((menu: EchoMenuConfig) => menu.id === this.selectedMenuId); if (current) { if (changedColumns !== undefined) current.columns = changedColumns || undefined; if (changedRows !== undefined) current.rows = changedRows || undefined; void mountRuntimePreview(current); } } }));
+    bindMenuBasics(root, menuActions, () => this.emitCurrentConfig(), headerControls.getCurrentConfig, mountRuntimePreview);
     root.querySelectorAll<HTMLSelectElement>("[data-preview-content-overflow]").forEach((input) => input.addEventListener("change", () => {
       const rows = input.closest<HTMLElement>("[data-preview-settings]")?.querySelector<HTMLSelectElement>("[data-preview-rows]");
       const warning = input.closest<HTMLElement>("[data-preview-settings]")?.querySelector<HTMLElement>(".preview-row-warning");
@@ -928,94 +930,14 @@ class EchoShowEditor extends HTMLElement {
       const current = this.getCurrentConfig().menus.find((menu: EchoMenuConfig) => menu.id === this.selectedMenuId);
       if (current) current.columns = Math.max(0, Math.min(10, Number(input.value) || 0)) || undefined;
     }, true));
-    const updateMenus = (rerender = false, persist = true) => {
-      if (persist) this.emit({ menus: readMenuProfiles() }, rerender);
-      if (!rerender) {
-        root.querySelectorAll<HTMLElement>("[data-menu-card]").forEach((card, index) => {
-          const menu = readMenuProfiles()[index];
-          if (!menu) return;
-          const counts: Record<string, [string, string, number]> = {
-            cameras: ["[data-menu-camera]", "Cameras", menu.cameras?.length || 0],
-            lights: ["[data-menu-light]", "Choose lights", menu.lights?.length || 0],
-            temperatures: ["[data-menu-temperature]", "Temperature sensors", menu.temperatures?.length || 0],
-            cards: ["[data-menu-lovelace-card]:checked", "Saved cards", menu.lovelace_card_ids?.length || 0],
-          };
-          card.querySelectorAll<HTMLElement>("details.content-picker[data-menu-picker]").forEach((picker) => {
-            const [selector, name, count] = counts[picker.dataset.menuPicker || ""] || ["", "", 0];
-            const title = picker.querySelector<HTMLElement>("summary");
-            if (title) {
-              title.textContent = `${name} · ${count} selected`;
-            }
-          });
-        });
-      }
-    };
-    root.querySelectorAll<HTMLInputElement>("[data-menu-label], [data-menu-icon], [data-menu-icon-entity], [data-menu-custom-destination]").forEach((input) => input.addEventListener("change", () => {
-      const card = input.closest<HTMLElement>("[data-menu-card]");
-      const index = Array.from(root.querySelectorAll("[data-menu-card]")).indexOf(card!);
-      const label = card?.querySelector<HTMLInputElement>("[data-menu-label]")?.value.trim() || `Menu ${index + 1}`;
-      if (card) card.querySelector("summary")!.textContent = `Menu ${index + 1}: ${label}`;
-      updateMenus();
-    }));
+    const updateMenus = bindMenuUpdates(root, menuActions);
     bindIconPickers(root, loadIcons, updateMenus,
       () => this.emit({ menu_toggles: readMenuToggles() }, false));
-    root.querySelectorAll<HTMLSelectElement>("[data-menu-action]").forEach((select) => select.addEventListener("change", () => {
-      const menus = readMenuProfiles();
-      const menu = menus.find((item) => item.id === select.closest<HTMLElement>("[data-menu-card]")?.dataset.menuCard);
-      this.emit({ menus }, true);
-    }));
-    root.querySelectorAll<HTMLInputElement>("[data-menu-lovelace-card], [data-menu-camera], [data-menu-light], [data-menu-temperature]").forEach((input) => input.addEventListener("change", () => {
-      const card = input.closest<HTMLElement>("[data-menu-card]");
-      const picker = input.closest("details[data-menu-picker]");
-      picker?.querySelector(".tile-add-warning")?.remove();
-      const current = readMenuProfiles();
-      const menu = current.find((item) => item.id === card?.dataset.menuCard);
-      if (!menu) return;
-      const kind = input.hasAttribute("data-menu-camera") ? "camera" : input.hasAttribute("data-menu-light") ? "light"
-        : input.hasAttribute("data-menu-temperature") ? "sensor" : "card";
-      if (input.checked) {
-        const id = `${kind}:${input.value}`;
-        const canvas = root.querySelector<HTMLElement & { getGridPlacement(): { rows: number; columns: number; positions: Record<string, CanvasPosition> } | undefined }>(".runtime-preview-content echo-menu-canvas");
-        const grid = menu.id === this.selectedMenuId ? canvas?.getGridPlacement() : undefined;
-        const reject = (message: string) => {
-          input.checked = false;
-          const warning = document.createElement("p");
-          warning.className = "tile-add-warning";
-          warning.setAttribute("role", "alert");
-          warning.textContent = message;
-          input.closest("label")?.after(warning);
-        };
-        if (!grid) {
-          reject("The menu preview is loading. Try adding the tile again.");
-          return;
-        }
-        const occupied = Object.values(grid.positions);
-        const maxRows = menu.content_overflow === "scroll" ? grid.rows + 1 : Math.max(1, menu.rows || grid.rows);
-        let free: CanvasPosition | undefined;
-        for (let row = 1; row <= maxRows && !free; row++) {
-          for (let column = 1; column <= grid.columns; column++) {
-            if (occupied.some((tile) => row >= tile.row && row < tile.row + tile.height && column >= tile.column && column < tile.column + tile.width)) continue;
-            free = { row, column, width: 1, height: 1 };
-            break;
-          }
-        }
-        if (!free) {
-          reject("No room for this tile. Add grid rows or columns, or change Content below menu to Scrollable.");
-          return;
-        }
-        if (occupied.length || menu.rows || menu.columns || menu.layout_mode === "manual") {
-          menu.canvas_layouts = { ...menu.canvas_layouts, ...grid.positions, [id]: free };
-          menu.canvas_order = [...new Set([...(menu.canvas_order || []), ...Object.keys(grid.positions), id])];
-          menu.layout_mode = "manual";
-          menu.columns = grid.columns;
-        }
-      }
-      if (kind === "card") menu.lovelace_card_layouts = cardLayoutsFor(menu.lovelace_card_ids || [], menu.lovelace_card_layouts);
-      rememberOpenPickers();
+    bindInclusion(root, menuActions, (current) => {
       this.config = { ...this.config, menus: current };
       this.hasUnsavedChanges = true;
       this.render();
-    }));
+    });
     root.querySelectorAll<HTMLSelectElement>("[data-card-order], [data-card-width], [data-card-height]").forEach((select) => select.addEventListener("change", () => {
       const menuCard = select.closest<HTMLElement>("[data-menu-card]");
       const menuId = menuCard?.dataset.menuCard || "";
@@ -1148,28 +1070,10 @@ class EchoShowEditor extends HTMLElement {
         this.render();
       });
     });
-    root.querySelectorAll<HTMLSelectElement>("[data-menu-destination]").forEach((select) => select.addEventListener("change", () => {
-      this.emit({ menus: readMenuProfiles() }, true);
-    }));
-    root.querySelectorAll<HTMLSelectElement>("[data-light-order]").forEach((select) => select.addEventListener("change", () => {
-      const card = select.closest<HTMLElement>("[data-menu-card]");
-      const menuId = card?.dataset.menuCard || "";
-      const lightId = select.dataset.lightId || "";
-      if (!menuId || !lightId) return;
-      const menus = readMenuProfiles();
-      const menu = menus.find((entry) => entry.id === menuId);
-      if (!menu) return;
-      menu.lights = moveCardToPosition([...(menu.lights || [])], lightId, Number(select.value) - 1);
-      this.emit({ menus }, true);
-    }));
-    root.querySelectorAll<HTMLSelectElement>("[data-menu-area]").forEach((select) => select.addEventListener("change", () => {
-      const card = select.closest<HTMLElement>("[data-menu-card]");
-      const menuId = card?.dataset.menuCard;
-      if (!menuId) return;
-      rememberOpenPickers();
-      this.menuAreaFilters[menuId] = select.value;
+    bindMenuOrdering(root, menuActions, (menuId, value) => {
+      this.menuAreaFilters[menuId] = value;
       this.render();
-    }));
+    });
     const editor = this;
     bindHolderActions(root, cardLibrary, menuProfiles, {
       get config() { return editor.config; },
@@ -1181,29 +1085,7 @@ class EchoShowEditor extends HTMLElement {
       emit: (patch, rerender) => this.emit(patch, rerender),
       render: () => this.render(),
     });
-    root.querySelectorAll<HTMLButtonElement>("[data-remove-menu]").forEach((button) => button.addEventListener("click", () => {
-      const removedId = button.closest<HTMLElement>("[data-menu-card]")?.dataset.menuCard;
-      const next = readMenuProfiles().filter((menu) => menu.id !== removedId);
-      if (next.length) { this.selectedMenuId = next[0].id; const default_menu_id = this.config.default_menu_id === removedId ? next[0].id : this.config.default_menu_id || next[0].id; this.emit({ menus: next, default_menu_id }, true); }
-    }));
-    root.querySelector<HTMLButtonElement>("#add-menu")?.addEventListener("click", () => {
-      const next = readMenuProfiles();
-      let index = next.length + 1;
-      while (next.some((menu) => menu.id === `menu-${index}`)) index += 1;
-      next.push({ id: `menu-${index}`, label: `Menu ${index}`, icon: "mdi:view-dashboard", cameras: [], lights: [], temperatures: [], action: "view", destination: "" });
-      this.selectedMenuId = `menu-${index}`;
-      EchoShowEditor.openMenuCards[`menu-${index}`] = true;
-      this.emit({ menus: next, default_menu_id: this.config.default_menu_id || next[0]?.id }, true);
-      // The new menu is selected immediately; keep its settings visible even
-      // if the render cycle captured the previously open menu first.
-      setTimeout(() => {
-        const card = this.shadowRoot?.querySelector<HTMLDetailsElement>(`[data-menu-card="${CSS.escape(`menu-${index}`)}"]`);
-        if (card) {
-          card.open = true;
-          EchoShowEditor.openMenuCards[`menu-${index}`] = true;
-        }
-      }, 0);
-    });
+    bindMenuList(root, menuActions, EchoShowEditor.openMenuCards);
     const readMenuToggles = bindStatusControls(root, headerControls);
     const readActionLibrary = (): EchoCameraAction[] => this.getCurrentConfig().action_library || [];
     root.querySelector<HTMLButtonElement>("#add-camera-action")?.addEventListener("click", () => {
