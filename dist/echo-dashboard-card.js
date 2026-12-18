@@ -2184,6 +2184,134 @@ function getMenuProfiles(config, cameras, lights, temperatures = []) {
   }));
 }
 
+// src/editor/camera-actions.ts
+function bindStaleCameras(root, state, staleCameraRefs, openBuilderDialog) {
+  root.querySelector("#remove-stale-cameras")?.addEventListener("click", async () => {
+    if (!staleCameraRefs.length) return;
+    const confirmed = await openBuilderDialog({ title: "Remove unavailable cameras?", message: `This removes ${staleCameraRefs.length} unavailable camera reference${staleCameraRefs.length === 1 ? "" : "s"} from every menu and deletes their saved camera settings. Existing Echo dashboards are not changed until you apply the Dash again.`, kind: "confirm", confirmLabel: "Remove cameras" });
+    if (confirmed !== true) return;
+    const remove = new Set(staleCameraRefs);
+    const nextMenus = (state.config.menus || []).map((menu) => ({ ...menu, cameras: (menu.cameras || []).filter((entity) => !remove.has(entity)) }));
+    const strip = (value) => Object.fromEntries(Object.entries(value || {}).filter(([key]) => !remove.has(key)));
+    state.emit({ menus: nextMenus, camera_order: (state.config.camera_order || []).filter((entity) => !remove.has(entity)), camera_overlays: strip(state.config.camera_overlays), camera_spans: strip(state.config.camera_spans), camera_heights: strip(state.config.camera_heights), camera_refresh_intervals: strip(state.config.camera_refresh_intervals), camera_detections: strip(state.config.camera_detections), camera_person_entities: strip(state.config.camera_person_entities) }, true);
+  });
+}
+function bindCameraActions(root, state) {
+  const readActionLibrary = () => state.getCurrentConfig().action_library || [];
+  root.querySelector("#add-camera-action")?.addEventListener("click", () => {
+    const next = readActionLibrary();
+    let index = next.length + 1;
+    while (next.some((action) => action.id === `action-${index}`)) index += 1;
+    next.push({ id: `action-${index}`, label: `Button ${index}`, service: "", target_entity: "", enabled: true });
+    state.emit({ action_library: next }, true);
+  });
+  root.querySelectorAll("[data-action-remove]").forEach((button) => button.addEventListener("click", () => {
+    const id = button.dataset.actionRemove || "";
+    const next = readActionLibrary().filter((action) => action.id !== id);
+    const assignments = { ...state.config.camera_actions || {} };
+    Object.keys(assignments).forEach((camera) => {
+      assignments[camera] = assignments[camera].filter((actionId) => actionId !== id);
+    });
+    state.emit({ action_library: next, camera_actions: assignments }, true);
+  }));
+  root.querySelectorAll("[data-action-label], [data-action-service], [data-action-target], [data-action-icon]").forEach((input) => input.addEventListener("change", () => state.emit({ action_library: state.getCurrentConfig().action_library }, false)));
+  root.querySelectorAll("[data-camera-action-add]").forEach((button) => button.addEventListener("click", () => {
+    const camera = button.dataset.cameraActionAdd || "";
+    const assignments = { ...state.config.camera_actions || {} };
+    const current = [...assignments[camera] || []];
+    const available = readActionLibrary().find((action) => !current.includes(action.id));
+    if (!available) return;
+    current.push(available.id);
+    assignments[camera] = current;
+    state.emit({ camera_actions: assignments }, true);
+  }));
+  root.querySelectorAll("[data-camera-action-select]").forEach((select) => select.addEventListener("change", () => state.emit({ camera_actions: state.getCurrentConfig().camera_actions }, false)));
+  root.querySelectorAll("[data-camera-action-move]").forEach((button) => button.addEventListener("click", () => {
+    const row = button.closest("[data-camera-actions]");
+    if (!row) return;
+    const entity = row.dataset.cameraActions;
+    const index = Number(button.dataset.cameraActionIndex);
+    if (!entity || !Number.isInteger(index)) return;
+    const config = state.getCurrentConfig();
+    const list = [...config.camera_actions?.[entity] || []];
+    const next = button.dataset.cameraActionMove === "up" ? index - 1 : index + 1;
+    if (index < 0 || index >= list.length || next < 0 || next >= list.length) return;
+    [list[index], list[next]] = [list[next], list[index]];
+    state.emit({ camera_actions: { ...config.camera_actions || {}, [entity]: list } }, false);
+  }));
+  root.querySelectorAll("[data-camera-action-remove]").forEach((button) => button.addEventListener("click", () => {
+    const row = button.closest("[data-camera-actions]");
+    if (!row) return;
+    const entity = row.dataset.cameraActions;
+    const index = Number(button.dataset.cameraActionIndex);
+    if (!entity || !Number.isInteger(index)) return;
+    const config = state.getCurrentConfig();
+    const list = [...config.camera_actions?.[entity] || []];
+    list.splice(index, 1);
+    state.emit({ camera_actions: { ...config.camera_actions || {}, [entity]: list } }, false);
+  }));
+}
+function bindOverlay(root, state, cameras) {
+  const updateOverlay = (entity) => {
+    const currentConfig = state.getCurrentConfig();
+    const next = { ...currentConfig.camera_overlays || {} };
+    const previous = { ...next[entity] || {} };
+    const show = root.querySelector(`[data-overlay-show="${entity}"]`)?.checked !== false;
+    next[entity] = { ...previous, show, horizontal: root.querySelector(`[data-overlay-h="${entity}"]`)?.value || previous.horizontal || "left", vertical: root.querySelector(`[data-overlay-v="${entity}"]`)?.value || previous.vertical || "bottom", fit: root.querySelector(`[data-camera-fit="${entity}"]`)?.value || previous.fit || "adaptive" };
+    root.querySelectorAll(`[data-overlay-h="${entity}"], [data-overlay-v="${entity}"]`).forEach((select) => select.closest(".overlay-position")?.classList.toggle("overlay-position-hidden", !show));
+    state.emit({ camera_overlays: next }, false);
+    const previewTile = root.querySelector(`[data-camera-tile="${CSS.escape(entity)}"]`);
+    if (previewTile) {
+      let label = previewTile.querySelector("b");
+      if (show && !label) {
+        label = document.createElement("b");
+        label.textContent = cameras.find((camera) => camera.entityId === entity)?.label || entity;
+        previewTile.prepend(label);
+      }
+      if (label) label.hidden = !show;
+    }
+    const liveCanvas = root.querySelector("[data-menu-preview] echo-menu-canvas");
+    if (liveCanvas?.config && liveCanvas.setConfig) {
+      const nextItems = (liveCanvas.config.items || []).map((item) => item.kind === "camera" && item.camera?.entity === entity ? { ...item, camera: { ...item.camera, name_overlay: next[entity] } } : item);
+      liveCanvas.setConfig({ ...liveCanvas.config, items: nextItems });
+      liveCanvas.hass = state.getHass();
+    }
+  };
+  root.querySelectorAll("[data-overlay-show]").forEach((input) => input.addEventListener("change", () => updateOverlay(input.dataset.overlayShow || "")));
+  root.querySelectorAll("[data-overlay-h], [data-overlay-v]").forEach((input) => input.addEventListener("change", () => updateOverlay(input.dataset.overlayH || input.dataset.overlayV || "")));
+}
+function bindDetectionChanges(root, state, cameraOrder) {
+  root.querySelectorAll("[data-camera-refresh]").forEach((input) => input.addEventListener("change", () => {
+    const next = { ...state.config.camera_refresh_intervals || {} };
+    const entity = input.dataset.cameraRefresh || "";
+    if (Number(input.value) > 0) next[entity] = Number(input.value);
+    else delete next[entity];
+    state.emit({ camera_refresh_intervals: next }, false);
+  }));
+  root.querySelector("#camera-refresh-default")?.addEventListener("change", (event) => {
+    state.emit({ camera_refresh_interval: Math.max(100, Number(event.target.value)) }, false);
+  });
+  const updateDetections = () => {
+    const current = state.getCurrentConfig();
+    state.emit({ detection_types: current.detection_types, camera_detections: current.camera_detections }, false);
+  };
+  root.querySelectorAll("[data-detection-label], [data-detection-match], [data-detection-animation], [data-detection-color], [data-detection-badge], [data-detection-badge-text], [data-camera-detection]").forEach((input) => input.addEventListener("change", updateDetections));
+  root.querySelector("#add-detection-type")?.addEventListener("click", () => {
+    const next = state.getCurrentConfig().detection_types || [];
+    let index = next.length + 1;
+    while (next.some((type) => type.id === `detection-${index}`)) index += 1;
+    state.emit({ detection_types: [...next, { id: `detection-${index}`, label: `Detection ${index}`, match: "", animation: "soft-pulse", color: "#03a9f4", show_badge: true, badge_text: `Detection ${index}` }] }, true);
+  });
+  root.querySelectorAll("[data-remove-detection-type]").forEach((button) => button.addEventListener("click", () => {
+    const id = button.dataset.removeDetectionType || "";
+    state.emit({ detection_types: (state.getCurrentConfig().detection_types || []).filter((type) => type.id !== id) }, true);
+  }));
+  root.querySelectorAll("[data-order]").forEach((input) => input.addEventListener("change", () => {
+    const entity = input.dataset.order || "";
+    state.emit({ camera_order: moveCameraToPosition(cameraOrder, entity, Number(input.value) - 1) });
+  }));
+}
+
 // src/editor/fields.ts
 var MENU_ICON_CHOICES = [
   ["", "No icon"],
@@ -6354,15 +6482,15 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         this.savingDraft = false;
       }
     });
-    root.querySelector("#remove-stale-cameras")?.addEventListener("click", async () => {
-      if (!staleCameraRefs.length) return;
-      const confirmed = await openBuilderDialog({ title: "Remove unavailable cameras?", message: `This removes ${staleCameraRefs.length} unavailable camera reference${staleCameraRefs.length === 1 ? "" : "s"} from every menu and deletes their saved camera settings. Existing Echo dashboards are not changed until you apply the Dash again.`, kind: "confirm", confirmLabel: "Remove cameras" });
-      if (confirmed !== true) return;
-      const remove = new Set(staleCameraRefs);
-      const nextMenus = (this.config.menus || []).map((menu) => ({ ...menu, cameras: (menu.cameras || []).filter((entity) => !remove.has(entity)) }));
-      const strip = (value) => Object.fromEntries(Object.entries(value || {}).filter(([key]) => !remove.has(key)));
-      this.emit({ menus: nextMenus, camera_order: (this.config.camera_order || []).filter((entity) => !remove.has(entity)), camera_overlays: strip(this.config.camera_overlays), camera_spans: strip(this.config.camera_spans), camera_heights: strip(this.config.camera_heights), camera_refresh_intervals: strip(this.config.camera_refresh_intervals), camera_detections: strip(this.config.camera_detections), camera_person_entities: strip(this.config.camera_person_entities) }, true);
-    });
+    const cameraActions = {
+      get config() {
+        return owner.config;
+      },
+      getCurrentConfig: headerControls.getCurrentConfig,
+      getHass: headerControls.getHass,
+      emit: (patch, rerender = true) => this.emit(patch, rerender)
+    };
+    bindStaleCameras(root, cameraActions, staleCameraRefs, openBuilderDialog);
     const refreshPreviewDevicePreset = (input) => {
       const next = input.value;
       if (next !== "all" && next !== "show8" && next !== "show5") return;
@@ -6510,87 +6638,9 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     });
     bindMenuList(root, menuActions, _EchoShowEditor.openMenuCards);
     const readMenuToggles = bindStatusControls(root, headerControls);
-    const readActionLibrary = () => this.getCurrentConfig().action_library || [];
-    root.querySelector("#add-camera-action")?.addEventListener("click", () => {
-      const next = readActionLibrary();
-      let index = next.length + 1;
-      while (next.some((action) => action.id === `action-${index}`)) index += 1;
-      next.push({ id: `action-${index}`, label: `Button ${index}`, service: "", target_entity: "", enabled: true });
-      this.emit({ action_library: next }, true);
-    });
-    root.querySelectorAll("[data-action-remove]").forEach((button) => button.addEventListener("click", () => {
-      const id = button.dataset.actionRemove || "";
-      const next = readActionLibrary().filter((action) => action.id !== id);
-      const assignments = { ...this.config.camera_actions || {} };
-      Object.keys(assignments).forEach((camera) => {
-        assignments[camera] = assignments[camera].filter((actionId) => actionId !== id);
-      });
-      this.emit({ action_library: next, camera_actions: assignments }, true);
-    }));
-    root.querySelectorAll("[data-action-label], [data-action-service], [data-action-target], [data-action-icon]").forEach((input) => input.addEventListener("change", () => this.emit({ action_library: this.getCurrentConfig().action_library }, false)));
-    root.querySelectorAll("[data-camera-action-add]").forEach((button) => button.addEventListener("click", () => {
-      const camera = button.dataset.cameraActionAdd || "";
-      const assignments = { ...this.config.camera_actions || {} };
-      const current = [...assignments[camera] || []];
-      const available = readActionLibrary().find((action) => !current.includes(action.id));
-      if (!available) return;
-      current.push(available.id);
-      assignments[camera] = current;
-      this.emit({ camera_actions: assignments }, true);
-    }));
-    root.querySelectorAll("[data-camera-action-select]").forEach((select) => select.addEventListener("change", () => this.emit({ camera_actions: this.getCurrentConfig().camera_actions }, false)));
-    root.querySelectorAll("[data-camera-action-move]").forEach((button) => button.addEventListener("click", () => {
-      const row = button.closest("[data-camera-actions]");
-      if (!row) return;
-      const entity = row.dataset.cameraActions;
-      const index = Number(button.dataset.cameraActionIndex);
-      if (!entity || !Number.isInteger(index)) return;
-      const config = this.getCurrentConfig();
-      const list = [...config.camera_actions?.[entity] || []];
-      const next = button.dataset.cameraActionMove === "up" ? index - 1 : index + 1;
-      if (index < 0 || index >= list.length || next < 0 || next >= list.length) return;
-      [list[index], list[next]] = [list[next], list[index]];
-      this.emit({ camera_actions: { ...config.camera_actions || {}, [entity]: list } }, false);
-    }));
-    root.querySelectorAll("[data-camera-action-remove]").forEach((button) => button.addEventListener("click", () => {
-      const row = button.closest("[data-camera-actions]");
-      if (!row) return;
-      const entity = row.dataset.cameraActions;
-      const index = Number(button.dataset.cameraActionIndex);
-      if (!entity || !Number.isInteger(index)) return;
-      const config = this.getCurrentConfig();
-      const list = [...config.camera_actions?.[entity] || []];
-      list.splice(index, 1);
-      this.emit({ camera_actions: { ...config.camera_actions || {}, [entity]: list } }, false);
-    }));
+    bindCameraActions(root, cameraActions);
     bindToggleControls(root, headerControls, readMenuToggles);
-    const updateOverlay = (entity) => {
-      const currentConfig2 = this.getCurrentConfig();
-      const next = { ...currentConfig2.camera_overlays || {} };
-      const previous = { ...next[entity] || {} };
-      const show = root.querySelector(`[data-overlay-show="${entity}"]`)?.checked !== false;
-      next[entity] = { ...previous, show, horizontal: root.querySelector(`[data-overlay-h="${entity}"]`)?.value || previous.horizontal || "left", vertical: root.querySelector(`[data-overlay-v="${entity}"]`)?.value || previous.vertical || "bottom", fit: root.querySelector(`[data-camera-fit="${entity}"]`)?.value || previous.fit || "adaptive" };
-      root.querySelectorAll(`[data-overlay-h="${entity}"], [data-overlay-v="${entity}"]`).forEach((select) => select.closest(".overlay-position")?.classList.toggle("overlay-position-hidden", !show));
-      this.emit({ camera_overlays: next }, false);
-      const previewTile = root.querySelector(`[data-camera-tile="${CSS.escape(entity)}"]`);
-      if (previewTile) {
-        let label = previewTile.querySelector("b");
-        if (show && !label) {
-          label = document.createElement("b");
-          label.textContent = cameras.find((camera) => camera.entityId === entity)?.label || entity;
-          previewTile.prepend(label);
-        }
-        if (label) label.hidden = !show;
-      }
-      const liveCanvas = root.querySelector("[data-menu-preview] echo-menu-canvas");
-      if (liveCanvas?.config && liveCanvas.setConfig) {
-        const nextItems = (liveCanvas.config.items || []).map((item) => item.kind === "camera" && item.camera?.entity === entity ? { ...item, camera: { ...item.camera, name_overlay: next[entity] } } : item);
-        liveCanvas.setConfig({ ...liveCanvas.config, items: nextItems });
-        liveCanvas.hass = this._hass;
-      }
-    };
-    root.querySelectorAll("[data-overlay-show]").forEach((input) => input.addEventListener("change", () => updateOverlay(input.dataset.overlayShow || "")));
-    root.querySelectorAll("[data-overlay-h], [data-overlay-v]").forEach((input) => input.addEventListener("change", () => updateOverlay(input.dataset.overlayH || input.dataset.overlayV || "")));
+    bindOverlay(root, cameraActions, cameras);
     bindCameraLayout(root, cameraOrder, {
       get config() {
         return owner.config;
@@ -6603,35 +6653,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       menuPreviewMarkup,
       mountRuntimePreview
     });
-    root.querySelectorAll("[data-camera-refresh]").forEach((input) => input.addEventListener("change", () => {
-      const next = { ...this.config.camera_refresh_intervals || {} };
-      const entity = input.dataset.cameraRefresh || "";
-      if (Number(input.value) > 0) next[entity] = Number(input.value);
-      else delete next[entity];
-      this.emit({ camera_refresh_intervals: next }, false);
-    }));
-    root.querySelector("#camera-refresh-default")?.addEventListener("change", (event) => {
-      this.emit({ camera_refresh_interval: Math.max(100, Number(event.target.value)) }, false);
-    });
-    const updateDetections = () => {
-      const current = this.getCurrentConfig();
-      this.emit({ detection_types: current.detection_types, camera_detections: current.camera_detections }, false);
-    };
-    root.querySelectorAll("[data-detection-label], [data-detection-match], [data-detection-animation], [data-detection-color], [data-detection-badge], [data-detection-badge-text], [data-camera-detection]").forEach((input) => input.addEventListener("change", updateDetections));
-    root.querySelector("#add-detection-type")?.addEventListener("click", () => {
-      const next = this.getCurrentConfig().detection_types || [];
-      let index = next.length + 1;
-      while (next.some((type) => type.id === `detection-${index}`)) index += 1;
-      this.emit({ detection_types: [...next, { id: `detection-${index}`, label: `Detection ${index}`, match: "", animation: "soft-pulse", color: "#03a9f4", show_badge: true, badge_text: `Detection ${index}` }] }, true);
-    });
-    root.querySelectorAll("[data-remove-detection-type]").forEach((button) => button.addEventListener("click", () => {
-      const id = button.dataset.removeDetectionType || "";
-      this.emit({ detection_types: (this.getCurrentConfig().detection_types || []).filter((type) => type.id !== id) }, true);
-    }));
-    root.querySelectorAll("[data-order]").forEach((input) => input.addEventListener("change", () => {
-      const entity = input.dataset.order || "";
-      this.emit({ camera_order: moveCameraToPosition(cameraOrder, entity, Number(input.value) - 1) });
-    }));
+    bindDetectionChanges(root, cameraActions, cameraOrder);
     const presentation = {
       get hass() {
         return owner._hass;
