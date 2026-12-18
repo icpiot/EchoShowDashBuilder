@@ -3129,6 +3129,298 @@ function headerMarkup(model, actionLibrary) {
   return `<div class="section" id="menu-controls"><h3>Menu Bar</h3><div class="hint">Arrange the menu buttons, live stats, and toggles shown across this Dash.</div><div class="menu-toggles menu-bar-stats"><h4>Menu-bar stats (${menuStatuses.length})</h4><div class="hint">Add a clock, choose from temperature sensors, or choose another sensor. Temperature sensors are left out of the general sensor list.</div>${statusEditors}<div class="row"><button id="add-menu-time" type="button">Add time</button><button id="add-menu-temperature" type="button">Add temperature</button><button id="add-menu-sensor" type="button">Add sensor value</button></div></div><div class="menu-toggles"><h4>Menu-bar toggles (${menuToggles.length})</h4><div class="hint">Add stateful controls such as Meeting mode. Their colour and text follow the chosen helper or switch, and you can run separate actions when turning on and off.</div>${toggleEditors}<button id="add-menu-toggle" type="button">Add toggle</button></div><div class="menu-toggles action-library"><h4>Actions Library (${actionLibrary.length})</h4><div class="hint">Create reusable TECHO5 camera buttons once, then assign and order them per camera in Camera settings.</div>${actionLibrary.map((action) => `<div class="action-library-item" data-action-library-item="${escapeHtml(action.id)}"><div class="row"><label>Label <input type="text" data-action-label value="${escapeHtml(action.label)}"></label><label>Service <input type="text" data-action-service value="${escapeHtml(action.service)}" placeholder="light.toggle"></label><label>Target entity <input type="text" data-action-target value="${escapeHtml(action.target_entity || "")}" placeholder="light.porch"></label><label>Icon <input type="text" data-action-icon value="${escapeHtml(action.icon || "")}" placeholder="mdi:lightbulb"></label></div><button type="button" data-action-remove="${escapeHtml(action.id)}">Remove</button></div>`).join("")}<button id="add-camera-action" type="button">Add reusable action</button></div>${menuBarPreviewMarkup}</div>`;
 }
 
+// src/editor/header-controls.ts
+function bindHeaderCanvas(root, header, menuProfiles, { getCurrentConfig, getHass, emit }, iconStateEntities, getRoot, loadIcons, openBuilderDialog) {
+  const {
+    menuToggles,
+    menuStatuses,
+    menuBarLayout,
+    menuBarItems,
+    menuBarIds,
+    menuBarColumns,
+    menuBarRows,
+    menuBarPositions
+  } = header;
+  const menuBarCanvas = root.querySelector("#menu-bar-layout-canvas");
+  if (menuBarCanvas?.setConfig) {
+    menuBarCanvas.setConfig({
+      items: menuBarItems.map((item) => ({ ...item, layout: { ...menuBarPositions[item.id], ...item.layout || {} } })),
+      columns: menuBarColumns,
+      rows: menuBarRows,
+      layout_mode: "manual",
+      content_overflow: menuBarLayout.overflow === "scroll" ? "scroll" : "fit",
+      builder_controls: true,
+      header_grid: true,
+      cell_height: 46,
+      max_item_height: MENU_BAR_MAX_ROWS,
+      gap: 4
+    });
+    menuBarCanvas.hass = getHass();
+    menuBarCanvas.addEventListener("echo-builder-canvas-place", (event) => {
+      const { positions = {} } = event.detail || {};
+      const current = getCurrentConfig().menu_bar_layout || {};
+      const item_layouts = { ...current.item_layouts || {} };
+      for (const [id, position] of Object.entries(positions)) item_layouts[id] = { ...item_layouts[id] || {}, ...position };
+      emit({ menu_bar_layout: { ...current, item_layouts } }, true);
+    });
+    menuBarCanvas.addEventListener("echo-builder-canvas-resize", (event) => {
+      const { id = "", width = 1, height = 1 } = event.detail || {};
+      if (!id) return;
+      const current = getCurrentConfig().menu_bar_layout || {};
+      const focused = menuBarCanvas.shadowRoot?.activeElement?.classList.contains("canvas-resize-handle");
+      const proposed = { ...current, item_layouts: { ...current.item_layouts, [id]: { ...menuBarPositions[id], width, height } } };
+      const { positions } = menuBarGrid(menuBarIds, proposed, id);
+      emit({ menu_bar_layout: { ...current, item_layouts: { ...current.item_layouts, ...positions } } }, true);
+      if (focused) getRoot()?.querySelector("#menu-bar-layout-canvas")?.shadowRoot?.querySelector(`[data-canvas-item="${CSS.escape(id)}"] .canvas-resize-handle`)?.focus({ preventScroll: true });
+    });
+    menuBarCanvas.addEventListener("echo-builder-canvas-settings", (event) => {
+      const { id = "", kind = "" } = event.detail || {};
+      if (!id) return;
+      const openMenuBarItemModal = (itemId, itemKind) => {
+        root.querySelector(".menu-bar-item-settings-modal")?.remove();
+        const currentConfig = getCurrentConfig();
+        const modal = document.createElement("div");
+        modal.className = "camera-settings-modal menu-bar-item-settings-modal";
+        modal.setAttribute("role", "dialog");
+        modal.setAttribute("aria-modal", "true");
+        const removeLabel = itemKind === "menu-heading" ? "Remove menu button" : itemKind === "menu-toggle" ? "Remove toggle" : "Remove stat";
+        const itemLabel = itemKind === "menu-heading" ? menuProfiles.find((entry) => `menu:${entry.id}` === itemId)?.label || "Menu button" : itemKind === "menu-toggle" ? menuToggles.find((entry) => `toggle:${entry.id}` === itemId)?.label || "Toggle" : menuStatuses.find((entry) => `status:${entry.id}` === itemId)?.label || "Menu-bar stat";
+        const detailsSelector = itemKind === "menu-heading" ? `[data-menu-card="${CSS.escape(itemId.replace(/^menu:/, ""))}"]` : itemKind === "menu-toggle" ? `[data-toggle-card="${CSS.escape(itemId.replace(/^toggle:/, ""))}"]` : `[data-status-card="${CSS.escape(itemId.replace(/^status:/, ""))}"]`;
+        const detail = root.querySelector(detailsSelector);
+        const summaryText = detail?.querySelector("summary")?.textContent?.trim() || itemLabel;
+        const layout = currentConfig.menu_bar_layout?.item_layouts?.[itemId] || {};
+        const sourceItem = itemKind === "menu-heading" ? menuProfiles.find((entry) => `menu:${entry.id}` === itemId) : itemKind === "menu-toggle" ? menuToggles.find((entry) => `toggle:${entry.id}` === itemId) : menuStatuses.find((entry) => `status:${entry.id}` === itemId);
+        const alignment = sourceItem?.icon_placement || layout.alignment || "left";
+        const fontSize = Number(layout.font_size) || 18;
+        const color = /^#[0-9a-f]{6}$/i.test(String(layout.color || "")) ? layout.color : "#f5f7fa";
+        const iconValue = String(sourceItem?.icon || "");
+        const iconEntity = String(sourceItem?.icon_entity || "");
+        const activeColor = String(layout.active_color || "");
+        const activeColorMode = /^#[0-9a-f]{6}$/i.test(activeColor) ? "custom" : "default";
+        modal.innerHTML = `<section class="camera-settings-dialog"><header><div><span class="eyebrow">MENU BAR ITEM</span><h3>${escapeHtml(summaryText)}</h3></div><button type="button" class="camera-settings-close" aria-label="Close settings">\xD7</button></header><div class="row menu-bar-item-fields"><label>Label <input type="text" data-menu-bar-field="label" value="${escapeHtml(sourceItem?.label || itemLabel)}"></label><label class="icon-field">Icon <span class="icon-control"><span class="icon-preview" data-menu-bar-icon-preview>${iconValue ? `<ha-icon icon="${escapeHtml(iconValue)}"></ha-icon>` : "No icon"}</span><input type="text" data-menu-bar-field="icon" value="${escapeHtml(iconValue)}" placeholder="mdi:view-dashboard"><details class="icon-picker"><summary>Choose icon</summary><label>Icon follows state (optional)<input type="text" list="menu-bar-icon-state-entities" data-menu-bar-field="icon_entity" value="${escapeHtml(iconEntity)}" placeholder="Search by name or entity ID"></label><input type="search" data-menu-bar-icon-search placeholder="Search all Material Design icons"><div class="icon-options">${MENU_ICON_CHOICES.map(([value, label]) => iconChoiceMarkup(value, label)).join("")}</div><div class="icon-search-status hint"></div></details></span></label><label>Alignment <select data-menu-bar-field="alignment"><option value="left" ${alignment === "left" ? "selected" : ""}>Left</option><option value="center" ${alignment === "center" ? "selected" : ""}>Centre</option><option value="right" ${alignment === "right" ? "selected" : ""}>Right</option></select></label><label>Font size <select data-menu-bar-field="font_size"><option value="14" ${fontSize === 14 ? "selected" : ""}>14 px</option><option value="16" ${fontSize === 16 ? "selected" : ""}>16 px</option><option value="18" ${fontSize === 18 ? "selected" : ""}>18 px</option><option value="20" ${fontSize === 20 ? "selected" : ""}>20 px</option><option value="22" ${fontSize === 22 ? "selected" : ""}>22 px</option></select></label><label>Text colour <input type="color" data-menu-bar-field="color" value="${color}"></label><label>Active colour <select data-menu-bar-field="active_color_mode"><option value="default" ${activeColorMode === "default" ? "selected" : ""}>Default from System Setup</option><option value="custom" ${activeColorMode === "custom" ? "selected" : ""}>Select colour</option></select><input type="color" data-menu-bar-field="active_color" value="${/^#[0-9a-f]{6}$/i.test(activeColor) ? activeColor : "#03a9f4"}" ${activeColorMode === "default" ? "disabled hidden" : ""}></label></div><div class="row"><button type="button" class="danger-action" data-remove-menu-bar-item>${removeLabel}</button></div>${iconStateOptions("menu-bar-icon-state-entities", iconStateEntities)}</section>`;
+        root.append(modal);
+        const dialog = modal.querySelector(".camera-settings-dialog");
+        const placeholder = detail && itemKind !== "menu-heading" ? document.createComment("menu-bar-item-settings-placeholder") : null;
+        if (detail && placeholder && dialog) {
+          detail.parentNode?.insertBefore(placeholder, detail);
+          dialog.append(detail);
+          detail.setAttribute("open", "");
+        }
+        const close = () => {
+          if (detail && placeholder) {
+            placeholder.parentNode?.insertBefore(detail, placeholder.nextSibling);
+            placeholder.remove();
+          }
+          modal.remove();
+        };
+        modal.querySelector(".camera-settings-close")?.addEventListener("click", close);
+        modal.addEventListener("click", (click) => {
+          if (click.target === modal) close();
+        });
+        const updateMenuBarIconPreview = (icon) => {
+          const preview = modal.querySelector("[data-menu-bar-icon-preview]");
+          if (preview) preview.innerHTML = icon ? `<ha-icon icon="${escapeHtml(icon)}"></ha-icon>` : "No icon";
+        };
+        const commitMenuBarIcon = (icon) => {
+          const input = modal.querySelector('[data-menu-bar-field="icon"]');
+          if (input) input.value = icon;
+          updateMenuBarIconPreview(icon);
+          const layoutCurrent = getCurrentConfig().menu_bar_layout || {};
+          if (itemKind === "menu-heading") {
+            const menuId = itemId.replace(/^menu:/, "");
+            emit({ menus: getCurrentConfig().menus.map((entry) => entry.id === menuId ? { ...entry, icon } : entry) }, true);
+          } else if (itemKind === "menu-toggle") {
+            const toggleId = itemId.replace(/^toggle:/, "");
+            emit({ menu_toggles: (getCurrentConfig().menu_toggles || []).map((entry) => entry.id === toggleId ? { ...entry, icon } : entry) }, true);
+          } else {
+            const statusId = itemId.replace(/^status:/, "");
+            emit({ menu_statuses: (getCurrentConfig().menu_statuses || []).map((entry) => entry.id === statusId ? { ...entry, icon } : entry) }, true);
+          }
+          emit({ menu_bar_layout: { ...layoutCurrent, item_layouts: { ...layoutCurrent.item_layouts || {}, [itemId]: { ...layoutCurrent.item_layouts?.[itemId] || {}, icon } } } }, true);
+        };
+        modal.querySelector('[data-menu-bar-field="icon"]')?.addEventListener("input", (event2) => updateMenuBarIconPreview(event2.target.value.trim()));
+        modal.querySelector(".icon-picker")?.addEventListener("click", (event2) => {
+          const button = event2.target.closest("[data-menu-icon-choice]");
+          if (!button) return;
+          commitMenuBarIcon(button.dataset.menuIconChoice || "");
+          modal.querySelector(".icon-picker")?.removeAttribute("open");
+        });
+        modal.querySelector("[data-menu-bar-icon-search]")?.addEventListener("input", async (event2) => {
+          const input = event2.target;
+          const picker = input.closest(".icon-picker");
+          const options = picker?.querySelector(".icon-options");
+          const status = picker?.querySelector(".icon-search-status");
+          if (!options || !status) return;
+          const query = input.value.trim().toLowerCase();
+          const names = await loadIcons();
+          if (input.value.trim().toLowerCase() !== query) return;
+          const matches = (query ? names.filter((name) => name.includes(query)) : MENU_ICON_CHOICES.map(([value]) => value)).slice(0, 48);
+          options.innerHTML = matches.map((name) => iconChoiceMarkup(name, name.slice(4))).join("");
+          status.textContent = query ? `${matches.length} matching icons shown.` : "";
+          options.querySelectorAll("[data-menu-icon-choice]").forEach((button) => button.addEventListener("click", () => {
+            commitMenuBarIcon(button.dataset.menuIconChoice || "");
+            picker?.removeAttribute("open");
+          }));
+        });
+        modal.querySelectorAll("[data-menu-bar-field]").forEach((field) => field.addEventListener("change", (event2) => {
+          const key = field.dataset.menuBarField || "";
+          const value = event2.target.value;
+          if (itemKind === "menu-heading") {
+            const menuId = itemId.replace(/^menu:/, "");
+            const menus = getCurrentConfig().menus.map((entry) => entry.id === menuId ? { ...entry, ...key === "label" ? { label: value } : key === "icon" ? { icon: value } : key === "alignment" ? { icon_placement: value } : {} } : entry);
+            emit({ menus }, true);
+          } else if (itemKind === "menu-toggle") {
+            const id2 = itemId.replace(/^toggle:/, "");
+            const menu_toggles = (getCurrentConfig().menu_toggles || []).map((entry) => entry.id === id2 ? { ...entry, ...key === "label" ? { label: value } : key === "icon" ? { icon: value } : key === "alignment" ? { icon_placement: value } : {} } : entry);
+            emit({ menu_toggles }, true);
+          } else {
+            const id2 = itemId.replace(/^status:/, "");
+            const menu_statuses = (getCurrentConfig().menu_statuses || []).map((entry) => entry.id === id2 ? { ...entry, ...key === "label" ? { label: value } : key === "icon" ? { icon: value } : key === "alignment" ? { alignment: value } : {} } : entry);
+            emit({ menu_statuses }, true);
+          }
+          if (key === "icon_entity") {
+            const updateIconEntity = (entry) => ({ ...entry, icon_entity: value });
+            if (itemKind === "menu-heading") {
+              const id2 = itemId.replace(/^menu:/, "");
+              emit({ menus: getCurrentConfig().menus.map((entry) => entry.id === id2 ? updateIconEntity(entry) : entry) }, true);
+            } else if (itemKind === "menu-toggle") {
+              const id2 = itemId.replace(/^toggle:/, "");
+              emit({ menu_toggles: (getCurrentConfig().menu_toggles || []).map((entry) => entry.id === id2 ? updateIconEntity(entry) : entry) }, true);
+            } else {
+              const id2 = itemId.replace(/^status:/, "");
+              emit({ menu_statuses: (getCurrentConfig().menu_statuses || []).map((entry) => entry.id === id2 ? updateIconEntity(entry) : entry) }, true);
+            }
+          }
+          if (key === "active_color_mode" || key === "active_color") {
+            const layoutCurrent = getCurrentConfig().menu_bar_layout || {};
+            const item_layouts = { ...layoutCurrent.item_layouts || {}, [itemId]: { ...layoutCurrent.item_layouts?.[itemId] || {}, active_color: key === "active_color_mode" && value === "default" ? "" : key === "active_color" ? value : layoutCurrent.item_layouts?.[itemId]?.active_color || "" } };
+            emit({ menu_bar_layout: { ...layoutCurrent, item_layouts } }, true);
+            if (key === "active_color_mode") {
+              const input = modal.querySelector('[data-menu-bar-field="active_color"]');
+              if (input) input.disabled = value !== "custom";
+            }
+          }
+          if (["font_size", "color", "alignment"].includes(key)) {
+            const layoutCurrent = getCurrentConfig().menu_bar_layout || {};
+            const item_layouts = { ...layoutCurrent.item_layouts || {}, [itemId]: { ...layoutCurrent.item_layouts?.[itemId] || {}, ...key === "font_size" ? { font_size: Number(value) } : key === "color" ? { color: value } : { alignment: value } } };
+            emit({ menu_bar_layout: { ...layoutCurrent, item_layouts } }, true);
+          }
+        }));
+        modal.querySelector("[data-remove-menu-bar-item]")?.addEventListener("click", async () => {
+          if (await openBuilderDialog({ title: `Remove \u201C${itemLabel}\u201D from the menu bar?`, message: "This removes the item from this Dash configuration. It does not delete the underlying menu or sensor.", kind: "confirm", confirmLabel: "Remove item" }) !== true) return;
+          const next = itemKind === "menu-heading" ? { menus: currentConfig.menus.filter((entry) => `menu:${entry.id}` !== itemId) } : itemKind === "menu-toggle" ? { menu_toggles: (currentConfig.menu_toggles || []).filter((entry) => `toggle:${entry.id}` !== itemId) } : { menu_statuses: (currentConfig.menu_statuses || []).filter((entry) => `status:${entry.id}` !== itemId) };
+          close();
+          emit(next, true);
+        });
+      };
+      if (kind === "menu-heading") {
+        const menuId = String(id).replace(/^menu:/, "");
+        openMenuBarItemModal(String(id), kind);
+        return;
+      }
+      openMenuBarItemModal(String(id), kind);
+    });
+  }
+  root.querySelectorAll("[data-menu-bar-columns]").forEach((select) => select.querySelectorAll("option").forEach((option) => {
+    const value = Number(option.value);
+    if (Number.isFinite(value) && value > 0) option.textContent = `${value} ${value === 1 ? "column" : "columns"}`;
+  }));
+  root.querySelectorAll("[data-menu-bar-columns], [data-menu-bar-rows], [data-menu-bar-overflow]").forEach((select) => select.addEventListener("change", () => {
+    const current = getCurrentConfig().menu_bar_layout || {};
+    const next = { ...current };
+    if (select.matches("[data-menu-bar-columns]")) next.columns = Math.max(1, Math.min(MENU_BAR_MAX_COLUMNS, Number(select.value) || 1));
+    if (select.matches("[data-menu-bar-rows]")) next.rows = tileRowSpan(select.value, MENU_BAR_MAX_ROWS);
+    if (select.matches("[data-menu-bar-overflow]")) next.overflow = select.value === "scroll" ? "scroll" : "fixed";
+    emit({ menu_bar_layout: next }, true);
+  }));
+}
+function mountHeaderDefaults(root, config, { emit }) {
+  const systemSetup = root.querySelector("#system-setup");
+  if (systemSetup && !systemSetup.querySelector("[data-menu-bar-active-color]")) {
+    const defaults = document.createElement("div");
+    defaults.className = "system-setup-card menu-bar-defaults";
+    defaults.innerHTML = `<h4>Menu bar defaults</h4><div class="row"><label>Active menu button colour <input type="color" data-menu-bar-active-color value="${escapeHtml(/^#[0-9a-f]{6}$/i.test(config.menu_bar_active_color || "") ? config.menu_bar_active_color : "#03a9f4")}"></label></div><p class="hint">Used when the current menu is highlighted in the menu bar. Individual item styling is available from each menu-bar item\u2019s cog.</p>`;
+    systemSetup.insertBefore(defaults, systemSetup.firstElementChild?.nextElementSibling || null);
+    defaults.querySelector("[data-menu-bar-active-color]")?.addEventListener("change", (event) => {
+      emit({ menu_bar_active_color: event.target.value }, true);
+    });
+  }
+}
+function bindStatusControls(root, { getCurrentConfig, getHass, emit }) {
+  const readMenuToggles = () => normaliseMenuToggles(getCurrentConfig().menu_toggles);
+  const readMenuStatuses = () => getCurrentConfig().menu_statuses || [];
+  const nextStatusId = (statuses, preferred) => {
+    if (!statuses.some((status) => status.id === preferred)) return preferred;
+    let index = statuses.length + 1;
+    while (statuses.some((status) => status.id === `status-${index}`)) index += 1;
+    return `status-${index}`;
+  };
+  const sensorButton = root.querySelector("#add-menu-sensor");
+  if (sensorButton && !root.querySelector("#add-menu-call")) {
+    const callButton = document.createElement("button");
+    callButton.id = "add-menu-call";
+    callButton.type = "button";
+    callButton.textContent = "Add call";
+    sensorButton.insertAdjacentElement("afterend", callButton);
+  }
+  root.querySelector("#add-menu-time")?.addEventListener("click", () => {
+    const next = readMenuStatuses();
+    next.push({ id: nextStatusId(next, "status-time"), label: "", icon: "mdi:clock-outline", type: "time", time_format: "12", action: "none" });
+    emit({ menu_statuses: next }, true);
+  });
+  root.querySelector("#add-menu-temperature")?.addEventListener("click", () => {
+    const next = readMenuStatuses();
+    next.push({ id: nextStatusId(next, "status-temperature"), label: "", icon: "mdi:thermometer", type: "entity", sensor_kind: "temperature", entity: "", action: "none" });
+    emit({ menu_statuses: next }, true);
+  });
+  root.querySelector("#add-menu-sensor")?.addEventListener("click", () => {
+    const next = readMenuStatuses();
+    next.push({ id: nextStatusId(next, "status-sensor"), label: "", icon: "", type: "entity", sensor_kind: "sensor", entity: "", action: "none" });
+    emit({ menu_statuses: next }, true);
+  });
+  root.querySelector("#add-menu-call")?.addEventListener("click", () => {
+    const next = readMenuStatuses();
+    next.push({ id: nextStatusId(next, "status-call"), label: "Call", icon: "mdi:phone", type: "call", call_type: "voice", action: "none" });
+    emit({ menu_statuses: next }, true);
+  });
+  root.querySelectorAll("[data-remove-status]").forEach((button) => button.addEventListener("click", () => emit({ menu_statuses: readMenuStatuses().filter((status) => status.id !== button.dataset.removeStatus) }, true)));
+  root.querySelectorAll("[data-status-label], [data-status-icon], [data-status-icon-entity], [data-status-destination]").forEach((input) => input.addEventListener("change", () => emit({ menu_statuses: readMenuStatuses() }, true)));
+  const filterStatusSensors = (card) => {
+    const select = card?.querySelector("[data-status-entity]");
+    const search = card?.querySelector("[data-status-entity-search]")?.value.trim().toLowerCase() || "";
+    select?.querySelectorAll("option").forEach((option, index) => {
+      const matchesText = !search || option.text.toLowerCase().includes(search);
+      option.hidden = index > 0 && !matchesText;
+    });
+  };
+  root.querySelectorAll("[data-status-entity-search]").forEach((input) => input.addEventListener("input", () => filterStatusSensors(input.closest("[data-status-card]"))));
+  root.querySelectorAll("[data-status-time-format], [data-status-action]").forEach((input) => input.addEventListener("change", () => emit({ menu_statuses: readMenuStatuses() }, true)));
+  root.querySelectorAll("[data-status-entity]").forEach((input) => input.addEventListener("change", () => {
+    const card = input.closest("[data-status-card]");
+    const label = card?.querySelector("[data-status-label]");
+    const selected = input.value ? getHass()?.states?.[input.value] : void 0;
+    if (label && !label.value.trim() && selected) label.value = String(selected.attributes?.friendly_name || selected.entity_id || "");
+    emit({ menu_statuses: readMenuStatuses() }, true);
+  }));
+  root.querySelector("#add-menu-toggle")?.addEventListener("click", () => {
+    const next = readMenuToggles();
+    let index = next.length + 1;
+    while (next.some((toggle) => toggle.id === `toggle-${index}`)) index += 1;
+    const leftOrder = next.filter((toggle) => toggle.placement !== "right").length + 1;
+    next.push({ id: `toggle-${index}`, label: `Toggle ${index}`, on_label: "", off_label: "", icon: "mdi:toggle-switch", state_entity: "", placement: "left", order: leftOrder, active_color: "#13cde5", type: "script", on_target: "", off_target: "", subtitle: "", confirm: false, off_long_press: false, hide_unavailable: false, sync_state: true });
+    emit({ menu_toggles: next }, true);
+  });
+  return readMenuToggles;
+}
+function bindToggleControls(root, { emit }, readMenuToggles) {
+  root.querySelectorAll("[data-remove-toggle]").forEach((button) => button.addEventListener("click", () => {
+    emit({ menu_toggles: readMenuToggles().filter((toggle) => toggle.id !== button.dataset.removeToggle) }, true);
+  }));
+  root.querySelectorAll("[data-toggle-label], [data-toggle-on-label], [data-toggle-off-label], [data-toggle-icon], [data-toggle-icon-entity], [data-toggle-color], [data-toggle-subtitle], [data-toggle-sync], [data-toggle-confirm], [data-toggle-long-press], [data-toggle-hide-unavailable]").forEach((input) => input.addEventListener("change", () => emit({ menu_toggles: readMenuToggles() }, false)));
+  root.querySelectorAll("[data-toggle-state], [data-toggle-icon-placement], [data-toggle-on-target], [data-toggle-off-target]").forEach((input) => input.addEventListener("change", () => emit({ menu_toggles: readMenuToggles() }, false)));
+  root.querySelectorAll("[data-toggle-type]").forEach((input) => input.addEventListener("change", () => emit({ menu_toggles: readMenuToggles() }, true)));
+}
+
 // src/editor/deployment-view.ts
 function deploymentReadiness(targets2, hass, config, profileId, menuProfiles) {
   const backendDashcastAvailable = Boolean(hass?.services?.echo_dash_builder?.deploy_dashcast);
@@ -4411,12 +4703,6 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     const {
       menuToggles,
       menuStatuses,
-      menuBarLayout,
-      menuBarItems,
-      menuBarIds,
-      menuBarColumns,
-      menuBarRows,
-      menuBarPositions,
       appliedMenuBarDashboard,
       menuBarTroubleshooting
     } = header;
@@ -4613,198 +4899,21 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       ${headerMarkup(header, actionLibrary)}
       ${deploymentMarkup(deployment, managedDashboardList, staleCameraRefs, this.deploymentError, this.standardDashboards, this._hass)}
       `;
-    const menuBarCanvas = root.querySelector("#menu-bar-layout-canvas");
-    if (menuBarCanvas?.setConfig) {
-      menuBarCanvas.setConfig({
-        items: menuBarItems.map((item) => ({ ...item, layout: { ...menuBarPositions[item.id], ...item.layout || {} } })),
-        columns: menuBarColumns,
-        rows: menuBarRows,
-        layout_mode: "manual",
-        content_overflow: menuBarLayout.overflow === "scroll" ? "scroll" : "fit",
-        builder_controls: true,
-        header_grid: true,
-        cell_height: 46,
-        max_item_height: MENU_BAR_MAX_ROWS,
-        gap: 4
-      });
-      menuBarCanvas.hass = this._hass;
-      menuBarCanvas.addEventListener("echo-builder-canvas-place", (event) => {
-        const { positions = {} } = event.detail || {};
-        const current = this.getCurrentConfig().menu_bar_layout || {};
-        const item_layouts = { ...current.item_layouts || {} };
-        for (const [id, position] of Object.entries(positions)) item_layouts[id] = { ...item_layouts[id] || {}, ...position };
-        this.emit({ menu_bar_layout: { ...current, item_layouts } }, true);
-      });
-      menuBarCanvas.addEventListener("echo-builder-canvas-resize", (event) => {
-        const { id = "", width = 1, height = 1 } = event.detail || {};
-        if (!id) return;
-        const current = this.getCurrentConfig().menu_bar_layout || {};
-        const focused = menuBarCanvas.shadowRoot?.activeElement?.classList.contains("canvas-resize-handle");
-        const proposed = { ...current, item_layouts: { ...current.item_layouts, [id]: { ...menuBarPositions[id], width, height } } };
-        const { positions } = menuBarGrid(menuBarIds, proposed, id);
-        this.emit({ menu_bar_layout: { ...current, item_layouts: { ...current.item_layouts, ...positions } } }, true);
-        if (focused) this.shadowRoot?.querySelector("#menu-bar-layout-canvas")?.shadowRoot?.querySelector(`[data-canvas-item="${CSS.escape(id)}"] .canvas-resize-handle`)?.focus({ preventScroll: true });
-      });
-      menuBarCanvas.addEventListener("echo-builder-canvas-settings", (event) => {
-        const { id = "", kind = "" } = event.detail || {};
-        if (!id) return;
-        const openMenuBarItemModal = (itemId, itemKind) => {
-          root.querySelector(".menu-bar-item-settings-modal")?.remove();
-          const currentConfig2 = this.getCurrentConfig();
-          const modal = document.createElement("div");
-          modal.className = "camera-settings-modal menu-bar-item-settings-modal";
-          modal.setAttribute("role", "dialog");
-          modal.setAttribute("aria-modal", "true");
-          const removeLabel = itemKind === "menu-heading" ? "Remove menu button" : itemKind === "menu-toggle" ? "Remove toggle" : "Remove stat";
-          const itemLabel = itemKind === "menu-heading" ? menuProfiles.find((entry) => `menu:${entry.id}` === itemId)?.label || "Menu button" : itemKind === "menu-toggle" ? menuToggles.find((entry) => `toggle:${entry.id}` === itemId)?.label || "Toggle" : menuStatuses.find((entry) => `status:${entry.id}` === itemId)?.label || "Menu-bar stat";
-          const detailsSelector = itemKind === "menu-heading" ? `[data-menu-card="${CSS.escape(itemId.replace(/^menu:/, ""))}"]` : itemKind === "menu-toggle" ? `[data-toggle-card="${CSS.escape(itemId.replace(/^toggle:/, ""))}"]` : `[data-status-card="${CSS.escape(itemId.replace(/^status:/, ""))}"]`;
-          const detail = root.querySelector(detailsSelector);
-          const summaryText = detail?.querySelector("summary")?.textContent?.trim() || itemLabel;
-          const layout = currentConfig2.menu_bar_layout?.item_layouts?.[itemId] || {};
-          const sourceItem = itemKind === "menu-heading" ? menuProfiles.find((entry) => `menu:${entry.id}` === itemId) : itemKind === "menu-toggle" ? menuToggles.find((entry) => `toggle:${entry.id}` === itemId) : menuStatuses.find((entry) => `status:${entry.id}` === itemId);
-          const alignment = sourceItem?.icon_placement || layout.alignment || "left";
-          const fontSize = Number(layout.font_size) || 18;
-          const color = /^#[0-9a-f]{6}$/i.test(String(layout.color || "")) ? layout.color : "#f5f7fa";
-          const iconValue = String(sourceItem?.icon || "");
-          const iconEntity = String(sourceItem?.icon_entity || "");
-          const activeColor = String(layout.active_color || "");
-          const activeColorMode = /^#[0-9a-f]{6}$/i.test(activeColor) ? "custom" : "default";
-          modal.innerHTML = `<section class="camera-settings-dialog"><header><div><span class="eyebrow">MENU BAR ITEM</span><h3>${escapeHtml(summaryText)}</h3></div><button type="button" class="camera-settings-close" aria-label="Close settings">\xD7</button></header><div class="row menu-bar-item-fields"><label>Label <input type="text" data-menu-bar-field="label" value="${escapeHtml(sourceItem?.label || itemLabel)}"></label><label class="icon-field">Icon <span class="icon-control"><span class="icon-preview" data-menu-bar-icon-preview>${iconValue ? `<ha-icon icon="${escapeHtml(iconValue)}"></ha-icon>` : "No icon"}</span><input type="text" data-menu-bar-field="icon" value="${escapeHtml(iconValue)}" placeholder="mdi:view-dashboard"><details class="icon-picker"><summary>Choose icon</summary><label>Icon follows state (optional)<input type="text" list="menu-bar-icon-state-entities" data-menu-bar-field="icon_entity" value="${escapeHtml(iconEntity)}" placeholder="Search by name or entity ID"></label><input type="search" data-menu-bar-icon-search placeholder="Search all Material Design icons"><div class="icon-options">${MENU_ICON_CHOICES.map(([value, label]) => iconChoiceMarkup(value, label)).join("")}</div><div class="icon-search-status hint"></div></details></span></label><label>Alignment <select data-menu-bar-field="alignment"><option value="left" ${alignment === "left" ? "selected" : ""}>Left</option><option value="center" ${alignment === "center" ? "selected" : ""}>Centre</option><option value="right" ${alignment === "right" ? "selected" : ""}>Right</option></select></label><label>Font size <select data-menu-bar-field="font_size"><option value="14" ${fontSize === 14 ? "selected" : ""}>14 px</option><option value="16" ${fontSize === 16 ? "selected" : ""}>16 px</option><option value="18" ${fontSize === 18 ? "selected" : ""}>18 px</option><option value="20" ${fontSize === 20 ? "selected" : ""}>20 px</option><option value="22" ${fontSize === 22 ? "selected" : ""}>22 px</option></select></label><label>Text colour <input type="color" data-menu-bar-field="color" value="${color}"></label><label>Active colour <select data-menu-bar-field="active_color_mode"><option value="default" ${activeColorMode === "default" ? "selected" : ""}>Default from System Setup</option><option value="custom" ${activeColorMode === "custom" ? "selected" : ""}>Select colour</option></select><input type="color" data-menu-bar-field="active_color" value="${/^#[0-9a-f]{6}$/i.test(activeColor) ? activeColor : "#03a9f4"}" ${activeColorMode === "default" ? "disabled hidden" : ""}></label></div><div class="row"><button type="button" class="danger-action" data-remove-menu-bar-item>${removeLabel}</button></div>${iconStateOptions("menu-bar-icon-state-entities", iconStateEntities)}</section>`;
-          root.append(modal);
-          const dialog = modal.querySelector(".camera-settings-dialog");
-          const placeholder = detail && itemKind !== "menu-heading" ? document.createComment("menu-bar-item-settings-placeholder") : null;
-          if (detail && placeholder && dialog) {
-            detail.parentNode?.insertBefore(placeholder, detail);
-            dialog.append(detail);
-            detail.setAttribute("open", "");
-          }
-          const close = () => {
-            if (detail && placeholder) {
-              placeholder.parentNode?.insertBefore(detail, placeholder.nextSibling);
-              placeholder.remove();
-            }
-            modal.remove();
-          };
-          modal.querySelector(".camera-settings-close")?.addEventListener("click", close);
-          modal.addEventListener("click", (click) => {
-            if (click.target === modal) close();
-          });
-          const updateMenuBarIconPreview = (icon) => {
-            const preview = modal.querySelector("[data-menu-bar-icon-preview]");
-            if (preview) preview.innerHTML = icon ? `<ha-icon icon="${escapeHtml(icon)}"></ha-icon>` : "No icon";
-          };
-          const commitMenuBarIcon = (icon) => {
-            const input = modal.querySelector('[data-menu-bar-field="icon"]');
-            if (input) input.value = icon;
-            updateMenuBarIconPreview(icon);
-            const layoutCurrent = this.getCurrentConfig().menu_bar_layout || {};
-            if (itemKind === "menu-heading") {
-              const menuId = itemId.replace(/^menu:/, "");
-              this.emit({ menus: this.getCurrentConfig().menus.map((entry) => entry.id === menuId ? { ...entry, icon } : entry) }, true);
-            } else if (itemKind === "menu-toggle") {
-              const toggleId = itemId.replace(/^toggle:/, "");
-              this.emit({ menu_toggles: (this.getCurrentConfig().menu_toggles || []).map((entry) => entry.id === toggleId ? { ...entry, icon } : entry) }, true);
-            } else {
-              const statusId = itemId.replace(/^status:/, "");
-              this.emit({ menu_statuses: (this.getCurrentConfig().menu_statuses || []).map((entry) => entry.id === statusId ? { ...entry, icon } : entry) }, true);
-            }
-            this.emit({ menu_bar_layout: { ...layoutCurrent, item_layouts: { ...layoutCurrent.item_layouts || {}, [itemId]: { ...layoutCurrent.item_layouts?.[itemId] || {}, icon } } } }, true);
-          };
-          modal.querySelector('[data-menu-bar-field="icon"]')?.addEventListener("input", (event2) => updateMenuBarIconPreview(event2.target.value.trim()));
-          modal.querySelector(".icon-picker")?.addEventListener("click", (event2) => {
-            const button = event2.target.closest("[data-menu-icon-choice]");
-            if (!button) return;
-            commitMenuBarIcon(button.dataset.menuIconChoice || "");
-            modal.querySelector(".icon-picker")?.removeAttribute("open");
-          });
-          modal.querySelector("[data-menu-bar-icon-search]")?.addEventListener("input", async (event2) => {
-            const input = event2.target;
-            const picker = input.closest(".icon-picker");
-            const options = picker?.querySelector(".icon-options");
-            const status = picker?.querySelector(".icon-search-status");
-            if (!options || !status) return;
-            const query = input.value.trim().toLowerCase();
-            const names = await this.loadMdiIconNames();
-            if (input.value.trim().toLowerCase() !== query) return;
-            const matches = (query ? names.filter((name) => name.includes(query)) : MENU_ICON_CHOICES.map(([value]) => value)).slice(0, 48);
-            options.innerHTML = matches.map((name) => iconChoiceMarkup(name, name.slice(4))).join("");
-            status.textContent = query ? `${matches.length} matching icons shown.` : "";
-            options.querySelectorAll("[data-menu-icon-choice]").forEach((button) => button.addEventListener("click", () => {
-              commitMenuBarIcon(button.dataset.menuIconChoice || "");
-              picker?.removeAttribute("open");
-            }));
-          });
-          modal.querySelectorAll("[data-menu-bar-field]").forEach((field) => field.addEventListener("change", (event2) => {
-            const key = field.dataset.menuBarField || "";
-            const value = event2.target.value;
-            if (itemKind === "menu-heading") {
-              const menuId = itemId.replace(/^menu:/, "");
-              const menus = this.getCurrentConfig().menus.map((entry) => entry.id === menuId ? { ...entry, ...key === "label" ? { label: value } : key === "icon" ? { icon: value } : key === "alignment" ? { icon_placement: value } : {} } : entry);
-              this.emit({ menus }, true);
-            } else if (itemKind === "menu-toggle") {
-              const id2 = itemId.replace(/^toggle:/, "");
-              const menu_toggles = (this.getCurrentConfig().menu_toggles || []).map((entry) => entry.id === id2 ? { ...entry, ...key === "label" ? { label: value } : key === "icon" ? { icon: value } : key === "alignment" ? { icon_placement: value } : {} } : entry);
-              this.emit({ menu_toggles }, true);
-            } else {
-              const id2 = itemId.replace(/^status:/, "");
-              const menu_statuses = (this.getCurrentConfig().menu_statuses || []).map((entry) => entry.id === id2 ? { ...entry, ...key === "label" ? { label: value } : key === "icon" ? { icon: value } : key === "alignment" ? { alignment: value } : {} } : entry);
-              this.emit({ menu_statuses }, true);
-            }
-            if (key === "icon_entity") {
-              const updateIconEntity = (entry) => ({ ...entry, icon_entity: value });
-              if (itemKind === "menu-heading") {
-                const id2 = itemId.replace(/^menu:/, "");
-                this.emit({ menus: this.getCurrentConfig().menus.map((entry) => entry.id === id2 ? updateIconEntity(entry) : entry) }, true);
-              } else if (itemKind === "menu-toggle") {
-                const id2 = itemId.replace(/^toggle:/, "");
-                this.emit({ menu_toggles: (this.getCurrentConfig().menu_toggles || []).map((entry) => entry.id === id2 ? updateIconEntity(entry) : entry) }, true);
-              } else {
-                const id2 = itemId.replace(/^status:/, "");
-                this.emit({ menu_statuses: (this.getCurrentConfig().menu_statuses || []).map((entry) => entry.id === id2 ? updateIconEntity(entry) : entry) }, true);
-              }
-            }
-            if (key === "active_color_mode" || key === "active_color") {
-              const layoutCurrent = this.getCurrentConfig().menu_bar_layout || {};
-              const item_layouts = { ...layoutCurrent.item_layouts || {}, [itemId]: { ...layoutCurrent.item_layouts?.[itemId] || {}, active_color: key === "active_color_mode" && value === "default" ? "" : key === "active_color" ? value : layoutCurrent.item_layouts?.[itemId]?.active_color || "" } };
-              this.emit({ menu_bar_layout: { ...layoutCurrent, item_layouts } }, true);
-              if (key === "active_color_mode") {
-                const input = modal.querySelector('[data-menu-bar-field="active_color"]');
-                if (input) input.disabled = value !== "custom";
-              }
-            }
-            if (["font_size", "color", "alignment"].includes(key)) {
-              const layoutCurrent = this.getCurrentConfig().menu_bar_layout || {};
-              const item_layouts = { ...layoutCurrent.item_layouts || {}, [itemId]: { ...layoutCurrent.item_layouts?.[itemId] || {}, ...key === "font_size" ? { font_size: Number(value) } : key === "color" ? { color: value } : { alignment: value } } };
-              this.emit({ menu_bar_layout: { ...layoutCurrent, item_layouts } }, true);
-            }
-          }));
-          modal.querySelector("[data-remove-menu-bar-item]")?.addEventListener("click", async () => {
-            if (await openBuilderDialog({ title: `Remove \u201C${itemLabel}\u201D from the menu bar?`, message: "This removes the item from this Dash configuration. It does not delete the underlying menu or sensor.", kind: "confirm", confirmLabel: "Remove item" }) !== true) return;
-            const next = itemKind === "menu-heading" ? { menus: currentConfig2.menus.filter((entry) => `menu:${entry.id}` !== itemId) } : itemKind === "menu-toggle" ? { menu_toggles: (currentConfig2.menu_toggles || []).filter((entry) => `toggle:${entry.id}` !== itemId) } : { menu_statuses: (currentConfig2.menu_statuses || []).filter((entry) => `status:${entry.id}` !== itemId) };
-            close();
-            this.emit(next, true);
-          });
-        };
-        if (kind === "menu-heading") {
-          const menuId = String(id).replace(/^menu:/, "");
-          openMenuBarItemModal(String(id), kind);
-          return;
-        }
-        openMenuBarItemModal(String(id), kind);
-      });
-    }
-    root.querySelectorAll("[data-menu-bar-columns]").forEach((select) => select.querySelectorAll("option").forEach((option) => {
-      const value = Number(option.value);
-      if (Number.isFinite(value) && value > 0) option.textContent = `${value} ${value === 1 ? "column" : "columns"}`;
-    }));
-    root.querySelectorAll("[data-menu-bar-columns], [data-menu-bar-rows], [data-menu-bar-overflow]").forEach((select) => select.addEventListener("change", () => {
-      const current = this.getCurrentConfig().menu_bar_layout || {};
-      const next = { ...current };
-      if (select.matches("[data-menu-bar-columns]")) next.columns = Math.max(1, Math.min(MENU_BAR_MAX_COLUMNS, Number(select.value) || 1));
-      if (select.matches("[data-menu-bar-rows]")) next.rows = tileRowSpan(select.value, MENU_BAR_MAX_ROWS);
-      if (select.matches("[data-menu-bar-overflow]")) next.overflow = select.value === "scroll" ? "scroll" : "fixed";
-      this.emit({ menu_bar_layout: next }, true);
-    }));
+    const headerControls = {
+      getCurrentConfig: () => this.getCurrentConfig(),
+      getHass: () => this._hass,
+      emit: (patch, rerender) => this.emit(patch, rerender)
+    };
+    bindHeaderCanvas(
+      root,
+      header,
+      menuProfiles,
+      headerControls,
+      iconStateEntities,
+      () => this.shadowRoot,
+      () => this.loadMdiIconNames(),
+      (options) => openBuilderDialog(options)
+    );
     root.querySelector(".section-nav")?.insertAdjacentHTML("beforebegin", `<header class="builder-app-header"><div class="brand-mark" aria-hidden="true"><span></span><span></span></div><div class="brand-copy"><strong>Echo Dash Builder</strong><small>Dashboard workspace \xB7 cache ${escapeHtml(loadedBuildId)}</small></div><div class="header-spacer"></div><span class="header-dash-name">${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "Choose a Dash")}</span><button type="button" id="header-save-profile" ${selectedProfileId ? "" : "disabled"}>Save Draft</button><button type="button" data-section-target="menus">Edit menus</button><button type="button" data-section-target="deployment" class="primary-action">Review deployment <span aria-hidden="true">\u2197</span></button></header>`);
     root.querySelectorAll("[data-preview-settings]").forEach((settings) => {
       const overflow = settings.querySelector("[data-preview-content-overflow]")?.value;
@@ -5278,16 +5387,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     const selectedMenuCard = menuEditor?.querySelector(`[data-menu-card="${CSS.escape(this.selectedMenuId)}"]`);
     const menuHeading = menuSection?.querySelector("h3");
     if (menuHeading) menuHeading.textContent = `Menus & Content (${menuProfiles.length})`;
-    const systemSetup = root.querySelector("#system-setup");
-    if (systemSetup && !systemSetup.querySelector("[data-menu-bar-active-color]")) {
-      const defaults = document.createElement("div");
-      defaults.className = "system-setup-card menu-bar-defaults";
-      defaults.innerHTML = `<h4>Menu bar defaults</h4><div class="row"><label>Active menu button colour <input type="color" data-menu-bar-active-color value="${escapeHtml(/^#[0-9a-f]{6}$/i.test(this.config.menu_bar_active_color || "") ? this.config.menu_bar_active_color : "#03a9f4")}"></label></div><p class="hint">Used when the current menu is highlighted in the menu bar. Individual item styling is available from each menu-bar item\u2019s cog.</p>`;
-      systemSetup.insertBefore(defaults, systemSetup.firstElementChild?.nextElementSibling || null);
-      defaults.querySelector("[data-menu-bar-active-color]")?.addEventListener("change", (event) => {
-        this.emit({ menu_bar_active_color: event.target.value }, true);
-      });
-    }
+    mountHeaderDefaults(root, this.config, headerControls);
     decorateDeployment(root, deployment, savedProfiles, menuProfiles, managedPreview);
     const overview = root.querySelector("#quick-start");
     overview?.querySelector(".overview-hero")?.remove();
@@ -6021,69 +6121,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         }
       }, 0);
     });
-    const readMenuToggles = () => normaliseMenuToggles(this.getCurrentConfig().menu_toggles);
-    const readMenuStatuses = () => this.getCurrentConfig().menu_statuses || [];
-    const nextStatusId = (statuses, preferred) => {
-      if (!statuses.some((status) => status.id === preferred)) return preferred;
-      let index = statuses.length + 1;
-      while (statuses.some((status) => status.id === `status-${index}`)) index += 1;
-      return `status-${index}`;
-    };
-    const sensorButton = root.querySelector("#add-menu-sensor");
-    if (sensorButton && !root.querySelector("#add-menu-call")) {
-      const callButton = document.createElement("button");
-      callButton.id = "add-menu-call";
-      callButton.type = "button";
-      callButton.textContent = "Add call";
-      sensorButton.insertAdjacentElement("afterend", callButton);
-    }
-    root.querySelector("#add-menu-time")?.addEventListener("click", () => {
-      const next = readMenuStatuses();
-      next.push({ id: nextStatusId(next, "status-time"), label: "", icon: "mdi:clock-outline", type: "time", time_format: "12", action: "none" });
-      this.emit({ menu_statuses: next }, true);
-    });
-    root.querySelector("#add-menu-temperature")?.addEventListener("click", () => {
-      const next = readMenuStatuses();
-      next.push({ id: nextStatusId(next, "status-temperature"), label: "", icon: "mdi:thermometer", type: "entity", sensor_kind: "temperature", entity: "", action: "none" });
-      this.emit({ menu_statuses: next }, true);
-    });
-    root.querySelector("#add-menu-sensor")?.addEventListener("click", () => {
-      const next = readMenuStatuses();
-      next.push({ id: nextStatusId(next, "status-sensor"), label: "", icon: "", type: "entity", sensor_kind: "sensor", entity: "", action: "none" });
-      this.emit({ menu_statuses: next }, true);
-    });
-    root.querySelector("#add-menu-call")?.addEventListener("click", () => {
-      const next = readMenuStatuses();
-      next.push({ id: nextStatusId(next, "status-call"), label: "Call", icon: "mdi:phone", type: "call", call_type: "voice", action: "none" });
-      this.emit({ menu_statuses: next }, true);
-    });
-    root.querySelectorAll("[data-remove-status]").forEach((button) => button.addEventListener("click", () => this.emit({ menu_statuses: readMenuStatuses().filter((status) => status.id !== button.dataset.removeStatus) }, true)));
-    root.querySelectorAll("[data-status-label], [data-status-icon], [data-status-icon-entity], [data-status-destination]").forEach((input) => input.addEventListener("change", () => this.emit({ menu_statuses: readMenuStatuses() }, true)));
-    const filterStatusSensors = (card) => {
-      const select = card?.querySelector("[data-status-entity]");
-      const search = card?.querySelector("[data-status-entity-search]")?.value.trim().toLowerCase() || "";
-      select?.querySelectorAll("option").forEach((option, index) => {
-        const matchesText = !search || option.text.toLowerCase().includes(search);
-        option.hidden = index > 0 && !matchesText;
-      });
-    };
-    root.querySelectorAll("[data-status-entity-search]").forEach((input) => input.addEventListener("input", () => filterStatusSensors(input.closest("[data-status-card]"))));
-    root.querySelectorAll("[data-status-time-format], [data-status-action]").forEach((input) => input.addEventListener("change", () => this.emit({ menu_statuses: readMenuStatuses() }, true)));
-    root.querySelectorAll("[data-status-entity]").forEach((input) => input.addEventListener("change", () => {
-      const card = input.closest("[data-status-card]");
-      const label = card?.querySelector("[data-status-label]");
-      const selected = input.value ? this._hass?.states?.[input.value] : void 0;
-      if (label && !label.value.trim() && selected) label.value = String(selected.attributes?.friendly_name || selected.entity_id || "");
-      this.emit({ menu_statuses: readMenuStatuses() }, true);
-    }));
-    root.querySelector("#add-menu-toggle")?.addEventListener("click", () => {
-      const next = readMenuToggles();
-      let index = next.length + 1;
-      while (next.some((toggle) => toggle.id === `toggle-${index}`)) index += 1;
-      const leftOrder = next.filter((toggle) => toggle.placement !== "right").length + 1;
-      next.push({ id: `toggle-${index}`, label: `Toggle ${index}`, on_label: "", off_label: "", icon: "mdi:toggle-switch", state_entity: "", placement: "left", order: leftOrder, active_color: "#13cde5", type: "script", on_target: "", off_target: "", subtitle: "", confirm: false, off_long_press: false, hide_unavailable: false, sync_state: true });
-      this.emit({ menu_toggles: next }, true);
-    });
+    const readMenuToggles = bindStatusControls(root, headerControls);
     const readActionLibrary = () => this.getCurrentConfig().action_library || [];
     root.querySelector("#add-camera-action")?.addEventListener("click", () => {
       const next = readActionLibrary();
@@ -6137,12 +6175,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       list.splice(index, 1);
       this.emit({ camera_actions: { ...config.camera_actions || {}, [entity]: list } }, false);
     }));
-    root.querySelectorAll("[data-remove-toggle]").forEach((button) => button.addEventListener("click", () => {
-      this.emit({ menu_toggles: readMenuToggles().filter((toggle) => toggle.id !== button.dataset.removeToggle) }, true);
-    }));
-    root.querySelectorAll("[data-toggle-label], [data-toggle-on-label], [data-toggle-off-label], [data-toggle-icon], [data-toggle-icon-entity], [data-toggle-color], [data-toggle-subtitle], [data-toggle-sync], [data-toggle-confirm], [data-toggle-long-press], [data-toggle-hide-unavailable]").forEach((input) => input.addEventListener("change", () => this.emit({ menu_toggles: readMenuToggles() }, false)));
-    root.querySelectorAll("[data-toggle-state], [data-toggle-icon-placement], [data-toggle-on-target], [data-toggle-off-target]").forEach((input) => input.addEventListener("change", () => this.emit({ menu_toggles: readMenuToggles() }, false)));
-    root.querySelectorAll("[data-toggle-type]").forEach((input) => input.addEventListener("change", () => this.emit({ menu_toggles: readMenuToggles() }, true)));
+    bindToggleControls(root, headerControls, readMenuToggles);
     const updateOverlay = (entity) => {
       const currentConfig2 = this.getCurrentConfig();
       const next = { ...currentConfig2.camera_overlays || {} };
