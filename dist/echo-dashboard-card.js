@@ -2040,6 +2040,49 @@ if (!customElements.get("echo-menu-canvas")) customElements.define("echo-menu-ca
 if (!customElements.get("echo-menu-message")) customElements.define("echo-menu-message", EchoMenuMessage);
 if (!customElements.get("echo-menu-content")) customElements.define("echo-menu-content", EchoMenuContent);
 
+// src/editor/fields.ts
+var MENU_ICON_CHOICES = [
+  ["", "No icon"],
+  ["mdi:view-dashboard", "Dashboard"],
+  ["mdi:home", "Home"],
+  ["mdi:cctv", "Cameras"],
+  ["mdi:camera", "Camera"],
+  ["mdi:lightbulb", "Lights"],
+  ["mdi:thermometer", "Temperature"],
+  ["mdi:sofa", "Living room"],
+  ["mdi:food-fork-drink", "Kitchen"],
+  ["mdi:bed", "Bedroom"],
+  ["mdi:garage", "Garage"],
+  ["mdi:door", "Door"],
+  ["mdi:floor-plan", "Rooms"],
+  ["mdi:shield-home", "Security"],
+  ["mdi:television", "Media"],
+  ["mdi:weather-sunny", "Weather"],
+  ["mdi:dots-grid", "More"]
+];
+function escapeHtml(value) {
+  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function tileCountLabel(count) {
+  return `${count} ${count === 1 ? "tile" : "tiles"}`;
+}
+function iconChoiceMarkup(value, label) {
+  return `<button type="button" data-menu-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">\xD7</span>`}<span>${escapeHtml(label)}</span></button>`;
+}
+function toggleIconChoiceMarkup(value, label) {
+  return `<button type="button" data-toggle-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">\xD7</span>`}<span>${escapeHtml(label)}</span></button>`;
+}
+var entityOptionLabel = (state) => {
+  const name = String(state?.attributes?.friendly_name || state?.entity_id || "");
+  const value = String(state?.state ?? "unknown");
+  const unit = String(state?.attributes?.unit_of_measurement || "").trim();
+  return `${name} \u2014 ${value}${unit ? ` ${unit}` : ""} \u2014 ${String(state?.entity_id || "")}`;
+};
+function getIconStateEntities(states) {
+  return Object.values(states || {}).filter((state) => String(state?.entity_id || "").includes(".")).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
+}
+var iconStateOptions = (listId, iconStateEntities) => `<datalist id="${escapeHtml(listId)}">${iconStateEntities.map((state) => `<option value="${escapeHtml(String(state.entity_id))}">${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</datalist>`;
+
 // src/editor/menu-model.ts
 var tileHeightOptions = (height) => Array.from({ length: MAX_CONTENT_GRID_ROWS }, (_, index) => {
   const rows = index + 1;
@@ -2184,6 +2227,219 @@ function getMenuProfiles(config, cameras, lights, temperatures = []) {
   }));
 }
 
+// src/editor/preview-dialogs.ts
+function bindPreviewDialogs(root, runtimeHost, state) {
+  const { cameras, runtimeCameras, mountRuntimePreview, openBuilderDialog } = state;
+  if (!runtimeHost.dataset.builderCanvasSettings) {
+    runtimeHost.dataset.builderCanvasSettings = "1";
+    runtimeHost.addEventListener("echo-builder-canvas-settings", (event) => {
+      const { id = "", kind = "" } = event.detail || {};
+      if (!id) return;
+      if (kind === "camera") {
+        runtimeHost.dispatchEvent(new CustomEvent("echo-builder-camera-action", { detail: { action: "settings", entity: String(id).slice(7) } }));
+        return;
+      }
+      const currentMenu = state.getCurrentConfig().menus.find((entry) => entry.id === state.selectedMenuId);
+      if (!currentMenu) return;
+      root.querySelector(".canvas-tile-settings-modal")?.remove();
+      const entity = String(id).replace(/^[^:]+:/, "");
+      const initial = currentMenu.canvas_layouts?.[id] || currentMenu.item_layouts?.[entity] || currentMenu.lovelace_card_layouts?.[entity] || {};
+      const modal = document.createElement("div");
+      modal.className = "camera-settings-modal canvas-tile-settings-modal";
+      modal.setAttribute("role", "dialog");
+      modal.setAttribute("aria-modal", "true");
+      modal.innerHTML = `<section class="camera-settings-dialog"><header><h3>${escapeHtml(entity)} tile settings</h3><button type="button" class="camera-settings-close" aria-label="Close tile settings">\xD7</button></header><div class="row"><label>Tile width <select data-canvas-width>${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${n === (Number(initial.width) || 1) ? "selected" : ""}>${n} wide</option>`).join("")}</select></label><label>Tile height <select data-canvas-height>${tileHeightOptions(initial.height)}</select></label></div><button type="button" class="danger-action" data-canvas-remove>Remove from this menu</button></section>`;
+      root.append(modal);
+      const close = () => modal.remove();
+      modal.querySelector(".camera-settings-close")?.addEventListener("click", close);
+      modal.addEventListener("click", (click) => {
+        if (click.target === modal) close();
+      });
+      const save = () => {
+        const width = Number(modal.querySelector("[data-canvas-width]")?.value) || 1;
+        const height = Number(modal.querySelector("[data-canvas-height]")?.value) || 1;
+        const layouts = { ...currentMenu.canvas_layouts || {}, [id]: { ...currentMenu.canvas_layouts?.[id] || {}, width, height } };
+        state.emit({ menus: state.getCurrentConfig().menus.map((entry) => entry.id === currentMenu.id ? { ...entry, canvas_layouts: layouts } : entry) }, true);
+      };
+      modal.querySelectorAll("select").forEach((select) => select.addEventListener("change", () => {
+        save();
+        close();
+      }));
+      modal.querySelector("[data-canvas-remove]")?.addEventListener("click", async () => {
+        if (await openBuilderDialog({ title: `Remove \u201C${entity}\u201D from this menu?`, message: "This removes the selected tile from this Dash menu. It does not delete the Home Assistant entity or saved card.", kind: "confirm", confirmLabel: "Remove tile" }) !== true) return;
+        const cleanId = String(id);
+        const entityId = cleanId.replace(/^[^:]+:/, "");
+        const menus = state.getCurrentConfig().menus.map((entry) => {
+          if (entry.id !== currentMenu.id) return entry;
+          const next = { ...entry, cameras: (entry.cameras || []).filter((value) => value !== entityId), lights: (entry.lights || []).filter((value) => value !== entityId), temperatures: (entry.temperatures || []).filter((value) => value !== entityId), lovelace_card_ids: (entry.lovelace_card_ids || []).filter((value) => value !== entityId), canvas_order: (entry.canvas_order || []).filter((value) => value !== cleanId) };
+          const layouts = { ...next.canvas_layouts || {} };
+          delete layouts[cleanId];
+          next.canvas_layouts = layouts;
+          return next;
+        });
+        close();
+        state.emit({ menus }, true);
+      });
+    });
+  }
+  runtimeHost.querySelector(".preview-camera-overlay")?.remove();
+  if (runtimeCameras.length && !runtimeHost.dataset.builderCameraActions) {
+    runtimeHost.dataset.builderCameraActions = "1";
+    runtimeHost.addEventListener("echo-builder-camera-action", (event) => {
+      const detail = event.detail || {};
+      const entity = String(detail.entity || "");
+      const action = String(detail.action || "");
+      if (!entity) return;
+      if (action === "settings") {
+        const exact = `${state.selectedMenuId}::${entity}`;
+        const details = root.querySelector(`details[data-camera-appearance="${CSS.escape(exact)}"]`) || root.querySelector(`details[data-camera-appearance$="::${CSS.escape(entity)}"]`);
+        if (details) {
+          const camera = cameras.find((item) => item.entityId === entity);
+          const settingsRow = details.querySelector(".camera-settings-row");
+          if (settingsRow && !settingsRow.querySelector("[data-camera-tile-width]")) {
+            const widthLabel = document.createElement("label");
+            widthLabel.textContent = "Tile width";
+            const width = document.createElement("select");
+            width.dataset.cameraTileWidth = entity;
+            [1, 2, 3].forEach((value) => {
+              const option = document.createElement("option");
+              option.value = String(value);
+              option.textContent = `${value} ${value === 1 ? "box" : "boxes"}`;
+              option.selected = Math.max(1, Math.min(3, Number(state.getCurrentConfig().menus.find((menu) => menu.id === state.selectedMenuId)?.canvas_layouts?.[`camera:${entity}`]?.width) || Number(state.config.camera_spans?.[entity]) || 1)) === value;
+              width.append(option);
+            });
+            width.addEventListener("change", () => {
+              const spans = { ...state.config.camera_spans || {} };
+              spans[entity] = Math.max(1, Math.min(3, Number(width.value) || 1));
+              const menus = state.getCurrentConfig().menus.map((menu) => menu.id === state.selectedMenuId ? { ...menu, canvas_layouts: { ...menu.canvas_layouts || {}, [`camera:${entity}`]: { ...menu.canvas_layouts?.[`camera:${entity}`] || {}, width: spans[entity], height: Number(menu.canvas_layouts?.[`camera:${entity}`]?.height) || Number(state.config.camera_heights?.[entity]) || 1 } } } : menu);
+              state.emit({ camera_spans: spans, menus }, false);
+              refreshPreview();
+            });
+            settingsRow.append(widthLabel);
+            widthLabel.append(width);
+            const heightLabel = document.createElement("label");
+            heightLabel.textContent = "Tile height";
+            const height2 = document.createElement("select");
+            height2.dataset.cameraTileHeight = entity;
+            height2.addEventListener("change", () => {
+              const id = `camera:${entity}`;
+              const tile = runtimeHost.querySelector("echo-menu-canvas")?.shadowRoot?.querySelector(`[data-canvas-item="${CSS.escape(id)}"]`);
+              runtimeHost.dispatchEvent(new CustomEvent("echo-builder-canvas-resize", {
+                detail: { id, width: Number(tile?.dataset.canvasWidth) || Number(width.value) || 1, height: tileRowSpan(height2.value) }
+              }));
+            });
+            settingsRow.append(heightLabel);
+            heightLabel.append(height2);
+          }
+          const refreshPreview = () => {
+            const current = state.getCurrentConfig().menus.find((menu) => menu.id === state.selectedMenuId);
+            if (current) void mountRuntimePreview(current);
+          };
+          const height = details.querySelector("[data-camera-tile-height]");
+          const currentMenu = state.getCurrentConfig().menus.find((menu) => menu.id === state.selectedMenuId);
+          if (height) height.innerHTML = tileHeightOptions(currentMenu?.canvas_layouts?.[`camera:${entity}`]?.height ?? state.config.camera_heights?.[entity]);
+          if (!details.querySelector("[data-camera-zoom]")) {
+            const zoomLabel = document.createElement("label");
+            zoomLabel.textContent = "Image zoom (%)";
+            const zoom = document.createElement("input");
+            zoom.type = "number";
+            zoom.inputMode = "numeric";
+            zoom.min = "100";
+            zoom.max = "300";
+            zoom.step = "1";
+            zoom.value = String(Math.max(100, Math.min(300, Number(state.config.camera_overlays?.[entity]?.zoom || 100))));
+            zoom.dataset.cameraZoom = entity;
+            const applyZoom = () => {
+              const next = { ...state.config.camera_overlays || {} };
+              const value = Math.max(100, Math.min(300, Number(zoom.value) || 100));
+              zoom.value = String(value);
+              next[entity] = { ...next[entity] || {}, zoom: value };
+              state.emit({ camera_overlays: next }, false);
+              void refreshPreview();
+            };
+            zoom.addEventListener("input", applyZoom);
+            zoom.addEventListener("change", applyZoom);
+            details.querySelector(".camera-settings-row")?.append(zoomLabel);
+            zoomLabel.append(zoom);
+          }
+          if (!details.querySelector("[data-camera-offset-x]")) {
+            const makeOffset = (axis) => {
+              const label = document.createElement("label");
+              label.className = "camera-offset-field";
+              const heading2 = document.createElement("span");
+              heading2.textContent = `Offset ${axis.toUpperCase()}`;
+              const reset = document.createElement("button");
+              reset.type = "button";
+              reset.className = "camera-offset-reset";
+              reset.textContent = "Reset";
+              reset.setAttribute("aria-label", `Reset offset ${axis.toUpperCase()}`);
+              label.append(heading2, reset);
+              const input = document.createElement("input");
+              input.type = "number";
+              input.inputMode = "numeric";
+              input.min = "-100";
+              input.max = "100";
+              input.step = "1";
+              input.dataset[axis === "x" ? "cameraOffsetX" : "cameraOffsetY"] = entity;
+              input.setAttribute("aria-label", `Move frame ${axis === "x" ? "horizontally" : "vertically"}`);
+              input.value = String(Math.max(-100, Math.min(100, Number(state.config.camera_overlays?.[entity]?.[`offset_${axis}`] || 0))));
+              const applyOffset = () => {
+                const next = { ...state.config.camera_overlays || {} };
+                const offset = Math.max(-100, Math.min(100, Number(input.value) || 0));
+                input.value = String(offset);
+                next[entity] = { ...next[entity] || {}, [`offset_${axis}`]: offset };
+                state.emit({ camera_overlays: next }, false);
+                void refreshPreview();
+              };
+              input.addEventListener("input", applyOffset);
+              input.addEventListener("change", applyOffset);
+              reset.addEventListener("click", () => {
+                input.value = "0";
+                input.dispatchEvent(new Event("change", { bubbles: true }));
+              });
+              settingsRow?.append(label);
+              label.append(input);
+            };
+            makeOffset("x");
+            makeOffset("y");
+          }
+          root.querySelector(".camera-settings-modal")?.remove();
+          const placeholder = document.createComment("camera-settings-placeholder");
+          details.parentNode?.insertBefore(placeholder, details);
+          const modal = document.createElement("div");
+          modal.className = "camera-settings-modal";
+          modal.setAttribute("role", "dialog");
+          modal.setAttribute("aria-modal", "true");
+          const dialog = document.createElement("section");
+          dialog.className = "camera-settings-dialog";
+          const heading = document.createElement("header");
+          heading.innerHTML = `<h3>${escapeHtml(cameras.find((camera2) => camera2.entityId === entity)?.label || entity)} settings</h3><div class="camera-settings-heading-actions"><button type="button" class="danger-action" data-remove-camera-from-menu>Remove from this menu</button><button type="button" class="camera-settings-close" aria-label="Close camera settings">\xD7</button></div>`;
+          dialog.append(heading, details);
+          modal.append(dialog);
+          root.append(modal);
+          details.open = true;
+          const close = () => {
+            placeholder.parentNode?.insertBefore(details, placeholder.nextSibling);
+            placeholder.remove();
+            modal.remove();
+          };
+          heading.querySelector(".camera-settings-close")?.addEventListener("click", close);
+          heading.querySelector("[data-remove-camera-from-menu]")?.addEventListener("click", async () => {
+            if (await openBuilderDialog({ title: `Remove \u201C${entity}\u201D from this menu?`, message: "This removes the camera tile from the selected menu. It does not delete the Home Assistant camera.", kind: "confirm", confirmLabel: "Remove camera" }) !== true) return;
+            const menus = state.getCurrentConfig().menus.map((menu) => menu.id === state.selectedMenuId ? { ...menu, cameras: (menu.cameras || []).filter((value) => value !== entity), canvas_order: (menu.canvas_order || []).filter((value) => value !== `camera:${entity}`), canvas_layouts: Object.fromEntries(Object.entries(menu.canvas_layouts || {}).filter(([key]) => key !== `camera:${entity}`)) } : menu);
+            close();
+            state.emit({ menus }, true);
+          });
+          modal.addEventListener("click", (click) => {
+            if (click.target === modal) close();
+          });
+        }
+        return;
+      }
+    });
+  }
+}
+
 // src/editor/camera-actions.ts
 function bindStaleCameras(root, state, staleCameraRefs, openBuilderDialog) {
   root.querySelector("#remove-stale-cameras")?.addEventListener("click", async () => {
@@ -2311,49 +2567,6 @@ function bindDetectionChanges(root, state, cameraOrder) {
     state.emit({ camera_order: moveCameraToPosition(cameraOrder, entity, Number(input.value) - 1) });
   }));
 }
-
-// src/editor/fields.ts
-var MENU_ICON_CHOICES = [
-  ["", "No icon"],
-  ["mdi:view-dashboard", "Dashboard"],
-  ["mdi:home", "Home"],
-  ["mdi:cctv", "Cameras"],
-  ["mdi:camera", "Camera"],
-  ["mdi:lightbulb", "Lights"],
-  ["mdi:thermometer", "Temperature"],
-  ["mdi:sofa", "Living room"],
-  ["mdi:food-fork-drink", "Kitchen"],
-  ["mdi:bed", "Bedroom"],
-  ["mdi:garage", "Garage"],
-  ["mdi:door", "Door"],
-  ["mdi:floor-plan", "Rooms"],
-  ["mdi:shield-home", "Security"],
-  ["mdi:television", "Media"],
-  ["mdi:weather-sunny", "Weather"],
-  ["mdi:dots-grid", "More"]
-];
-function escapeHtml(value) {
-  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-function tileCountLabel(count) {
-  return `${count} ${count === 1 ? "tile" : "tiles"}`;
-}
-function iconChoiceMarkup(value, label) {
-  return `<button type="button" data-menu-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">\xD7</span>`}<span>${escapeHtml(label)}</span></button>`;
-}
-function toggleIconChoiceMarkup(value, label) {
-  return `<button type="button" data-toggle-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">\xD7</span>`}<span>${escapeHtml(label)}</span></button>`;
-}
-var entityOptionLabel = (state) => {
-  const name = String(state?.attributes?.friendly_name || state?.entity_id || "");
-  const value = String(state?.state ?? "unknown");
-  const unit = String(state?.attributes?.unit_of_measurement || "").trim();
-  return `${name} \u2014 ${value}${unit ? ` ${unit}` : ""} \u2014 ${String(state?.entity_id || "")}`;
-};
-function getIconStateEntities(states) {
-  return Object.values(states || {}).filter((state) => String(state?.entity_id || "").includes(".")).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
-}
-var iconStateOptions = (listId, iconStateEntities) => `<datalist id="${escapeHtml(listId)}">${iconStateEntities.map((state) => `<option value="${escapeHtml(String(state.entity_id))}">${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</datalist>`;
 
 // src/editor/preview-frame.ts
 var PREVIEW_WIDTH = 1280;
@@ -5875,6 +6088,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     const { menuSection, previewPanel } = arrangeMenuPanels(root, selectedMenu, cameras, this._hass, menuPreviewMarkup);
     let previewGeneration = 0;
     appendPreviewSettingsStyle(root, previewPanel);
+    const owner = this;
     const mountRuntimePreview = async (menu) => {
       const generation = ++previewGeneration;
       const runtimePreview = menuSection?.querySelector("[data-menu-preview]");
@@ -6037,214 +6251,20 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
           this.emit({ menus: this.getCurrentConfig().menus.map((entry) => entry.id === selected.id ? { ...entry, canvas_order: order, canvas_layouts: layouts } : entry) }, true);
         });
       }
-      if (!runtimeHost.dataset.builderCanvasSettings) {
-        runtimeHost.dataset.builderCanvasSettings = "1";
-        runtimeHost.addEventListener("echo-builder-canvas-settings", (event) => {
-          const { id = "", kind = "" } = event.detail || {};
-          if (!id) return;
-          if (kind === "camera") {
-            runtimeHost.dispatchEvent(new CustomEvent("echo-builder-camera-action", { detail: { action: "settings", entity: String(id).slice(7) } }));
-            return;
-          }
-          const currentMenu = this.getCurrentConfig().menus.find((entry) => entry.id === this.selectedMenuId);
-          if (!currentMenu) return;
-          root.querySelector(".canvas-tile-settings-modal")?.remove();
-          const entity = String(id).replace(/^[^:]+:/, "");
-          const initial = currentMenu.canvas_layouts?.[id] || currentMenu.item_layouts?.[entity] || currentMenu.lovelace_card_layouts?.[entity] || {};
-          const modal = document.createElement("div");
-          modal.className = "camera-settings-modal canvas-tile-settings-modal";
-          modal.setAttribute("role", "dialog");
-          modal.setAttribute("aria-modal", "true");
-          modal.innerHTML = `<section class="camera-settings-dialog"><header><h3>${escapeHtml(entity)} tile settings</h3><button type="button" class="camera-settings-close" aria-label="Close tile settings">\xD7</button></header><div class="row"><label>Tile width <select data-canvas-width>${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${n === (Number(initial.width) || 1) ? "selected" : ""}>${n} wide</option>`).join("")}</select></label><label>Tile height <select data-canvas-height>${tileHeightOptions(initial.height)}</select></label></div><button type="button" class="danger-action" data-canvas-remove>Remove from this menu</button></section>`;
-          root.append(modal);
-          const close = () => modal.remove();
-          modal.querySelector(".camera-settings-close")?.addEventListener("click", close);
-          modal.addEventListener("click", (click) => {
-            if (click.target === modal) close();
-          });
-          const save = () => {
-            const width = Number(modal.querySelector("[data-canvas-width]")?.value) || 1;
-            const height = Number(modal.querySelector("[data-canvas-height]")?.value) || 1;
-            const layouts = { ...currentMenu.canvas_layouts || {}, [id]: { ...currentMenu.canvas_layouts?.[id] || {}, width, height } };
-            this.emit({ menus: this.getCurrentConfig().menus.map((entry) => entry.id === currentMenu.id ? { ...entry, canvas_layouts: layouts } : entry) }, true);
-          };
-          modal.querySelectorAll("select").forEach((select) => select.addEventListener("change", () => {
-            save();
-            close();
-          }));
-          modal.querySelector("[data-canvas-remove]")?.addEventListener("click", async () => {
-            if (await openBuilderDialog({ title: `Remove \u201C${entity}\u201D from this menu?`, message: "This removes the selected tile from this Dash menu. It does not delete the Home Assistant entity or saved card.", kind: "confirm", confirmLabel: "Remove tile" }) !== true) return;
-            const cleanId = String(id);
-            const entityId = cleanId.replace(/^[^:]+:/, "");
-            const menus = this.getCurrentConfig().menus.map((entry) => {
-              if (entry.id !== currentMenu.id) return entry;
-              const next = { ...entry, cameras: (entry.cameras || []).filter((value) => value !== entityId), lights: (entry.lights || []).filter((value) => value !== entityId), temperatures: (entry.temperatures || []).filter((value) => value !== entityId), lovelace_card_ids: (entry.lovelace_card_ids || []).filter((value) => value !== entityId), canvas_order: (entry.canvas_order || []).filter((value) => value !== cleanId) };
-              const layouts = { ...next.canvas_layouts || {} };
-              delete layouts[cleanId];
-              next.canvas_layouts = layouts;
-              return next;
-            });
-            close();
-            this.emit({ menus }, true);
-          });
-        });
-      }
-      runtimeHost.querySelector(".preview-camera-overlay")?.remove();
-      if (runtimeCameras.length && !runtimeHost.dataset.builderCameraActions) {
-        runtimeHost.dataset.builderCameraActions = "1";
-        runtimeHost.addEventListener("echo-builder-camera-action", (event) => {
-          const detail = event.detail || {};
-          const entity = String(detail.entity || "");
-          const action = String(detail.action || "");
-          if (!entity) return;
-          if (action === "settings") {
-            const exact = `${this.selectedMenuId}::${entity}`;
-            const details = root.querySelector(`details[data-camera-appearance="${CSS.escape(exact)}"]`) || root.querySelector(`details[data-camera-appearance$="::${CSS.escape(entity)}"]`);
-            if (details) {
-              const camera = cameras.find((item) => item.entityId === entity);
-              const settingsRow = details.querySelector(".camera-settings-row");
-              if (settingsRow && !settingsRow.querySelector("[data-camera-tile-width]")) {
-                const widthLabel = document.createElement("label");
-                widthLabel.textContent = "Tile width";
-                const width = document.createElement("select");
-                width.dataset.cameraTileWidth = entity;
-                [1, 2, 3].forEach((value) => {
-                  const option = document.createElement("option");
-                  option.value = String(value);
-                  option.textContent = `${value} ${value === 1 ? "box" : "boxes"}`;
-                  option.selected = Math.max(1, Math.min(3, Number(this.getCurrentConfig().menus.find((menu2) => menu2.id === this.selectedMenuId)?.canvas_layouts?.[`camera:${entity}`]?.width) || Number(this.config.camera_spans?.[entity]) || 1)) === value;
-                  width.append(option);
-                });
-                width.addEventListener("change", () => {
-                  const spans2 = { ...this.config.camera_spans || {} };
-                  spans2[entity] = Math.max(1, Math.min(3, Number(width.value) || 1));
-                  const menus = this.getCurrentConfig().menus.map((menu2) => menu2.id === this.selectedMenuId ? { ...menu2, canvas_layouts: { ...menu2.canvas_layouts || {}, [`camera:${entity}`]: { ...menu2.canvas_layouts?.[`camera:${entity}`] || {}, width: spans2[entity], height: Number(menu2.canvas_layouts?.[`camera:${entity}`]?.height) || Number(this.config.camera_heights?.[entity]) || 1 } } } : menu2);
-                  this.emit({ camera_spans: spans2, menus }, false);
-                  refreshPreview();
-                });
-                settingsRow.append(widthLabel);
-                widthLabel.append(width);
-                const heightLabel = document.createElement("label");
-                heightLabel.textContent = "Tile height";
-                const height2 = document.createElement("select");
-                height2.dataset.cameraTileHeight = entity;
-                height2.addEventListener("change", () => {
-                  const id = `camera:${entity}`;
-                  const tile = runtimeHost.querySelector("echo-menu-canvas")?.shadowRoot?.querySelector(`[data-canvas-item="${CSS.escape(id)}"]`);
-                  runtimeHost.dispatchEvent(new CustomEvent("echo-builder-canvas-resize", {
-                    detail: { id, width: Number(tile?.dataset.canvasWidth) || Number(width.value) || 1, height: tileRowSpan(height2.value) }
-                  }));
-                });
-                settingsRow.append(heightLabel);
-                heightLabel.append(height2);
-              }
-              const refreshPreview = () => {
-                const current = this.getCurrentConfig().menus.find((menu2) => menu2.id === this.selectedMenuId);
-                if (current) void mountRuntimePreview(current);
-              };
-              const height = details.querySelector("[data-camera-tile-height]");
-              const currentMenu = this.getCurrentConfig().menus.find((menu2) => menu2.id === this.selectedMenuId);
-              if (height) height.innerHTML = tileHeightOptions(currentMenu?.canvas_layouts?.[`camera:${entity}`]?.height ?? this.config.camera_heights?.[entity]);
-              if (!details.querySelector("[data-camera-zoom]")) {
-                const zoomLabel = document.createElement("label");
-                zoomLabel.textContent = "Image zoom (%)";
-                const zoom = document.createElement("input");
-                zoom.type = "number";
-                zoom.inputMode = "numeric";
-                zoom.min = "100";
-                zoom.max = "300";
-                zoom.step = "1";
-                zoom.value = String(Math.max(100, Math.min(300, Number(this.config.camera_overlays?.[entity]?.zoom || 100))));
-                zoom.dataset.cameraZoom = entity;
-                const applyZoom = () => {
-                  const next = { ...this.config.camera_overlays || {} };
-                  const value = Math.max(100, Math.min(300, Number(zoom.value) || 100));
-                  zoom.value = String(value);
-                  next[entity] = { ...next[entity] || {}, zoom: value };
-                  this.emit({ camera_overlays: next }, false);
-                  void refreshPreview();
-                };
-                zoom.addEventListener("input", applyZoom);
-                zoom.addEventListener("change", applyZoom);
-                details.querySelector(".camera-settings-row")?.append(zoomLabel);
-                zoomLabel.append(zoom);
-              }
-              if (!details.querySelector("[data-camera-offset-x]")) {
-                const makeOffset = (axis) => {
-                  const label = document.createElement("label");
-                  label.className = "camera-offset-field";
-                  const heading2 = document.createElement("span");
-                  heading2.textContent = `Offset ${axis.toUpperCase()}`;
-                  const reset = document.createElement("button");
-                  reset.type = "button";
-                  reset.className = "camera-offset-reset";
-                  reset.textContent = "Reset";
-                  reset.setAttribute("aria-label", `Reset offset ${axis.toUpperCase()}`);
-                  label.append(heading2, reset);
-                  const input = document.createElement("input");
-                  input.type = "number";
-                  input.inputMode = "numeric";
-                  input.min = "-100";
-                  input.max = "100";
-                  input.step = "1";
-                  input.dataset[axis === "x" ? "cameraOffsetX" : "cameraOffsetY"] = entity;
-                  input.setAttribute("aria-label", `Move frame ${axis === "x" ? "horizontally" : "vertically"}`);
-                  input.value = String(Math.max(-100, Math.min(100, Number(this.config.camera_overlays?.[entity]?.[`offset_${axis}`] || 0))));
-                  const applyOffset = () => {
-                    const next = { ...this.config.camera_overlays || {} };
-                    const offset = Math.max(-100, Math.min(100, Number(input.value) || 0));
-                    input.value = String(offset);
-                    next[entity] = { ...next[entity] || {}, [`offset_${axis}`]: offset };
-                    this.emit({ camera_overlays: next }, false);
-                    void refreshPreview();
-                  };
-                  input.addEventListener("input", applyOffset);
-                  input.addEventListener("change", applyOffset);
-                  reset.addEventListener("click", () => {
-                    input.value = "0";
-                    input.dispatchEvent(new Event("change", { bubbles: true }));
-                  });
-                  settingsRow?.append(label);
-                  label.append(input);
-                };
-                makeOffset("x");
-                makeOffset("y");
-              }
-              root.querySelector(".camera-settings-modal")?.remove();
-              const placeholder = document.createComment("camera-settings-placeholder");
-              details.parentNode?.insertBefore(placeholder, details);
-              const modal = document.createElement("div");
-              modal.className = "camera-settings-modal";
-              modal.setAttribute("role", "dialog");
-              modal.setAttribute("aria-modal", "true");
-              const dialog = document.createElement("section");
-              dialog.className = "camera-settings-dialog";
-              const heading = document.createElement("header");
-              heading.innerHTML = `<h3>${escapeHtml(cameras.find((camera2) => camera2.entityId === entity)?.label || entity)} settings</h3><div class="camera-settings-heading-actions"><button type="button" class="danger-action" data-remove-camera-from-menu>Remove from this menu</button><button type="button" class="camera-settings-close" aria-label="Close camera settings">\xD7</button></div>`;
-              dialog.append(heading, details);
-              modal.append(dialog);
-              root.append(modal);
-              details.open = true;
-              const close = () => {
-                placeholder.parentNode?.insertBefore(details, placeholder.nextSibling);
-                placeholder.remove();
-                modal.remove();
-              };
-              heading.querySelector(".camera-settings-close")?.addEventListener("click", close);
-              heading.querySelector("[data-remove-camera-from-menu]")?.addEventListener("click", async () => {
-                if (await openBuilderDialog({ title: `Remove \u201C${entity}\u201D from this menu?`, message: "This removes the camera tile from the selected menu. It does not delete the Home Assistant camera.", kind: "confirm", confirmLabel: "Remove camera" }) !== true) return;
-                const menus = this.getCurrentConfig().menus.map((menu2) => menu2.id === this.selectedMenuId ? { ...menu2, cameras: (menu2.cameras || []).filter((value) => value !== entity), canvas_order: (menu2.canvas_order || []).filter((value) => value !== `camera:${entity}`), canvas_layouts: Object.fromEntries(Object.entries(menu2.canvas_layouts || {}).filter(([key]) => key !== `camera:${entity}`)) } : menu2);
-                close();
-                this.emit({ menus }, true);
-              });
-              modal.addEventListener("click", (click) => {
-                if (click.target === modal) close();
-              });
-            }
-            return;
-          }
-        });
-      }
+      bindPreviewDialogs(root, runtimeHost, {
+        cameras,
+        runtimeCameras,
+        mountRuntimePreview,
+        get config() {
+          return owner.config;
+        },
+        get selectedMenuId() {
+          return owner.selectedMenuId;
+        },
+        getCurrentConfig: headerControls.getCurrentConfig,
+        emit: headerControls.emit,
+        openBuilderDialog: (options) => openBuilderDialog(options)
+      });
       scalePreviewScreens(runtimePreview || root);
     };
     const runtimeContentPlaceholder = (host, node) => {
@@ -6437,7 +6457,6 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       render: () => this.render()
     });
     const readMenuProfiles2 = () => readMenuProfiles(root, this.shadowRoot, this.config, menuProfiles);
-    const owner = this;
     const menuActions = {
       readMenuProfiles: readMenuProfiles2,
       emit: headerControls.emit,
