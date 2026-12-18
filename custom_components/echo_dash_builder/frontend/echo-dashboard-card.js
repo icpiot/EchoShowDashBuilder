@@ -2083,6 +2083,99 @@ function getIconStateEntities(states) {
 }
 var iconStateOptions = (listId, iconStateEntities) => `<datalist id="${escapeHtml(listId)}">${iconStateEntities.map((state) => `<option value="${escapeHtml(String(state.entity_id))}">${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</datalist>`;
 
+// src/editor/icons.ts
+async function loadMdiIconNames(cache) {
+  if (cache.mdiIconNames.length) return cache.mdiIconNames;
+  if (!cache.mdiIconLoad) cache.mdiIconLoad = fetch("https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.css").then((response) => response.ok ? response.text() : "").then((css) => Array.from(css.matchAll(/\.mdi-([a-z0-9-]+)::?before/g), (match) => `mdi:${match[1]}`)).then((names) => [...new Set(names)].sort()).catch(() => []);
+  cache.mdiIconNames = await cache.mdiIconLoad;
+  return cache.mdiIconNames;
+}
+function bindIconPickers(root, loadIcons, updateMenus, updateToggles) {
+  root.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") root.querySelectorAll(".icon-picker[open]").forEach((picker) => picker.removeAttribute("open"));
+  });
+  root.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!target.closest(".icon-picker")) root.querySelectorAll(".icon-picker[open]").forEach((picker) => picker.removeAttribute("open"));
+  });
+  const showMenuIcon = (card, icon) => {
+    const preview = card.querySelector("[data-icon-preview]");
+    if (preview) preview.innerHTML = icon ? `<ha-icon icon="${escapeHtml(icon)}"></ha-icon>` : "No icon";
+  };
+  root.querySelectorAll("[data-menu-icon]").forEach((input) => input.addEventListener("input", () => {
+    const card = input.closest("[data-menu-card]");
+    if (card) showMenuIcon(card, input.value.trim());
+  }));
+  const bindIconChoice = (button) => button.addEventListener("click", () => {
+    const card = button.closest("[data-menu-card]");
+    const input = card?.querySelector("[data-menu-icon]");
+    if (!card || !input) return;
+    input.value = button.dataset.menuIconChoice || "";
+    showMenuIcon(card, input.value);
+    card.querySelector(".icon-picker")?.removeAttribute("open");
+    updateMenus();
+  });
+  root.querySelectorAll("[data-menu-icon-choice]").forEach(bindIconChoice);
+  root.querySelectorAll("[data-icon-search]").forEach((input) => input.addEventListener("input", async () => {
+    const picker = input.closest(".icon-picker");
+    const options = picker?.querySelector(".icon-options");
+    const status = picker?.querySelector(".icon-search-status");
+    const query = input.value.trim().toLowerCase();
+    if (!options || !status) return;
+    if (!query) {
+      options.innerHTML = MENU_ICON_CHOICES.map(([value, label]) => iconChoiceMarkup(value, label)).join("");
+      status.textContent = "";
+      options.querySelectorAll("[data-menu-icon-choice]").forEach(bindIconChoice);
+      return;
+    }
+    status.textContent = "Searching the Material Design icon library\u2026";
+    const names = await loadIcons();
+    if (input.value.trim().toLowerCase() !== query) return;
+    const matches = names.filter((name) => name.includes(query)).slice(0, 48);
+    options.innerHTML = matches.map((name) => iconChoiceMarkup(name, name.slice(4))).join("");
+    status.textContent = matches.length ? `${matches.length} matching icons shown.` : names.length ? "No matching icons found." : "The full icon library could not be loaded; common choices remain available.";
+    options.querySelectorAll("[data-menu-icon-choice]").forEach(bindIconChoice);
+  }));
+  const showToggleIcon = (card, icon) => {
+    const preview = card.querySelector("[data-toggle-icon-preview]");
+    if (preview) preview.innerHTML = icon ? `<ha-icon icon="${escapeHtml(icon)}"></ha-icon>` : "No icon";
+  };
+  root.querySelectorAll("[data-toggle-icon]").forEach((input) => input.addEventListener("input", () => {
+    const card = input.closest("[data-toggle-card]");
+    if (card) showToggleIcon(card, input.value.trim());
+  }));
+  const bindToggleIconChoice = (button) => button.addEventListener("click", () => {
+    const card = button.closest("[data-toggle-card]");
+    const input = card?.querySelector("[data-toggle-icon]");
+    if (!card || !input) return;
+    input.value = button.dataset.toggleIconChoice || "";
+    showToggleIcon(card, input.value);
+    card.querySelector(".icon-picker")?.removeAttribute("open");
+    updateToggles();
+  });
+  root.querySelectorAll("[data-toggle-icon-choice]").forEach(bindToggleIconChoice);
+  root.querySelectorAll("[data-toggle-icon-search]").forEach((input) => input.addEventListener("input", async () => {
+    const picker = input.closest(".icon-picker");
+    const options = picker?.querySelector(".icon-options");
+    const status = picker?.querySelector(".icon-search-status");
+    const query = input.value.trim().toLowerCase();
+    if (!options || !status) return;
+    if (!query) {
+      options.innerHTML = MENU_ICON_CHOICES.map(([value, label]) => toggleIconChoiceMarkup(value, label)).join("");
+      status.textContent = "";
+      options.querySelectorAll("[data-toggle-icon-choice]").forEach(bindToggleIconChoice);
+      return;
+    }
+    status.textContent = "Searching the Material Design icon library\u2026";
+    const names = await loadIcons();
+    if (input.value.trim().toLowerCase() !== query) return;
+    const matches = names.filter((name) => name.includes(query)).slice(0, 48);
+    options.innerHTML = matches.map((name) => toggleIconChoiceMarkup(name, name.slice(4))).join("");
+    status.textContent = matches.length ? `${matches.length} matching icons shown.` : names.length ? "No matching icons found." : "The full icon library could not be loaded; common choices remain available.";
+    options.querySelectorAll("[data-toggle-icon-choice]").forEach(bindToggleIconChoice);
+  }));
+}
+
 // src/editor/camera-fields.ts
 function cameraFields(config, cameras, hass, entityAreas, openCameraSettings) {
   const overlays = config.camera_overlays || {};
@@ -4805,7 +4898,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     this.areaRegistryError = "";
     this.menuAreaFilters = {};
     this.selectedProfileId = "";
-    this.mdiIconNames = [];
+    this.iconCache = { mdiIconNames: [] };
     this.builderTitleChecked = false;
     this.hasUnsavedChanges = false;
     this.savingDraft = false;
@@ -4952,12 +5045,6 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
   targets() {
     return targets(this._hass);
   }
-  async loadMdiIconNames() {
-    if (this.mdiIconNames.length) return this.mdiIconNames;
-    if (!this.mdiIconLoad) this.mdiIconLoad = fetch("https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.css").then((response) => response.ok ? response.text() : "").then((css) => Array.from(css.matchAll(/\.mdi-([a-z0-9-]+)::?before/g), (match) => `mdi:${match[1]}`)).then((names) => [...new Set(names)].sort()).catch(() => []);
-    this.mdiIconNames = await this.mdiIconLoad;
-    return this.mdiIconNames;
-  }
   render() {
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
     const root = this.shadowRoot;
@@ -5070,6 +5157,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       getHass: () => this._hass,
       emit: (patch, rerender) => this.emit(patch, rerender)
     };
+    const loadIcons = () => loadMdiIconNames(this.iconCache);
     bindHeaderCanvas(
       root,
       header,
@@ -5077,7 +5165,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       headerControls,
       iconStateEntities,
       () => this.shadowRoot,
-      () => this.loadMdiIconNames(),
+      loadIcons,
       (options) => openBuilderDialog(options)
     );
     root.querySelector(".section-nav")?.insertAdjacentHTML("beforebegin", `<header class="builder-app-header"><div class="brand-mark" aria-hidden="true"><span></span><span></span></div><div class="brand-copy"><strong>Echo Dash Builder</strong><small>Dashboard workspace \xB7 cache ${escapeHtml(loadedBuildId)}</small></div><div class="header-spacer"></div><span class="header-dash-name">${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "Choose a Dash")}</span><button type="button" id="header-save-profile" ${selectedProfileId ? "" : "disabled"}>Save Draft</button><button type="button" data-section-target="menus">Edit menus</button><button type="button" data-section-target="deployment" class="primary-action">Review deployment <span aria-hidden="true">\u2197</span></button></header>`);
@@ -5854,89 +5942,12 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       if (card) card.querySelector("summary").textContent = `Menu ${index + 1}: ${label}`;
       updateMenus();
     }));
-    root.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") root.querySelectorAll(".icon-picker[open]").forEach((picker) => picker.removeAttribute("open"));
-    });
-    root.addEventListener("click", (event) => {
-      const target = event.target;
-      if (!target.closest(".icon-picker")) root.querySelectorAll(".icon-picker[open]").forEach((picker) => picker.removeAttribute("open"));
-    });
-    const showMenuIcon = (card, icon) => {
-      const preview = card.querySelector("[data-icon-preview]");
-      if (preview) preview.innerHTML = icon ? `<ha-icon icon="${escapeHtml(icon)}"></ha-icon>` : "No icon";
-    };
-    root.querySelectorAll("[data-menu-icon]").forEach((input) => input.addEventListener("input", () => {
-      const card = input.closest("[data-menu-card]");
-      if (card) showMenuIcon(card, input.value.trim());
-    }));
-    const bindIconChoice = (button) => button.addEventListener("click", () => {
-      const card = button.closest("[data-menu-card]");
-      const input = card?.querySelector("[data-menu-icon]");
-      if (!card || !input) return;
-      input.value = button.dataset.menuIconChoice || "";
-      showMenuIcon(card, input.value);
-      card.querySelector(".icon-picker")?.removeAttribute("open");
-      updateMenus();
-    });
-    root.querySelectorAll("[data-menu-icon-choice]").forEach(bindIconChoice);
-    root.querySelectorAll("[data-icon-search]").forEach((input) => input.addEventListener("input", async () => {
-      const picker = input.closest(".icon-picker");
-      const options = picker?.querySelector(".icon-options");
-      const status = picker?.querySelector(".icon-search-status");
-      const query = input.value.trim().toLowerCase();
-      if (!options || !status) return;
-      if (!query) {
-        options.innerHTML = MENU_ICON_CHOICES.map(([value, label]) => iconChoiceMarkup(value, label)).join("");
-        status.textContent = "";
-        options.querySelectorAll("[data-menu-icon-choice]").forEach(bindIconChoice);
-        return;
-      }
-      status.textContent = "Searching the Material Design icon library\u2026";
-      const names = await this.loadMdiIconNames();
-      if (input.value.trim().toLowerCase() !== query) return;
-      const matches = names.filter((name) => name.includes(query)).slice(0, 48);
-      options.innerHTML = matches.map((name) => iconChoiceMarkup(name, name.slice(4))).join("");
-      status.textContent = matches.length ? `${matches.length} matching icons shown.` : names.length ? "No matching icons found." : "The full icon library could not be loaded; common choices remain available.";
-      options.querySelectorAll("[data-menu-icon-choice]").forEach(bindIconChoice);
-    }));
-    const showToggleIcon = (card, icon) => {
-      const preview = card.querySelector("[data-toggle-icon-preview]");
-      if (preview) preview.innerHTML = icon ? `<ha-icon icon="${escapeHtml(icon)}"></ha-icon>` : "No icon";
-    };
-    root.querySelectorAll("[data-toggle-icon]").forEach((input) => input.addEventListener("input", () => {
-      const card = input.closest("[data-toggle-card]");
-      if (card) showToggleIcon(card, input.value.trim());
-    }));
-    const bindToggleIconChoice = (button) => button.addEventListener("click", () => {
-      const card = button.closest("[data-toggle-card]");
-      const input = card?.querySelector("[data-toggle-icon]");
-      if (!card || !input) return;
-      input.value = button.dataset.toggleIconChoice || "";
-      showToggleIcon(card, input.value);
-      card.querySelector(".icon-picker")?.removeAttribute("open");
-      this.emit({ menu_toggles: readMenuToggles() }, false);
-    });
-    root.querySelectorAll("[data-toggle-icon-choice]").forEach(bindToggleIconChoice);
-    root.querySelectorAll("[data-toggle-icon-search]").forEach((input) => input.addEventListener("input", async () => {
-      const picker = input.closest(".icon-picker");
-      const options = picker?.querySelector(".icon-options");
-      const status = picker?.querySelector(".icon-search-status");
-      const query = input.value.trim().toLowerCase();
-      if (!options || !status) return;
-      if (!query) {
-        options.innerHTML = MENU_ICON_CHOICES.map(([value, label]) => toggleIconChoiceMarkup(value, label)).join("");
-        status.textContent = "";
-        options.querySelectorAll("[data-toggle-icon-choice]").forEach(bindToggleIconChoice);
-        return;
-      }
-      status.textContent = "Searching the Material Design icon library\u2026";
-      const names = await this.loadMdiIconNames();
-      if (input.value.trim().toLowerCase() !== query) return;
-      const matches = names.filter((name) => name.includes(query)).slice(0, 48);
-      options.innerHTML = matches.map((name) => toggleIconChoiceMarkup(name, name.slice(4))).join("");
-      status.textContent = matches.length ? `${matches.length} matching icons shown.` : names.length ? "No matching icons found." : "The full icon library could not be loaded; common choices remain available.";
-      options.querySelectorAll("[data-toggle-icon-choice]").forEach(bindToggleIconChoice);
-    }));
+    bindIconPickers(
+      root,
+      loadIcons,
+      updateMenus,
+      () => this.emit({ menu_toggles: readMenuToggles() }, false)
+    );
     root.querySelectorAll("[data-menu-action]").forEach((select) => select.addEventListener("change", () => {
       const menus = readMenuProfiles2();
       const menu = menus.find((item) => item.id === select.closest("[data-menu-card]")?.dataset.menuCard);
