@@ -2040,182 +2040,6 @@ if (!customElements.get("echo-menu-canvas")) customElements.define("echo-menu-ca
 if (!customElements.get("echo-menu-message")) customElements.define("echo-menu-message", EchoMenuMessage);
 if (!customElements.get("echo-menu-content")) customElements.define("echo-menu-content", EchoMenuContent);
 
-// src/editor/presentation.ts
-async function applyEchoPresentationControls(root, target, editor) {
-  for (const control of target?.presentationControls || []) {
-    const input = root.querySelector(`[data-echo-control="${CSS.escape(control.entity)}"]`);
-    if (!input || !editor.hass?.callService) continue;
-    if (control.domain === "switch") await editor.hass.callService("switch", input.checked ? "turn_on" : "turn_off", { entity_id: control.entity });
-    else if (control.domain === "number" || control.domain === "input_number") {
-      const value = Number(input.value);
-      if (Number.isFinite(value)) await editor.hass.callService(control.domain, "set_value", { entity_id: control.entity, value });
-    } else if (control.domain === "select" && input.value) {
-      await editor.hass.callService("select", "select_option", { entity_id: control.entity, option: input.value });
-    }
-  }
-}
-function bindTargetAndStandard(root, targets2, editor) {
-  const { emit } = editor;
-  root.querySelector("#echo-target")?.addEventListener("change", (event) => {
-    const key = event.target.value;
-    const target = targets2.find((item) => item.key === key);
-    editor.clearDeploymentError();
-    emit({
-      echo_target: key,
-      echo_mode: "Streamed",
-      echo_dashboard_when_idle: Boolean(target && editor.hass?.states[target.idle]?.state === "on")
-    });
-  });
-  root.querySelector("#echo-apply-standard")?.addEventListener("click", async (event) => {
-    const button = event.currentTarget;
-    const status = root.querySelector("#standard-dashboard-status");
-    const target = targets2.find((item) => item.key === (root.querySelector("#echo-target")?.value || ""));
-    const title = root.querySelector("#standard-dashboard")?.value || "";
-    if (!target || !title) {
-      if (status) status.textContent = "Select an Echo Show and a dashboard first.";
-      return;
-    }
-    button.disabled = true;
-    if (status) status.textContent = "Assigning the standard dashboard\u2026";
-    try {
-      const dashboard = editor.standardDashboards.find((item) => item.title === title);
-      if (!dashboard?.url_path) throw new Error(`The selected dashboard \u201C${title}\u201D no longer exists.`);
-      const mode = "Streamed";
-      const idle = root.querySelector("#echo-idle")?.checked || false;
-      await editor.hass?.callService?.("select", "select_option", { entity_id: target.dashboard, option: mode });
-      await editor.hass?.callService?.("switch", idle ? "turn_on" : "turn_off", { entity_id: target.idle });
-      await applyEchoPresentationControls(root, target, editor);
-      if (target.attachMode === "service") {
-        const backendDeploy = Boolean(editor.hass?.services?.echo_dash_builder?.deploy_dashcast);
-        if (backendDeploy) {
-          await editor.hass?.callService?.("echo_dash_builder", "deploy_dashcast", { device: target.actionPrefix, dashboard_path: `/${dashboard.url_path}`, mode, dashboard_entity: target.dashboard });
-        } else {
-          await editor.hass?.callService?.("esphome", `${target.actionPrefix}_dashboard_path`, { path: `/${dashboard.url_path}` });
-          await editor.hass?.callService?.("esphome", `${target.actionPrefix}_dashboard_show`, {});
-        }
-      } else {
-        const options = editor.hass?.states?.[target.dashboardToShow]?.attributes?.options || [];
-        if (!options.includes(title)) throw new Error(`Home Assistant has not listed \u201C${title}\u201D in this Echo\u2019s Dashboard to show options yet.`);
-        await editor.hass?.callService?.("select", "select_option", { entity_id: target.dashboardToShow, option: title });
-      }
-      if (status) status.textContent = `Applied standard dashboard \u201C${title}\u201D to ${target.label}.`;
-    } catch (error) {
-      if (status) status.textContent = `Could not apply the standard dashboard: ${String(error)}`;
-    } finally {
-      button.disabled = false;
-    }
-  });
-}
-function bindConnectionFields(root, emit) {
-  root.querySelector("#dashcast-enabled")?.addEventListener("change", (event) => emit({ dashcast_enabled: event.target.checked }, false));
-  root.querySelector("#dashcast-url")?.addEventListener("change", (event) => {
-    const address = event.target.value.trim().replace(/^https?:\/\//i, "");
-    emit({ dashcast_server_address: address, dashcast_url: address }, false);
-  });
-  root.querySelector("#dashcast-test")?.addEventListener("click", async () => {
-    const status = root.querySelector("#dashcast-status");
-    const url = root.querySelector("#dashcast-url")?.value.trim() || "";
-    if (!/^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):(?:[1-9][0-9]{0,4})$/.test(url)) {
-      if (status) status.textContent = "Enter the DashCast address as host:port, for example dashcast.example:9555.";
-      return;
-    }
-    if (status) status.textContent = "Testing connection\u2026";
-    try {
-      if (status) status.textContent = "Address format accepted. TECHO5 will verify the encrypted connection when the Echo connects.";
-    } catch (error) {
-      if (status) status.textContent = `Address validation failed: ${String(error).replace(/^Error:\s*/, "")}`;
-    }
-  });
-  root.querySelector("#echo-idle")?.addEventListener("change", (event) => emit({ echo_dashboard_when_idle: event.target.checked }));
-}
-
-// src/editor/builder-storage.ts
-async function ensureBuilderTitle(callWS, location) {
-  const urlPath = location.pathname.split("/").filter(Boolean)[0];
-  const wantedBuilderPath = "echo-show-dash-builder";
-  const legacyBuilderPath = "echo-show-html-dash-builder";
-  if (urlPath === legacyBuilderPath) {
-    try {
-      const dashboards = await callWS({ type: "lovelace/dashboards/list" });
-      if (!Array.isArray(dashboards)) return;
-      if (!dashboards.some((item) => String(item.url_path) === wantedBuilderPath)) {
-        const source = await callWS({ type: "lovelace/config", url_path: legacyBuilderPath });
-        await callWS({ type: "lovelace/dashboards/create", url_path: wantedBuilderPath, title: "Echo Show Dash Builder", show_in_sidebar: true, require_admin: false });
-        await callWS({ type: "lovelace/config/save", url_path: wantedBuilderPath, config: source });
-      }
-      const old = dashboards.find((item) => String(item.url_path) === legacyBuilderPath);
-      if (old?.id) await callWS({ type: "lovelace/dashboards/delete", dashboard_id: old.id });
-      location.assign(`/${wantedBuilderPath}/home`);
-    } catch {
-    }
-    return;
-  }
-  if (urlPath !== wantedBuilderPath) return;
-  const title = "Echo Show Dash Builder";
-  try {
-    const dashboards = await callWS({ type: "lovelace/dashboards/list" });
-    const dashboard = Array.isArray(dashboards) ? dashboards.find((item) => String(item.url_path) === urlPath) : void 0;
-    if (dashboard?.id && dashboard.title !== title) {
-      await callWS({ type: "lovelace/dashboards/update", dashboard_id: dashboard.id, title, icon: dashboard.icon || null, show_in_sidebar: dashboard.show_in_sidebar !== false, require_admin: dashboard.require_admin === true });
-    }
-    const config = await callWS({ type: "lovelace/config", url_path: urlPath });
-    if ((config?.strategy?.type === "custom:echo-show" || config?.strategy?.type === "custom:echo-show-editor") && (config.strategy.title !== title || config.strategy.type !== "custom:echo-show" || config.strategy.echo_managed !== false)) {
-      await callWS({ type: "lovelace/config/save", url_path: urlPath, config: { strategy: { ...config.strategy, type: "custom:echo-show", title, echo_managed: false } } });
-    }
-  } catch {
-  }
-}
-async function persistBuilderConfig(callWS, location, config) {
-  const masterUrlPath = location.pathname.split("/").filter(Boolean)[0];
-  if (!masterUrlPath) throw new Error("Could not identify this builder dashboard to save the current setup.");
-  const masterDashboard = await callWS({ type: "lovelace/config", url_path: masterUrlPath });
-  if (masterDashboard?.strategy?.type !== "custom:echo-show" || masterDashboard.strategy.echo_managed) {
-    throw new Error("This setup can only be saved from the Echo dashboard builder.");
-  }
-  await callWS({
-    type: "lovelace/config/save",
-    url_path: masterUrlPath,
-    config: { strategy: { ...masterDashboard.strategy, ...config, echo_managed: false } }
-  });
-}
-function bindDashboardMaintenance(root, editor) {
-  const { callWS, location, builderPath, wantedBuilderPath, openBuilderDialog } = editor;
-  root.querySelectorAll("[data-delete-managed]").forEach((button) => button.addEventListener("click", async () => {
-    const dashboard = editor.managedDashboards.find((item) => item.id === button.dataset.deleteManaged);
-    if (!dashboard || await openBuilderDialog({ title: `Remove \u201C${dashboard.title}\u201D?`, message: `This removes the managed dashboard at ${dashboard.url_path}. It does not remove the Echo device.`, kind: "confirm", confirmLabel: "Remove dashboard" }) !== true) return;
-    try {
-      await callWS({ type: "lovelace/dashboards/delete", dashboard_id: dashboard.id });
-      editor.managedDashboards = editor.managedDashboards.filter((item) => item.id !== dashboard.id);
-      editor.render();
-      const message = editor.shadowRoot?.querySelector("#managed-delete-status");
-      if (message) message.textContent = `Removed \u201C${dashboard.title}\u201D.`;
-    } catch (error) {
-      const message = editor.shadowRoot?.querySelector("#managed-delete-status");
-      if (message) message.textContent = `Could not remove \u201C${dashboard.title}\u201D: ${String(error)}`;
-    }
-  }));
-  root.querySelector("#move-builder-path")?.addEventListener("click", async (event) => {
-    const button = event.currentTarget;
-    const status = root.querySelector("#move-builder-status");
-    button.disabled = true;
-    if (status) status.textContent = "Moving the builder dashboard\u2026";
-    try {
-      const dashboards = await callWS({ type: "lovelace/dashboards/list" });
-      if (!Array.isArray(dashboards)) throw new Error("Home Assistant did not return the dashboard list.");
-      if (dashboards.some((dashboard) => String(dashboard.url_path) === wantedBuilderPath)) throw new Error(`/${wantedBuilderPath} is already in use.`);
-      const source = await callWS({ type: "lovelace/config", url_path: builderPath });
-      await callWS({ type: "lovelace/dashboards/create", url_path: wantedBuilderPath, title: "Echo Show Dash Builder", show_in_sidebar: true, require_admin: false });
-      await callWS({ type: "lovelace/config/save", url_path: wantedBuilderPath, config: source });
-      const old = dashboards.find((dashboard) => String(dashboard.url_path) === builderPath);
-      if (old?.id) await callWS({ type: "lovelace/dashboards/delete", dashboard_id: old.id });
-      location.assign(`/${wantedBuilderPath}/home`);
-    } catch (error) {
-      if (status) status.textContent = `Could not move the builder address: ${String(error)}`;
-      button.disabled = false;
-    }
-  });
-}
-
 // src/editor/menu-model.ts
 var tileHeightOptions = (height) => Array.from({ length: MAX_CONTENT_GRID_ROWS }, (_, index) => {
   const rows = index + 1;
@@ -2358,6 +2182,589 @@ function getMenuProfiles(config, cameras, lights, temperatures = []) {
     action: "view",
     destination: ""
   }));
+}
+
+// src/editor/card-holder.ts
+function newCardId() {
+  return typeof crypto?.randomUUID === "function" ? `lovelace-${crypto.randomUUID()}` : `lovelace-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+async function createCardHolder(callWS, config) {
+  const current = String(config.card_holder_url_path || "");
+  const dashboards = await callWS({ type: "lovelace/dashboards/list" });
+  const existing = Array.isArray(dashboards) ? dashboards.find((item) => item.url_path === current || item.url_path === "echo-show-custom-card-holder") : void 0;
+  if (existing?.url_path) return String(existing.url_path);
+  const urlPath = "echo-show-custom-card-holder";
+  const created = await callWS({ type: "lovelace/dashboards/create", url_path: urlPath, title: "Echo Show Custom Card Holder", show_in_sidebar: false, require_admin: false });
+  await callWS({ type: "lovelace/config/save", url_path: String(created.url_path || urlPath), config: {
+    title: "Echo Show Custom Card Holder",
+    views: [{ title: "Cards", path: "cards", cards: [] }]
+  } });
+  return String(created.url_path || urlPath);
+}
+async function syncCardLibrary(callWS, holderPath, readLibrary) {
+  const holder = await callWS({ type: "lovelace/config", url_path: holderPath });
+  const cards = [];
+  (Array.isArray(holder?.views) ? holder.views : []).forEach((view, viewIndex) => {
+    (Array.isArray(view?.cards) ? view.cards : []).forEach((config, position) => {
+      if (config && typeof config === "object") cards.push({ config, view_path: String(view.path || viewIndex), position });
+    });
+  });
+  const library = readLibrary();
+  return reconcileCardLibrary(Array.isArray(library) ? library : [], cards, holderPath, newCardId);
+}
+async function resolveLovelaceCards(callWS, config, menus) {
+  const selectedIds = selectedLovelaceCardIds(menus);
+  if (!selectedIds.size) return {};
+  const holderPath = String(config.card_holder_url_path || "");
+  if (!holderPath) throw new Error("Open the Custom Card Holder and sync its card library before applying this setup.");
+  const holder = await callWS({ type: "lovelace/config", url_path: holderPath });
+  const cards = [];
+  (Array.isArray(holder?.views) ? holder.views : []).forEach((view) => (Array.isArray(view?.cards) ? view.cards : []).forEach((card) => {
+    if (card && typeof card === "object") cards.push(card);
+  }));
+  const library = Array.isArray(config.card_library) ? config.card_library : [];
+  const resolved = {};
+  for (const id of selectedIds) {
+    const entry = library.find((item) => item.id === id);
+    const card = entry && cards.find((item) => cardFingerprint(item) === entry.fingerprint);
+    if (!entry || entry.missing || !card) throw new Error(`The selected Lovelace Card (${entry?.name || id}) is missing from the Custom Card Holder.`);
+    resolved[id] = card;
+  }
+  return resolved;
+}
+function bindHolderActions(root, cardLibrary, menuProfiles, editor) {
+  root.querySelectorAll("[data-card-library-name]").forEach((input) => input.addEventListener("change", async () => {
+    const id = input.dataset.cardLibraryName || "";
+    const name = input.value.trim();
+    if (!id || !name) return;
+    const nextLibrary = cardLibrary.map((card) => card.id === id ? { ...card, name } : card);
+    const status = root.querySelector("#card-holder-status");
+    try {
+      await editor.persistBuilderConfig({ ...editor.getCurrentConfig(), card_library: nextLibrary });
+      editor.config = { ...editor.config, card_library: nextLibrary };
+      if (status) status.textContent = `Saved the display name for ${name}.`;
+    } catch (error) {
+      if (status) status.textContent = `Could not save that card name: ${String(error)}`;
+    }
+  }));
+  root.querySelectorAll("[data-remove-missing-card]").forEach((button) => button.addEventListener("click", () => {
+    const cardId = button.dataset.removeMissingCard || "";
+    const card = cardLibrary.find((entry) => entry.id === cardId);
+    if (!cardId || !card) return;
+    const menusUsing = menuProfiles.filter((menu) => (menu.lovelace_card_ids || []).includes(cardId)).map((menu) => menu.label);
+    const menuText = menusUsing.length ? ` from ${menusUsing.join(", ")}` : "";
+    if (!window.confirm(`Remove the missing card \u201C${card.name || "Unnamed card"}\u201D${menuText}? This deletes its menu references.`)) return;
+    const menus = editor.getCurrentConfig().menus.map((menu) => {
+      const ids = Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.filter((id) => id !== cardId) : [];
+      const layouts = { ...menu.lovelace_card_layouts || {} };
+      delete layouts[cardId];
+      const canvasLayouts = { ...menu.canvas_layouts || {} };
+      delete canvasLayouts[`card:${cardId}`];
+      return { ...menu, lovelace_card_ids: ids, lovelace_card_layouts: layouts, canvas_order: (menu.canvas_order || []).filter((id) => id !== `card:${cardId}`), canvas_layouts: canvasLayouts };
+    });
+    editor.emit({ menus, card_library: cardLibrary.filter((entry) => entry.id !== cardId) }, true);
+  }));
+  root.querySelector("#open-card-holder")?.addEventListener("click", async () => {
+    const status = root.querySelector("#card-holder-status");
+    try {
+      if (status) status.textContent = "Opening the native Lovelace card holder\u2026";
+      const holderPath = await createCardHolder(editor.callWS, editor.config);
+      const next = { ...editor.getCurrentConfig(), card_holder_url_path: holderPath };
+      await editor.persistBuilderConfig(next);
+      window.location.assign(`/${holderPath}/cards`);
+    } catch (error) {
+      if (status) status.textContent = `Could not open the card holder: ${String(error)}`;
+    }
+  });
+  root.querySelector("#sync-card-holder")?.addEventListener("click", async () => {
+    const status = root.querySelector("#card-holder-status");
+    const holderPath = String(editor.config.card_holder_url_path || "");
+    if (!holderPath) return;
+    try {
+      if (status) status.textContent = "Syncing cards saved in the native Lovelace holder\u2026";
+      const card_library = await syncCardLibrary(editor.callWS, holderPath, () => editor.config.card_library);
+      const next = { ...editor.getCurrentConfig(), card_library };
+      await editor.persistBuilderConfig(next);
+      editor.config = next;
+      editor.render();
+      const nextStatus = editor.shadowRoot?.querySelector("#card-holder-status");
+      if (nextStatus) nextStatus.textContent = `Synced ${card_library.filter((card) => !card.missing).length} cards.`;
+    } catch (error) {
+      if (status) status.textContent = `Could not sync the card library: ${String(error)}`;
+    }
+  });
+}
+
+// src/editor/presentation.ts
+async function applyEchoPresentationControls(root, target, editor) {
+  for (const control of target?.presentationControls || []) {
+    const input = root.querySelector(`[data-echo-control="${CSS.escape(control.entity)}"]`);
+    if (!input || !editor.hass?.callService) continue;
+    if (control.domain === "switch") await editor.hass.callService("switch", input.checked ? "turn_on" : "turn_off", { entity_id: control.entity });
+    else if (control.domain === "number" || control.domain === "input_number") {
+      const value = Number(input.value);
+      if (Number.isFinite(value)) await editor.hass.callService(control.domain, "set_value", { entity_id: control.entity, value });
+    } else if (control.domain === "select" && input.value) {
+      await editor.hass.callService("select", "select_option", { entity_id: control.entity, option: input.value });
+    }
+  }
+}
+function bindTargetAndStandard(root, targets2, editor) {
+  const { emit } = editor;
+  root.querySelector("#echo-target")?.addEventListener("change", (event) => {
+    const key = event.target.value;
+    const target = targets2.find((item) => item.key === key);
+    editor.clearDeploymentError();
+    emit({
+      echo_target: key,
+      echo_mode: "Streamed",
+      echo_dashboard_when_idle: Boolean(target && editor.hass?.states[target.idle]?.state === "on")
+    });
+  });
+  root.querySelector("#echo-apply-standard")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const status = root.querySelector("#standard-dashboard-status");
+    const target = targets2.find((item) => item.key === (root.querySelector("#echo-target")?.value || ""));
+    const title = root.querySelector("#standard-dashboard")?.value || "";
+    if (!target || !title) {
+      if (status) status.textContent = "Select an Echo Show and a dashboard first.";
+      return;
+    }
+    button.disabled = true;
+    if (status) status.textContent = "Assigning the standard dashboard\u2026";
+    try {
+      const dashboard = editor.standardDashboards.find((item) => item.title === title);
+      if (!dashboard?.url_path) throw new Error(`The selected dashboard \u201C${title}\u201D no longer exists.`);
+      const mode = "Streamed";
+      const idle = root.querySelector("#echo-idle")?.checked || false;
+      await editor.hass?.callService?.("select", "select_option", { entity_id: target.dashboard, option: mode });
+      await editor.hass?.callService?.("switch", idle ? "turn_on" : "turn_off", { entity_id: target.idle });
+      await applyEchoPresentationControls(root, target, editor);
+      if (target.attachMode === "service") {
+        const backendDeploy = Boolean(editor.hass?.services?.echo_dash_builder?.deploy_dashcast);
+        if (backendDeploy) {
+          await editor.hass?.callService?.("echo_dash_builder", "deploy_dashcast", { device: target.actionPrefix, dashboard_path: `/${dashboard.url_path}`, mode, dashboard_entity: target.dashboard });
+        } else {
+          await editor.hass?.callService?.("esphome", `${target.actionPrefix}_dashboard_path`, { path: `/${dashboard.url_path}` });
+          await editor.hass?.callService?.("esphome", `${target.actionPrefix}_dashboard_show`, {});
+        }
+      } else {
+        const options = editor.hass?.states?.[target.dashboardToShow]?.attributes?.options || [];
+        if (!options.includes(title)) throw new Error(`Home Assistant has not listed \u201C${title}\u201D in this Echo\u2019s Dashboard to show options yet.`);
+        await editor.hass?.callService?.("select", "select_option", { entity_id: target.dashboardToShow, option: title });
+      }
+      if (status) status.textContent = `Applied standard dashboard \u201C${title}\u201D to ${target.label}.`;
+    } catch (error) {
+      if (status) status.textContent = `Could not apply the standard dashboard: ${String(error)}`;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+function bindConnectionFields(root, emit) {
+  root.querySelector("#dashcast-enabled")?.addEventListener("change", (event) => emit({ dashcast_enabled: event.target.checked }, false));
+  root.querySelector("#dashcast-url")?.addEventListener("change", (event) => {
+    const address = event.target.value.trim().replace(/^https?:\/\//i, "");
+    emit({ dashcast_server_address: address, dashcast_url: address }, false);
+  });
+  root.querySelector("#dashcast-test")?.addEventListener("click", async () => {
+    const status = root.querySelector("#dashcast-status");
+    const url = root.querySelector("#dashcast-url")?.value.trim() || "";
+    if (!/^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):(?:[1-9][0-9]{0,4})$/.test(url)) {
+      if (status) status.textContent = "Enter the DashCast address as host:port, for example dashcast.example:9555.";
+      return;
+    }
+    if (status) status.textContent = "Testing connection\u2026";
+    try {
+      if (status) status.textContent = "Address format accepted. TECHO5 will verify the encrypted connection when the Echo connects.";
+    } catch (error) {
+      if (status) status.textContent = `Address validation failed: ${String(error).replace(/^Error:\s*/, "")}`;
+    }
+  });
+  root.querySelector("#echo-idle")?.addEventListener("change", (event) => emit({ echo_dashboard_when_idle: event.target.checked }));
+}
+
+// src/editor/profile-model.ts
+var profileSettings = (profile) => profile.settings || {
+  menus: profile.menus || [],
+  default_menu_id: profile.default_menu_id || profile.menus?.[0]?.id,
+  menu_toggles: profile.menu_toggles || [],
+  menu_statuses: profile.menu_statuses || [],
+  menu_bar_layout: profile.menu_bar_layout || {},
+  menu_bar_active_color: profile.menu_bar_active_color || "#03a9f4",
+  camera_order: profile.camera_order || [],
+  camera_layout_mode: profile.camera_layout_mode || "auto",
+  camera_positions: profile.camera_positions || {},
+  camera_overlays: profile.camera_overlays || {},
+  camera_spans: profile.camera_spans || {},
+  camera_heights: profile.camera_heights || {},
+  camera_refresh_interval: profile.camera_refresh_interval || 3e3,
+  camera_refresh_intervals: profile.camera_refresh_intervals || {},
+  camera_person_entities: profile.camera_person_entities || {},
+  person_detection: profile.person_detection || {},
+  detection_types: profile.detection_types || [],
+  camera_detections: profile.camera_detections || {},
+  action_library: profile.action_library || [],
+  camera_actions: profile.camera_actions || {},
+  kiosk_mode: profile.kiosk_mode || "inherit",
+  echo_target: profile.echo_target || "",
+  echo_mode: "Streamed",
+  echo_dashboard_when_idle: Boolean(profile.echo_dashboard_when_idle)
+};
+var dashSettings = (config) => ({
+  menus: config.menus || [],
+  default_menu_id: config.default_menu_id || config.menus?.[0]?.id,
+  menu_toggles: config.menu_toggles || [],
+  menu_statuses: config.menu_statuses || [],
+  menu_bar_layout: config.menu_bar_layout || {},
+  menu_bar_active_color: config.menu_bar_active_color || "#03a9f4",
+  camera_order: config.camera_order || [],
+  camera_layout_mode: config.camera_layout_mode || "auto",
+  camera_positions: config.camera_positions || {},
+  camera_overlays: config.camera_overlays || {},
+  camera_spans: config.camera_spans || {},
+  camera_heights: config.camera_heights || {},
+  camera_refresh_interval: config.camera_refresh_interval || 3e3,
+  camera_refresh_intervals: config.camera_refresh_intervals || {},
+  camera_person_entities: config.camera_person_entities || {},
+  person_detection: config.person_detection || {},
+  detection_types: config.detection_types || [],
+  camera_detections: config.camera_detections || {},
+  action_library: config.action_library || [],
+  camera_actions: config.camera_actions || {},
+  kiosk_mode: kioskModeSetting(config.kiosk_mode, "inherit"),
+  echo_target: config.echo_target || "",
+  echo_mode: "Streamed",
+  echo_dashboard_when_idle: Boolean(config.echo_dashboard_when_idle),
+  dashcast_url: String(config.dashcast_url || ""),
+  dashcast_enabled: Boolean(config.dashcast_enabled)
+});
+
+// src/editor/apply.ts
+function deploymentErrorMessage(error) {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === "object") {
+    const details = error;
+    for (const value of [details.message, details.error, details.description]) {
+      if (typeof value === "string" && value.trim()) return value;
+    }
+    try {
+      return JSON.stringify(error);
+    } catch {
+    }
+  }
+  return String(error);
+}
+function bindManagedApply(root, context, editor) {
+  const { canApplyDash, targets: targets2, selectedProfileId, savedProfiles, openBuilderDialog, cameras, lights, temperatures } = context;
+  root.querySelector("#echo-create-dashboard")?.addEventListener("click", async (event) => {
+    if (!canApplyDash) return;
+    const button = event.currentTarget;
+    let status = root.querySelector("#echo-create-status");
+    const target = targets2.find((item) => item.key === (root.querySelector("#echo-target")?.value || ""));
+    if (!target) {
+      if (status) status.textContent = "Select an Echo Show first.";
+      return;
+    }
+    if (!target.canAttach) {
+      if (status) status.textContent = "This Echo is not ready to attach. Open Troubleshooting for the missing controls.";
+      return;
+    }
+    if (!selectedProfileId || !savedProfiles.some((profile) => profile.id === selectedProfileId)) {
+      if (status) status.textContent = "Select a Dash from the Dash Library before applying it to an Echo.";
+      return;
+    }
+    const confirmed = await openBuilderDialog({ title: `Apply this Dash to ${target.label}?`, message: "This will create or update the builder dashboard for this Echo and make it the active dashboard.", kind: "confirm", confirmLabel: "Apply Dash" });
+    if (!confirmed) return;
+    button.disabled = true;
+    if (status) status.textContent = "Applying this setup\u2026";
+    let created;
+    let reusedExisting = false;
+    let attached = false;
+    let showError = "";
+    let previousDashboardConfig = null;
+    let urlPath = "";
+    const priorDeviceState = {
+      dashboard: editor.hass?.states?.[target.dashboard]?.state,
+      idle: editor.hass?.states?.[target.idle]?.state,
+      dashboardToShow: editor.hass?.states?.[target.dashboardToShow]?.state,
+      presentation: Object.fromEntries((target.presentationControls || []).map((control) => [control.entity, editor.hass?.states?.[control.entity]?.state]))
+    };
+    let priorManagedDashboards = [];
+    try {
+      const currentDraft = editor.getCurrentConfig();
+      const workingConfig = { ...currentDraft, menus: seedMenuCanvasOrder(currentDraft.menus || []) };
+      const selectedDash = savedProfiles.find((profile) => profile.id === selectedProfileId);
+      const savedDash = { ...selectedDash, menus: workingConfig.menus || [], settings: dashSettings(workingConfig) };
+      const currentConfig = {
+        ...workingConfig,
+        saved_profiles: [...savedProfiles.filter((profile) => profile.id !== savedDash.id), savedDash],
+        active_profile_id: savedDash.id
+      };
+      const configuredMenus = getMenuProfiles(currentConfig, cameras, lights, temperatures);
+      const invalidNavigation = configuredMenus.find((menu) => menu.action === "navigate" && !localDashboardPath(menu.destination));
+      if (invalidNavigation) throw new Error(`Menu \u201C${invalidNavigation.label}\u201D needs a valid Home Assistant destination path, such as /lovelace/0.`);
+      const lovelaceCards = await resolveLovelaceCards((message) => editor.callWS(message), currentConfig, configuredMenus);
+      await editor.persistBuilderConfig(currentConfig);
+      editor.config = { ...currentConfig, echo_managed: false };
+      const existing = await editor.callWS({ type: "lovelace/dashboards/list" });
+      const storageDashboards = (Array.isArray(existing) ? existing : []).filter((item) => item.mode === "storage" && item.id && item.url_path);
+      const managedForTarget = await Promise.all(storageDashboards.map(async (dashboard) => {
+        const saved = await editor.callWS({ type: "lovelace/config", url_path: dashboard.url_path });
+        const strategy = saved?.strategy;
+        return strategy?.type === "custom:echo-show" && strategy.echo_managed === true && String(strategy.echo_target || "") === target.key ? { id: String(dashboard.id), title: String(dashboard.title || dashboard.url_path), url_path: String(dashboard.url_path), target: target.key } : null;
+      }));
+      priorManagedDashboards = managedForTarget.filter((dashboard) => Boolean(dashboard));
+      const savedProfile = savedProfiles.find((item) => item.id === selectedProfileId);
+      const profileName = savedProfile?.name || "";
+      const baseTitle = [target.label.trim() || "Echo Show", profileName].filter(Boolean).join(" \u2014 ");
+      const slug = baseTitle.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "echo-show";
+      const selectedDashboardTitle = String(editor.hass?.states[target.dashboardToShow]?.state || "");
+      const existingForTarget = priorManagedDashboards.find((dashboard) => dashboard.title === selectedDashboardTitle) || priorManagedDashboards[0];
+      let title;
+      if (existingForTarget) {
+        created = existingForTarget;
+        reusedExisting = true;
+        urlPath = existingForTarget.url_path;
+        title = existingForTarget.title;
+        previousDashboardConfig = await editor.callWS({ type: "lovelace/config", url_path: urlPath });
+      } else {
+        const usedPaths = new Set(storageDashboards.map((item) => String(item.url_path || "")));
+        urlPath = slug;
+        let suffix = 2;
+        while (usedPaths.has(urlPath)) urlPath = `${slug}-${suffix++}`;
+        title = suffix === 2 ? baseTitle : `${baseTitle} ${suffix - 1}`;
+        created = await editor.callWS({ type: "lovelace/dashboards/create", url_path: urlPath, title, show_in_sidebar: false, require_admin: false });
+      }
+      const menus = configuredMenus;
+      const strategyConfig = {
+        type: "custom:echo-show",
+        title,
+        menus,
+        menu_toggles: currentConfig.menu_toggles,
+        menu_statuses: currentConfig.menu_statuses,
+        menu_bar_layout: currentConfig.menu_bar_layout,
+        echo_managed: true,
+        included_cameras: currentConfig.included_cameras,
+        included_lights: currentConfig.included_lights,
+        menu: currentConfig.menu,
+        lovelace_cards: lovelaceCards,
+        kiosk_mode: kioskModeSetting(currentConfig.kiosk_mode, "enabled"),
+        camera_overlays: currentConfig.camera_overlays,
+        camera_spans: currentConfig.camera_spans,
+        camera_heights: currentConfig.camera_heights,
+        min_tile_width: currentConfig.min_tile_width,
+        camera_layout_mode: currentConfig.camera_layout_mode,
+        camera_positions: currentConfig.camera_positions,
+        camera_order: currentConfig.camera_order,
+        camera_refresh_interval: currentConfig.camera_refresh_interval,
+        camera_refresh_intervals: currentConfig.camera_refresh_intervals,
+        camera_person_entities: currentConfig.camera_person_entities,
+        person_detection: currentConfig.person_detection,
+        detection_types: currentConfig.detection_types,
+        camera_detections: currentConfig.camera_detections,
+        echo_target: target.key,
+        echo_dashboard: title,
+        echo_mode: "Streamed",
+        echo_dashboard_when_idle: currentConfig.echo_dashboard_when_idle
+      };
+      await editor.callWS({ type: "lovelace/config/save", url_path: urlPath, config: { strategy: strategyConfig } });
+      const mode = "Streamed";
+      const idle = root.querySelector("#echo-idle")?.checked || false;
+      if (!editor.hass?.callService) throw new Error("Home Assistant device controls are unavailable.");
+      await editor.hass.callService("select", "select_option", { entity_id: target.dashboard, option: mode });
+      await editor.hass.callService("switch", idle ? "turn_on" : "turn_off", { entity_id: target.idle });
+      await applyEchoPresentationControls(root, target, editor);
+      const backendDeploy = Boolean(editor.hass.services?.echo_dash_builder?.deploy_dashcast);
+      if (backendDeploy) {
+        await editor.hass.callService("echo_dash_builder", "deploy_dashcast", { device: target.actionPrefix, dashboard_path: `/${urlPath}`, mode, dashboard_entity: target.dashboard });
+      }
+      if (target.attachMode === "service") {
+        if (!backendDeploy) {
+          await editor.hass.callService("esphome", `${target.actionPrefix}_dashboard_path`, { path: `/${urlPath}` });
+          await editor.hass.callService("esphome", `${target.actionPrefix}_dashboard_show`, {});
+        }
+      } else {
+        const options = editor.hass.states?.[target.dashboardToShow]?.attributes?.options || [];
+        if (!options.includes(title)) throw new Error(`Home Assistant has not listed \u201C${title}\u201D in this Echo\u2019s Dashboard to show options yet.`);
+        await editor.hass.callService("select", "select_option", { entity_id: target.dashboardToShow, option: title });
+      }
+      attached = true;
+      const retained = [];
+      const removalErrors = [];
+      for (const previous of priorManagedDashboards) {
+        if (previous.id === String(created.id)) continue;
+        try {
+          await editor.callWS({ type: "lovelace/dashboards/delete", dashboard_id: previous.id });
+        } catch (error) {
+          retained.push(previous);
+          removalErrors.push(`${previous.title}: ${String(error)}`);
+        }
+      }
+      editor.managedDashboards = [
+        ...editor.managedDashboards.filter((dashboard) => dashboard.target !== target.key),
+        ...retained,
+        { id: String(created.id), title, url_path: urlPath, target: target.key, menuBarKey: menuBarLayoutKey(strategyConfig) }
+      ];
+      editor.managedDashboardsLoaded = true;
+      editor.deploymentError = "";
+      editor.render();
+      status = editor.shadowRoot?.querySelector("#echo-create-status") || null;
+      if (status) {
+        status.textContent = (removalErrors.length ? `Applied the setup to ${target.label}. Home Assistant could not remove every previous builder dashboard, so those are still listed for removal: ${removalErrors.join("; ")}` : priorManagedDashboards.length ? `Applied the setup to ${target.label}; its previous builder dashboard${priorManagedDashboards.length === 1 ? " was" : "s were"} replaced. Your saved setups and builder preview remain.` : `Applied the setup to ${target.label}. Your saved setups and builder preview remain.`) + (showError ? ` The dashboard was attached, but could not be shown immediately: ${showError}` : "");
+      }
+    } catch (error) {
+      editor.deploymentError = deploymentErrorMessage(error);
+      if (reusedExisting && previousDashboardConfig && !attached) {
+        try {
+          await editor.callWS({ type: "lovelace/config/save", url_path: urlPath, config: previousDashboardConfig });
+        } catch (rollbackError) {
+          editor.deploymentError += ` Rollback of the previous dashboard also failed: ${String(rollbackError)}`;
+        }
+      }
+      if (!attached && editor.hass?.callService) {
+        const rollbackErrors = [];
+        const restore = async (label, operation) => {
+          try {
+            await operation();
+          } catch (restoreError) {
+            rollbackErrors.push(`${label}: ${String(restoreError)}`);
+          }
+        };
+        if (priorDeviceState.dashboard) await restore("dashboard mode", () => editor.hass.callService("select", "select_option", { entity_id: target.dashboard, option: priorDeviceState.dashboard }));
+        if (priorDeviceState.idle) await restore("idle switch", () => editor.hass.callService("switch", priorDeviceState.idle === "on" ? "turn_on" : "turn_off", { entity_id: target.idle }));
+        if (target.attachMode !== "service" && priorDeviceState.dashboardToShow) await restore("dashboard selection", () => editor.hass.callService("select", "select_option", { entity_id: target.dashboardToShow, option: priorDeviceState.dashboardToShow }));
+        for (const control of target.presentationControls || []) {
+          const previous = priorDeviceState.presentation?.[control.entity];
+          if (previous === void 0 || previous === null || previous === "unknown" || previous === "unavailable") continue;
+          await restore(control.label, () => {
+            if (control.domain === "switch") return editor.hass.callService("switch", previous === "on" ? "turn_on" : "turn_off", { entity_id: control.entity });
+            if (control.domain === "select") return editor.hass.callService("select", "select_option", { entity_id: control.entity, option: previous });
+            if (control.domain === "number" || control.domain === "input_number") return editor.hass.callService(control.domain, "set_value", { entity_id: control.entity, value: Number(previous) });
+            return Promise.resolve();
+          });
+        }
+        if (rollbackErrors.length) editor.deploymentError += ` Rollback of device presentation also failed: ${rollbackErrors.join("; ")}`;
+      }
+      if (created?.id && !attached && !reusedExisting) {
+        try {
+          await editor.callWS({ type: "lovelace/dashboards/delete", dashboard_id: created.id });
+          if (status) status.textContent = `Could not apply the dashboard to ${target.label}; the unattached dashboard was removed. ${String(error)}`;
+        } catch (cleanupError) {
+          editor.managedDashboards.push({ id: String(created.id), title: String(created.title || target.label), url_path: String(created.url_path || ""), target: target.key });
+          editor.managedDashboardsLoaded = true;
+          editor.render();
+          status = editor.shadowRoot?.querySelector("#echo-create-status") || null;
+          if (status) status.textContent = `The dashboard could not be attached, and Home Assistant could not remove it. It is listed below so you can remove it. ${String(error)} (${String(cleanupError)})`;
+        }
+      } else if (created?.id && attached) {
+        editor.managedDashboards = [
+          ...editor.managedDashboards.filter((dashboard) => dashboard.target !== target.key),
+          ...priorManagedDashboards,
+          { id: String(created.id), title: String(created.title || target.label), url_path: String(created.url_path || ""), target: target.key }
+        ];
+        editor.managedDashboardsLoaded = true;
+        editor.render();
+        status = editor.shadowRoot?.querySelector("#echo-create-status") || null;
+        if (status) status.textContent = `The dashboard was attached to ${target.label}, but its status could not be refreshed: ${String(error)}`;
+      } else if (status) status.textContent = `Could not create the dashboard: ${editor.deploymentError}`;
+      const feedback = status?.textContent || `Could not apply the dashboard: ${editor.deploymentError}`;
+      editor.render();
+      status = editor.shadowRoot?.querySelector("#echo-create-status") || null;
+      if (status) status.textContent = feedback;
+    } finally {
+      const currentButton = editor.shadowRoot?.querySelector("#echo-create-dashboard");
+      if (currentButton === button) button.disabled = !canApplyDash;
+    }
+  });
+}
+
+// src/editor/builder-storage.ts
+async function ensureBuilderTitle(callWS, location) {
+  const urlPath = location.pathname.split("/").filter(Boolean)[0];
+  const wantedBuilderPath = "echo-show-dash-builder";
+  const legacyBuilderPath = "echo-show-html-dash-builder";
+  if (urlPath === legacyBuilderPath) {
+    try {
+      const dashboards = await callWS({ type: "lovelace/dashboards/list" });
+      if (!Array.isArray(dashboards)) return;
+      if (!dashboards.some((item) => String(item.url_path) === wantedBuilderPath)) {
+        const source = await callWS({ type: "lovelace/config", url_path: legacyBuilderPath });
+        await callWS({ type: "lovelace/dashboards/create", url_path: wantedBuilderPath, title: "Echo Show Dash Builder", show_in_sidebar: true, require_admin: false });
+        await callWS({ type: "lovelace/config/save", url_path: wantedBuilderPath, config: source });
+      }
+      const old = dashboards.find((item) => String(item.url_path) === legacyBuilderPath);
+      if (old?.id) await callWS({ type: "lovelace/dashboards/delete", dashboard_id: old.id });
+      location.assign(`/${wantedBuilderPath}/home`);
+    } catch {
+    }
+    return;
+  }
+  if (urlPath !== wantedBuilderPath) return;
+  const title = "Echo Show Dash Builder";
+  try {
+    const dashboards = await callWS({ type: "lovelace/dashboards/list" });
+    const dashboard = Array.isArray(dashboards) ? dashboards.find((item) => String(item.url_path) === urlPath) : void 0;
+    if (dashboard?.id && dashboard.title !== title) {
+      await callWS({ type: "lovelace/dashboards/update", dashboard_id: dashboard.id, title, icon: dashboard.icon || null, show_in_sidebar: dashboard.show_in_sidebar !== false, require_admin: dashboard.require_admin === true });
+    }
+    const config = await callWS({ type: "lovelace/config", url_path: urlPath });
+    if ((config?.strategy?.type === "custom:echo-show" || config?.strategy?.type === "custom:echo-show-editor") && (config.strategy.title !== title || config.strategy.type !== "custom:echo-show" || config.strategy.echo_managed !== false)) {
+      await callWS({ type: "lovelace/config/save", url_path: urlPath, config: { strategy: { ...config.strategy, type: "custom:echo-show", title, echo_managed: false } } });
+    }
+  } catch {
+  }
+}
+async function persistBuilderConfig(callWS, location, config) {
+  const masterUrlPath = location.pathname.split("/").filter(Boolean)[0];
+  if (!masterUrlPath) throw new Error("Could not identify this builder dashboard to save the current setup.");
+  const masterDashboard = await callWS({ type: "lovelace/config", url_path: masterUrlPath });
+  if (masterDashboard?.strategy?.type !== "custom:echo-show" || masterDashboard.strategy.echo_managed) {
+    throw new Error("This setup can only be saved from the Echo dashboard builder.");
+  }
+  await callWS({
+    type: "lovelace/config/save",
+    url_path: masterUrlPath,
+    config: { strategy: { ...masterDashboard.strategy, ...config, echo_managed: false } }
+  });
+}
+function bindDashboardMaintenance(root, editor) {
+  const { callWS, location, builderPath, wantedBuilderPath, openBuilderDialog } = editor;
+  root.querySelectorAll("[data-delete-managed]").forEach((button) => button.addEventListener("click", async () => {
+    const dashboard = editor.managedDashboards.find((item) => item.id === button.dataset.deleteManaged);
+    if (!dashboard || await openBuilderDialog({ title: `Remove \u201C${dashboard.title}\u201D?`, message: `This removes the managed dashboard at ${dashboard.url_path}. It does not remove the Echo device.`, kind: "confirm", confirmLabel: "Remove dashboard" }) !== true) return;
+    try {
+      await callWS({ type: "lovelace/dashboards/delete", dashboard_id: dashboard.id });
+      editor.managedDashboards = editor.managedDashboards.filter((item) => item.id !== dashboard.id);
+      editor.render();
+      const message = editor.shadowRoot?.querySelector("#managed-delete-status");
+      if (message) message.textContent = `Removed \u201C${dashboard.title}\u201D.`;
+    } catch (error) {
+      const message = editor.shadowRoot?.querySelector("#managed-delete-status");
+      if (message) message.textContent = `Could not remove \u201C${dashboard.title}\u201D: ${String(error)}`;
+    }
+  }));
+  root.querySelector("#move-builder-path")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const status = root.querySelector("#move-builder-status");
+    button.disabled = true;
+    if (status) status.textContent = "Moving the builder dashboard\u2026";
+    try {
+      const dashboards = await callWS({ type: "lovelace/dashboards/list" });
+      if (!Array.isArray(dashboards)) throw new Error("Home Assistant did not return the dashboard list.");
+      if (dashboards.some((dashboard) => String(dashboard.url_path) === wantedBuilderPath)) throw new Error(`/${wantedBuilderPath} is already in use.`);
+      const source = await callWS({ type: "lovelace/config", url_path: builderPath });
+      await callWS({ type: "lovelace/dashboards/create", url_path: wantedBuilderPath, title: "Echo Show Dash Builder", show_in_sidebar: true, require_admin: false });
+      await callWS({ type: "lovelace/config/save", url_path: wantedBuilderPath, config: source });
+      const old = dashboards.find((dashboard) => String(dashboard.url_path) === builderPath);
+      if (old?.id) await callWS({ type: "lovelace/dashboards/delete", dashboard_id: old.id });
+      location.assign(`/${wantedBuilderPath}/home`);
+    } catch (error) {
+      if (status) status.textContent = `Could not move the builder address: ${String(error)}`;
+      button.disabled = false;
+    }
+  });
 }
 
 // src/editor/discovery.ts
@@ -2650,173 +3057,6 @@ function decorateDeployment(root, { activeTarget, selectedProfileId, selectedMod
   }
   root.querySelector(".deployment-readiness")?.insertAdjacentHTML("afterend", `<div class="publish-summary"><strong>Publish summary</strong><dl><div><dt>Saved Dash</dt><dd>${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "None selected")}</dd></div><div><dt>Target Echo</dt><dd>${escapeHtml(activeTarget?.label || "None selected")}</dd></div><div><dt>Menus</dt><dd>${menuProfiles.length}</dd></div><div><dt>Device dashboard</dt><dd>${managedPreview ? "Replace current builder dashboard" : "Create new dashboard"}</dd></div></dl></div>`);
 }
-
-// src/editor/card-holder.ts
-function newCardId() {
-  return typeof crypto?.randomUUID === "function" ? `lovelace-${crypto.randomUUID()}` : `lovelace-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-async function createCardHolder(callWS, config) {
-  const current = String(config.card_holder_url_path || "");
-  const dashboards = await callWS({ type: "lovelace/dashboards/list" });
-  const existing = Array.isArray(dashboards) ? dashboards.find((item) => item.url_path === current || item.url_path === "echo-show-custom-card-holder") : void 0;
-  if (existing?.url_path) return String(existing.url_path);
-  const urlPath = "echo-show-custom-card-holder";
-  const created = await callWS({ type: "lovelace/dashboards/create", url_path: urlPath, title: "Echo Show Custom Card Holder", show_in_sidebar: false, require_admin: false });
-  await callWS({ type: "lovelace/config/save", url_path: String(created.url_path || urlPath), config: {
-    title: "Echo Show Custom Card Holder",
-    views: [{ title: "Cards", path: "cards", cards: [] }]
-  } });
-  return String(created.url_path || urlPath);
-}
-async function syncCardLibrary(callWS, holderPath, readLibrary) {
-  const holder = await callWS({ type: "lovelace/config", url_path: holderPath });
-  const cards = [];
-  (Array.isArray(holder?.views) ? holder.views : []).forEach((view, viewIndex) => {
-    (Array.isArray(view?.cards) ? view.cards : []).forEach((config, position) => {
-      if (config && typeof config === "object") cards.push({ config, view_path: String(view.path || viewIndex), position });
-    });
-  });
-  const library = readLibrary();
-  return reconcileCardLibrary(Array.isArray(library) ? library : [], cards, holderPath, newCardId);
-}
-async function resolveLovelaceCards(callWS, config, menus) {
-  const selectedIds = selectedLovelaceCardIds(menus);
-  if (!selectedIds.size) return {};
-  const holderPath = String(config.card_holder_url_path || "");
-  if (!holderPath) throw new Error("Open the Custom Card Holder and sync its card library before applying this setup.");
-  const holder = await callWS({ type: "lovelace/config", url_path: holderPath });
-  const cards = [];
-  (Array.isArray(holder?.views) ? holder.views : []).forEach((view) => (Array.isArray(view?.cards) ? view.cards : []).forEach((card) => {
-    if (card && typeof card === "object") cards.push(card);
-  }));
-  const library = Array.isArray(config.card_library) ? config.card_library : [];
-  const resolved = {};
-  for (const id of selectedIds) {
-    const entry = library.find((item) => item.id === id);
-    const card = entry && cards.find((item) => cardFingerprint(item) === entry.fingerprint);
-    if (!entry || entry.missing || !card) throw new Error(`The selected Lovelace Card (${entry?.name || id}) is missing from the Custom Card Holder.`);
-    resolved[id] = card;
-  }
-  return resolved;
-}
-function bindHolderActions(root, cardLibrary, menuProfiles, editor) {
-  root.querySelectorAll("[data-card-library-name]").forEach((input) => input.addEventListener("change", async () => {
-    const id = input.dataset.cardLibraryName || "";
-    const name = input.value.trim();
-    if (!id || !name) return;
-    const nextLibrary = cardLibrary.map((card) => card.id === id ? { ...card, name } : card);
-    const status = root.querySelector("#card-holder-status");
-    try {
-      await editor.persistBuilderConfig({ ...editor.getCurrentConfig(), card_library: nextLibrary });
-      editor.config = { ...editor.config, card_library: nextLibrary };
-      if (status) status.textContent = `Saved the display name for ${name}.`;
-    } catch (error) {
-      if (status) status.textContent = `Could not save that card name: ${String(error)}`;
-    }
-  }));
-  root.querySelectorAll("[data-remove-missing-card]").forEach((button) => button.addEventListener("click", () => {
-    const cardId = button.dataset.removeMissingCard || "";
-    const card = cardLibrary.find((entry) => entry.id === cardId);
-    if (!cardId || !card) return;
-    const menusUsing = menuProfiles.filter((menu) => (menu.lovelace_card_ids || []).includes(cardId)).map((menu) => menu.label);
-    const menuText = menusUsing.length ? ` from ${menusUsing.join(", ")}` : "";
-    if (!window.confirm(`Remove the missing card \u201C${card.name || "Unnamed card"}\u201D${menuText}? This deletes its menu references.`)) return;
-    const menus = editor.getCurrentConfig().menus.map((menu) => {
-      const ids = Array.isArray(menu.lovelace_card_ids) ? menu.lovelace_card_ids.filter((id) => id !== cardId) : [];
-      const layouts = { ...menu.lovelace_card_layouts || {} };
-      delete layouts[cardId];
-      const canvasLayouts = { ...menu.canvas_layouts || {} };
-      delete canvasLayouts[`card:${cardId}`];
-      return { ...menu, lovelace_card_ids: ids, lovelace_card_layouts: layouts, canvas_order: (menu.canvas_order || []).filter((id) => id !== `card:${cardId}`), canvas_layouts: canvasLayouts };
-    });
-    editor.emit({ menus, card_library: cardLibrary.filter((entry) => entry.id !== cardId) }, true);
-  }));
-  root.querySelector("#open-card-holder")?.addEventListener("click", async () => {
-    const status = root.querySelector("#card-holder-status");
-    try {
-      if (status) status.textContent = "Opening the native Lovelace card holder\u2026";
-      const holderPath = await createCardHolder(editor.callWS, editor.config);
-      const next = { ...editor.getCurrentConfig(), card_holder_url_path: holderPath };
-      await editor.persistBuilderConfig(next);
-      window.location.assign(`/${holderPath}/cards`);
-    } catch (error) {
-      if (status) status.textContent = `Could not open the card holder: ${String(error)}`;
-    }
-  });
-  root.querySelector("#sync-card-holder")?.addEventListener("click", async () => {
-    const status = root.querySelector("#card-holder-status");
-    const holderPath = String(editor.config.card_holder_url_path || "");
-    if (!holderPath) return;
-    try {
-      if (status) status.textContent = "Syncing cards saved in the native Lovelace holder\u2026";
-      const card_library = await syncCardLibrary(editor.callWS, holderPath, () => editor.config.card_library);
-      const next = { ...editor.getCurrentConfig(), card_library };
-      await editor.persistBuilderConfig(next);
-      editor.config = next;
-      editor.render();
-      const nextStatus = editor.shadowRoot?.querySelector("#card-holder-status");
-      if (nextStatus) nextStatus.textContent = `Synced ${card_library.filter((card) => !card.missing).length} cards.`;
-    } catch (error) {
-      if (status) status.textContent = `Could not sync the card library: ${String(error)}`;
-    }
-  });
-}
-
-// src/editor/profile-model.ts
-var profileSettings = (profile) => profile.settings || {
-  menus: profile.menus || [],
-  default_menu_id: profile.default_menu_id || profile.menus?.[0]?.id,
-  menu_toggles: profile.menu_toggles || [],
-  menu_statuses: profile.menu_statuses || [],
-  menu_bar_layout: profile.menu_bar_layout || {},
-  menu_bar_active_color: profile.menu_bar_active_color || "#03a9f4",
-  camera_order: profile.camera_order || [],
-  camera_layout_mode: profile.camera_layout_mode || "auto",
-  camera_positions: profile.camera_positions || {},
-  camera_overlays: profile.camera_overlays || {},
-  camera_spans: profile.camera_spans || {},
-  camera_heights: profile.camera_heights || {},
-  camera_refresh_interval: profile.camera_refresh_interval || 3e3,
-  camera_refresh_intervals: profile.camera_refresh_intervals || {},
-  camera_person_entities: profile.camera_person_entities || {},
-  person_detection: profile.person_detection || {},
-  detection_types: profile.detection_types || [],
-  camera_detections: profile.camera_detections || {},
-  action_library: profile.action_library || [],
-  camera_actions: profile.camera_actions || {},
-  kiosk_mode: profile.kiosk_mode || "inherit",
-  echo_target: profile.echo_target || "",
-  echo_mode: "Streamed",
-  echo_dashboard_when_idle: Boolean(profile.echo_dashboard_when_idle)
-};
-var dashSettings = (config) => ({
-  menus: config.menus || [],
-  default_menu_id: config.default_menu_id || config.menus?.[0]?.id,
-  menu_toggles: config.menu_toggles || [],
-  menu_statuses: config.menu_statuses || [],
-  menu_bar_layout: config.menu_bar_layout || {},
-  menu_bar_active_color: config.menu_bar_active_color || "#03a9f4",
-  camera_order: config.camera_order || [],
-  camera_layout_mode: config.camera_layout_mode || "auto",
-  camera_positions: config.camera_positions || {},
-  camera_overlays: config.camera_overlays || {},
-  camera_spans: config.camera_spans || {},
-  camera_heights: config.camera_heights || {},
-  camera_refresh_interval: config.camera_refresh_interval || 3e3,
-  camera_refresh_intervals: config.camera_refresh_intervals || {},
-  camera_person_entities: config.camera_person_entities || {},
-  person_detection: config.person_detection || {},
-  detection_types: config.detection_types || [],
-  camera_detections: config.camera_detections || {},
-  action_library: config.action_library || [],
-  camera_actions: config.camera_actions || {},
-  kiosk_mode: kioskModeSetting(config.kiosk_mode, "inherit"),
-  echo_target: config.echo_target || "",
-  echo_mode: "Streamed",
-  echo_dashboard_when_idle: Boolean(config.echo_dashboard_when_idle),
-  dashcast_url: String(config.dashcast_url || ""),
-  dashcast_enabled: Boolean(config.dashcast_enabled)
-});
 
 // src/editor/dialog.ts
 var dialogMarkup = `<div id="builder-dialog" class="builder-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="builder-dialog-title"><div class="builder-dialog-card"><h3 id="builder-dialog-title"></h3><p id="builder-dialog-message"></p><label id="builder-dialog-input-label" for="builder-dialog-input">Name</label><input id="builder-dialog-input" type="text" autocomplete="off"><div id="builder-dialog-error" class="builder-dialog-error" aria-live="polite"></div><div class="builder-dialog-actions"><button id="builder-dialog-cancel" type="button">Cancel</button><button id="builder-dialog-confirm" type="button">Continue</button></div></div></div>`;
@@ -3739,21 +3979,6 @@ var precedenceCss = `
        }`;
 
 // src/editor.ts
-function deploymentErrorMessage(error) {
-  if (typeof error === "string") return error;
-  if (error instanceof Error) return error.message;
-  if (error && typeof error === "object") {
-    const details = error;
-    for (const value of [details.message, details.error, details.description]) {
-      if (typeof value === "string" && value.trim()) return value;
-    }
-    try {
-      return JSON.stringify(error);
-    } catch {
-    }
-  }
-  return String(error);
-}
 var PREVIEW_WIDTH = 1280;
 var PREVIEW_CONTENT_HEIGHT = 728;
 var PREVIEW_PRESETS = {
@@ -6126,225 +6351,44 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       emit: (patch, rerender) => this.emit(patch, rerender)
     };
     bindTargetAndStandard(root, targets2, presentation);
-    root.querySelector("#echo-create-dashboard")?.addEventListener("click", async (event) => {
-      if (!canApplyDash) return;
-      const button = event.currentTarget;
-      let status = root.querySelector("#echo-create-status");
-      const target = targets2.find((item) => item.key === (root.querySelector("#echo-target")?.value || ""));
-      if (!target) {
-        if (status) status.textContent = "Select an Echo Show first.";
-        return;
-      }
-      if (!target.canAttach) {
-        if (status) status.textContent = "This Echo is not ready to attach. Open Troubleshooting for the missing controls.";
-        return;
-      }
-      if (!selectedProfileId || !savedProfiles.some((profile) => profile.id === selectedProfileId)) {
-        if (status) status.textContent = "Select a Dash from the Dash Library before applying it to an Echo.";
-        return;
-      }
-      const confirmed = await openBuilderDialog({ title: `Apply this Dash to ${target.label}?`, message: "This will create or update the builder dashboard for this Echo and make it the active dashboard.", kind: "confirm", confirmLabel: "Apply Dash" });
-      if (!confirmed) return;
-      button.disabled = true;
-      if (status) status.textContent = "Applying this setup\u2026";
-      let created;
-      let reusedExisting = false;
-      let attached = false;
-      let showError = "";
-      let previousDashboardConfig = null;
-      let urlPath = "";
-      const priorDeviceState = {
-        dashboard: this._hass?.states?.[target.dashboard]?.state,
-        idle: this._hass?.states?.[target.idle]?.state,
-        dashboardToShow: this._hass?.states?.[target.dashboardToShow]?.state,
-        presentation: Object.fromEntries((target.presentationControls || []).map((control) => [control.entity, this._hass?.states?.[control.entity]?.state]))
-      };
-      let priorManagedDashboards = [];
-      try {
-        const currentDraft = this.getCurrentConfig();
-        const workingConfig = { ...currentDraft, menus: seedMenuCanvasOrder(currentDraft.menus || []) };
-        const selectedDash = savedProfiles.find((profile) => profile.id === selectedProfileId);
-        const savedDash = { ...selectedDash, menus: workingConfig.menus || [], settings: dashSettings(workingConfig) };
-        const currentConfig2 = {
-          ...workingConfig,
-          saved_profiles: [...savedProfiles.filter((profile) => profile.id !== savedDash.id), savedDash],
-          active_profile_id: savedDash.id
-        };
-        const configuredMenus = getMenuProfiles(currentConfig2, cameras, lights, temperatures);
-        const invalidNavigation = configuredMenus.find((menu) => menu.action === "navigate" && !localDashboardPath(menu.destination));
-        if (invalidNavigation) throw new Error(`Menu \u201C${invalidNavigation.label}\u201D needs a valid Home Assistant destination path, such as /lovelace/0.`);
-        const lovelaceCards = await resolveLovelaceCards((message) => this.callWS(message), currentConfig2, configuredMenus);
-        await this.persistBuilderConfig(currentConfig2);
-        this.config = { ...currentConfig2, echo_managed: false };
-        const existing = await this.callWS({ type: "lovelace/dashboards/list" });
-        const storageDashboards = (Array.isArray(existing) ? existing : []).filter((item) => item.mode === "storage" && item.id && item.url_path);
-        const managedForTarget = await Promise.all(storageDashboards.map(async (dashboard) => {
-          const saved = await this.callWS({ type: "lovelace/config", url_path: dashboard.url_path });
-          const strategy = saved?.strategy;
-          return strategy?.type === "custom:echo-show" && strategy.echo_managed === true && String(strategy.echo_target || "") === target.key ? { id: String(dashboard.id), title: String(dashboard.title || dashboard.url_path), url_path: String(dashboard.url_path), target: target.key } : null;
-        }));
-        priorManagedDashboards = managedForTarget.filter((dashboard) => Boolean(dashboard));
-        const savedProfile = savedProfiles.find((item) => item.id === selectedProfileId);
-        const profileName = savedProfile?.name || "";
-        const baseTitle = [target.label.trim() || "Echo Show", profileName].filter(Boolean).join(" \u2014 ");
-        const slug = baseTitle.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "echo-show";
-        const selectedDashboardTitle = String(this._hass?.states[target.dashboardToShow]?.state || "");
-        const existingForTarget = priorManagedDashboards.find((dashboard) => dashboard.title === selectedDashboardTitle) || priorManagedDashboards[0];
-        let title;
-        if (existingForTarget) {
-          created = existingForTarget;
-          reusedExisting = true;
-          urlPath = existingForTarget.url_path;
-          title = existingForTarget.title;
-          previousDashboardConfig = await this.callWS({ type: "lovelace/config", url_path: urlPath });
-        } else {
-          const usedPaths = new Set(storageDashboards.map((item) => String(item.url_path || "")));
-          urlPath = slug;
-          let suffix = 2;
-          while (usedPaths.has(urlPath)) urlPath = `${slug}-${suffix++}`;
-          title = suffix === 2 ? baseTitle : `${baseTitle} ${suffix - 1}`;
-          created = await this.callWS({ type: "lovelace/dashboards/create", url_path: urlPath, title, show_in_sidebar: false, require_admin: false });
-        }
-        const menus = configuredMenus;
-        const strategyConfig = {
-          type: "custom:echo-show",
-          title,
-          menus,
-          menu_toggles: currentConfig2.menu_toggles,
-          menu_statuses: currentConfig2.menu_statuses,
-          menu_bar_layout: currentConfig2.menu_bar_layout,
-          echo_managed: true,
-          included_cameras: currentConfig2.included_cameras,
-          included_lights: currentConfig2.included_lights,
-          menu: currentConfig2.menu,
-          lovelace_cards: lovelaceCards,
-          kiosk_mode: kioskModeSetting(currentConfig2.kiosk_mode, "enabled"),
-          camera_overlays: currentConfig2.camera_overlays,
-          camera_spans: currentConfig2.camera_spans,
-          camera_heights: currentConfig2.camera_heights,
-          min_tile_width: currentConfig2.min_tile_width,
-          camera_layout_mode: currentConfig2.camera_layout_mode,
-          camera_positions: currentConfig2.camera_positions,
-          camera_order: currentConfig2.camera_order,
-          camera_refresh_interval: currentConfig2.camera_refresh_interval,
-          camera_refresh_intervals: currentConfig2.camera_refresh_intervals,
-          camera_person_entities: currentConfig2.camera_person_entities,
-          person_detection: currentConfig2.person_detection,
-          detection_types: currentConfig2.detection_types,
-          camera_detections: currentConfig2.camera_detections,
-          echo_target: target.key,
-          echo_dashboard: title,
-          echo_mode: "Streamed",
-          echo_dashboard_when_idle: currentConfig2.echo_dashboard_when_idle
-        };
-        await this.callWS({ type: "lovelace/config/save", url_path: urlPath, config: { strategy: strategyConfig } });
-        const mode = "Streamed";
-        const idle = root.querySelector("#echo-idle")?.checked || false;
-        if (!this._hass?.callService) throw new Error("Home Assistant device controls are unavailable.");
-        await this._hass.callService("select", "select_option", { entity_id: target.dashboard, option: mode });
-        await this._hass.callService("switch", idle ? "turn_on" : "turn_off", { entity_id: target.idle });
-        await applyEchoPresentationControls(root, target, presentation);
-        const backendDeploy = Boolean(this._hass.services?.echo_dash_builder?.deploy_dashcast);
-        if (backendDeploy) {
-          await this._hass.callService("echo_dash_builder", "deploy_dashcast", { device: target.actionPrefix, dashboard_path: `/${urlPath}`, mode, dashboard_entity: target.dashboard });
-        }
-        if (target.attachMode === "service") {
-          if (!backendDeploy) {
-            await this._hass.callService("esphome", `${target.actionPrefix}_dashboard_path`, { path: `/${urlPath}` });
-            await this._hass.callService("esphome", `${target.actionPrefix}_dashboard_show`, {});
-          }
-        } else {
-          const options = this._hass.states?.[target.dashboardToShow]?.attributes?.options || [];
-          if (!options.includes(title)) throw new Error(`Home Assistant has not listed \u201C${title}\u201D in this Echo\u2019s Dashboard to show options yet.`);
-          await this._hass.callService("select", "select_option", { entity_id: target.dashboardToShow, option: title });
-        }
-        attached = true;
-        const retained = [];
-        const removalErrors = [];
-        for (const previous of priorManagedDashboards) {
-          if (previous.id === String(created.id)) continue;
-          try {
-            await this.callWS({ type: "lovelace/dashboards/delete", dashboard_id: previous.id });
-          } catch (error) {
-            retained.push(previous);
-            removalErrors.push(`${previous.title}: ${String(error)}`);
-          }
-        }
-        this.managedDashboards = [
-          ...this.managedDashboards.filter((dashboard) => dashboard.target !== target.key),
-          ...retained,
-          { id: String(created.id), title, url_path: urlPath, target: target.key, menuBarKey: menuBarLayoutKey(strategyConfig) }
-        ];
-        this.managedDashboardsLoaded = true;
-        this.deploymentError = "";
-        this.render();
-        status = this.shadowRoot?.querySelector("#echo-create-status") || null;
-        if (status) {
-          status.textContent = (removalErrors.length ? `Applied the setup to ${target.label}. Home Assistant could not remove every previous builder dashboard, so those are still listed for removal: ${removalErrors.join("; ")}` : priorManagedDashboards.length ? `Applied the setup to ${target.label}; its previous builder dashboard${priorManagedDashboards.length === 1 ? " was" : "s were"} replaced. Your saved setups and builder preview remain.` : `Applied the setup to ${target.label}. Your saved setups and builder preview remain.`) + (showError ? ` The dashboard was attached, but could not be shown immediately: ${showError}` : "");
-        }
-      } catch (error) {
-        this.deploymentError = deploymentErrorMessage(error);
-        if (reusedExisting && previousDashboardConfig && !attached) {
-          try {
-            await this.callWS({ type: "lovelace/config/save", url_path: urlPath, config: previousDashboardConfig });
-          } catch (rollbackError) {
-            this.deploymentError += ` Rollback of the previous dashboard also failed: ${String(rollbackError)}`;
-          }
-        }
-        if (!attached && this._hass?.callService) {
-          const rollbackErrors = [];
-          const restore = async (label, operation) => {
-            try {
-              await operation();
-            } catch (restoreError) {
-              rollbackErrors.push(`${label}: ${String(restoreError)}`);
-            }
-          };
-          if (priorDeviceState.dashboard) await restore("dashboard mode", () => this._hass.callService("select", "select_option", { entity_id: target.dashboard, option: priorDeviceState.dashboard }));
-          if (priorDeviceState.idle) await restore("idle switch", () => this._hass.callService("switch", priorDeviceState.idle === "on" ? "turn_on" : "turn_off", { entity_id: target.idle }));
-          if (target.attachMode !== "service" && priorDeviceState.dashboardToShow) await restore("dashboard selection", () => this._hass.callService("select", "select_option", { entity_id: target.dashboardToShow, option: priorDeviceState.dashboardToShow }));
-          for (const control of target.presentationControls || []) {
-            const previous = priorDeviceState.presentation?.[control.entity];
-            if (previous === void 0 || previous === null || previous === "unknown" || previous === "unavailable") continue;
-            await restore(control.label, () => {
-              if (control.domain === "switch") return this._hass.callService("switch", previous === "on" ? "turn_on" : "turn_off", { entity_id: control.entity });
-              if (control.domain === "select") return this._hass.callService("select", "select_option", { entity_id: control.entity, option: previous });
-              if (control.domain === "number" || control.domain === "input_number") return this._hass.callService(control.domain, "set_value", { entity_id: control.entity, value: Number(previous) });
-              return Promise.resolve();
-            });
-          }
-          if (rollbackErrors.length) this.deploymentError += ` Rollback of device presentation also failed: ${rollbackErrors.join("; ")}`;
-        }
-        if (created?.id && !attached && !reusedExisting) {
-          try {
-            await this.callWS({ type: "lovelace/dashboards/delete", dashboard_id: created.id });
-            if (status) status.textContent = `Could not apply the dashboard to ${target.label}; the unattached dashboard was removed. ${String(error)}`;
-          } catch (cleanupError) {
-            this.managedDashboards.push({ id: String(created.id), title: String(created.title || target.label), url_path: String(created.url_path || ""), target: target.key });
-            this.managedDashboardsLoaded = true;
-            this.render();
-            status = this.shadowRoot?.querySelector("#echo-create-status") || null;
-            if (status) status.textContent = `The dashboard could not be attached, and Home Assistant could not remove it. It is listed below so you can remove it. ${String(error)} (${String(cleanupError)})`;
-          }
-        } else if (created?.id && attached) {
-          this.managedDashboards = [
-            ...this.managedDashboards.filter((dashboard) => dashboard.target !== target.key),
-            ...priorManagedDashboards,
-            { id: String(created.id), title: String(created.title || target.label), url_path: String(created.url_path || ""), target: target.key }
-          ];
-          this.managedDashboardsLoaded = true;
-          this.render();
-          status = this.shadowRoot?.querySelector("#echo-create-status") || null;
-          if (status) status.textContent = `The dashboard was attached to ${target.label}, but its status could not be refreshed: ${String(error)}`;
-        } else if (status) status.textContent = `Could not create the dashboard: ${this.deploymentError}`;
-        const feedback = status?.textContent || `Could not apply the dashboard: ${this.deploymentError}`;
-        this.render();
-        status = this.shadowRoot?.querySelector("#echo-create-status") || null;
-        if (status) status.textContent = feedback;
-      } finally {
-        const currentButton = this.shadowRoot?.querySelector("#echo-create-dashboard");
-        if (currentButton === button) button.disabled = !canApplyDash;
-      }
+    bindManagedApply(root, {
+      canApplyDash,
+      targets: targets2,
+      selectedProfileId,
+      savedProfiles,
+      openBuilderDialog,
+      cameras,
+      lights,
+      temperatures
+    }, {
+      get hass() {
+        return owner._hass;
+      },
+      get shadowRoot() {
+        return owner.shadowRoot;
+      },
+      getCurrentConfig: () => this.getCurrentConfig(),
+      callWS: (message) => this.callWS(message),
+      persistBuilderConfig: (config) => this.persistBuilderConfig(config),
+      set config(value) {
+        owner.config = value;
+      },
+      get managedDashboards() {
+        return owner.managedDashboards;
+      },
+      set managedDashboards(items) {
+        owner.managedDashboards = items;
+      },
+      set managedDashboardsLoaded(value) {
+        owner.managedDashboardsLoaded = value;
+      },
+      get deploymentError() {
+        return owner.deploymentError;
+      },
+      set deploymentError(value) {
+        owner.deploymentError = value;
+      },
+      render: () => this.render()
     });
     bindConnectionFields(root, presentation.emit);
   }

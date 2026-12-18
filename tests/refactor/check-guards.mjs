@@ -11,8 +11,8 @@ const checks = [
   ["src/runtime/entity-tiles.ts", "const safeLabel = escapeAttribute(", "light labels", "const safeLabel = ("],
   [backend, "async_register_admin_service(hass,", "DashCast services"],
   [backend, '"stage": "failed"', "deployment records failure"],
-  ["src/editor.ts", "presentation: Object.fromEntries(", "deployment rollback captures"],
-  ["src/editor.ts", 'await restore("idle switch"', "deployment rollback attempts"],
+  ["src/editor/apply.ts", "presentation: Object.fromEntries(", "deployment rollback captures"],
+  ["src/editor/apply.ts", 'await restore("idle switch"', "deployment rollback attempts"],
 ];
 const root = mkdtempSync(join(tmpdir(), "echo-guards-"));
 try {
