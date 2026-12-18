@@ -2393,6 +2393,175 @@ function editorEntities(hass, config) {
   return { cameras, lights, temperatures, menuProfiles, isTemperatureSensor, staleCameraRefs };
 }
 
+// src/editor/fields.ts
+var MENU_ICON_CHOICES = [
+  ["", "No icon"],
+  ["mdi:view-dashboard", "Dashboard"],
+  ["mdi:home", "Home"],
+  ["mdi:cctv", "Cameras"],
+  ["mdi:camera", "Camera"],
+  ["mdi:lightbulb", "Lights"],
+  ["mdi:thermometer", "Temperature"],
+  ["mdi:sofa", "Living room"],
+  ["mdi:food-fork-drink", "Kitchen"],
+  ["mdi:bed", "Bedroom"],
+  ["mdi:garage", "Garage"],
+  ["mdi:door", "Door"],
+  ["mdi:floor-plan", "Rooms"],
+  ["mdi:shield-home", "Security"],
+  ["mdi:television", "Media"],
+  ["mdi:weather-sunny", "Weather"],
+  ["mdi:dots-grid", "More"]
+];
+function escapeHtml(value) {
+  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function tileCountLabel(count) {
+  return `${count} ${count === 1 ? "tile" : "tiles"}`;
+}
+function iconChoiceMarkup(value, label) {
+  return `<button type="button" data-menu-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">\xD7</span>`}<span>${escapeHtml(label)}</span></button>`;
+}
+function toggleIconChoiceMarkup(value, label) {
+  return `<button type="button" data-toggle-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">\xD7</span>`}<span>${escapeHtml(label)}</span></button>`;
+}
+var entityOptionLabel = (state) => {
+  const name = String(state?.attributes?.friendly_name || state?.entity_id || "");
+  const value = String(state?.state ?? "unknown");
+  const unit = String(state?.attributes?.unit_of_measurement || "").trim();
+  return `${name} \u2014 ${value}${unit ? ` ${unit}` : ""} \u2014 ${String(state?.entity_id || "")}`;
+};
+function getIconStateEntities(states) {
+  return Object.values(states || {}).filter((state) => String(state?.entity_id || "").includes(".")).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
+}
+var iconStateOptions = (listId, iconStateEntities) => `<datalist id="${escapeHtml(listId)}">${iconStateEntities.map((state) => `<option value="${escapeHtml(String(state.entity_id))}">${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</datalist>`;
+
+// src/editor/deployment-view.ts
+function deploymentReadiness(targets2, hass, config, profileId, menuProfiles) {
+  const backendDashcastAvailable = Boolean(hass?.services?.echo_dash_builder?.deploy_dashcast);
+  const selectedTarget = String(config.echo_target || "");
+  const selectedProfileId = String(profileId || config.active_profile_id || "");
+  const cardLibrary = Array.isArray(config.card_library) ? config.card_library : [];
+  const missingCards = cardLibrary.filter((card) => card.missing);
+  const missingCardRows = missingCards.map((card) => {
+    const menus = menuProfiles.filter((menu) => (menu.lovelace_card_ids || []).includes(card.id)).map((menu) => menu.label);
+    return `<div class="missing-card-row"><div><strong>${escapeHtml(card.name || "Unnamed card")}</strong><small>Used in: ${escapeHtml(menus.length ? menus.join(", ") : "No menu")}</small></div><button type="button" data-remove-missing-card="${escapeHtml(card.id)}">Remove missing card</button></div>`;
+  }).join("");
+  const missingCardSection = missingCards.length ? `<section class="card-library-errors" role="alert" style="margin-top:14px;padding:12px;border:1px solid #e7a7a7;border-radius:8px;background:#fff7f7"><h5 style="margin:0 0 6px;color:#a12626">Missing cards</h5><p class="hint">These card references no longer have a saved card in the library. Removing one deletes its references from the menus listed below.</p>${missingCardRows}</section>` : "";
+  const savedCardLibrary = `<div class="system-setup-card saved-card-library"><h4>Saved card library</h4><p class="hint">Cards are managed in the Custom Card Holder. Choose saved cards as tiles inside each menu\u2019s Dash contents section.</p><div class="row"><button id="open-card-holder" type="button">Open Custom Card Holder</button><button id="sync-card-holder" type="button" ${config.card_holder_url_path ? "" : "disabled"}>Sync saved cards</button></div><div id="card-holder-status" class="hint" aria-live="polite"></div>${missingCardSection}</div>`;
+  const dependencyIssues = [...selectedLovelaceCardIds(menuProfiles)].flatMap((id) => {
+    const card = cardLibrary.find((entry) => entry.id === id);
+    return card && !card.missing ? [] : [card ? `${card.name} (${card.card_type})` : id];
+  });
+  const readinessItems = [
+    { label: "Dash selected", ok: Boolean(selectedProfileId) },
+    { label: "Echo selected", ok: Boolean(selectedTarget) },
+    { label: "Echo attach actions available", ok: Boolean(targets2.find((target) => target.key === selectedTarget)?.canAttach && (!backendDashcastAvailable || targets2.find((target) => target.key === selectedTarget)?.hasServerService !== false)) },
+    { label: "Menus configured", ok: menuProfiles.length > 0 },
+    { label: "Card library ready", ok: dependencyIssues.length === 0 }
+  ];
+  const activeTarget = targets2.find((target) => target.key === selectedTarget);
+  const missingAttachActions = activeTarget ? [
+    ...activeTarget.hasServices === false && !activeTarget.canAttach ? [`esphome.${activeTarget.key}_dashboard_path`, `esphome.${activeTarget.key}_dashboard_show`] : [],
+    ...backendDashcastAvailable && activeTarget.hasServerService === false ? [`esphome.${activeTarget.key}_dashboard_server`] : []
+  ] : [];
+  const targetReady = Boolean(activeTarget?.canAttach && (!backendDashcastAvailable || activeTarget.hasServerService !== false));
+  const canApplyDash = targetReady && Boolean(selectedProfileId) && dependencyIssues.length === 0;
+  const selectedMode = "Streamed";
+  const selectedIdle = config.echo_dashboard_when_idle === void 0 ? Boolean(activeTarget && hass?.states[activeTarget.idle]?.state === "on") : Boolean(config.echo_dashboard_when_idle);
+  const selectedKioskMode = kioskModeSetting(config.kiosk_mode, config.echo_managed ? "enabled" : "inherit");
+  const presentationControlMarkup = (activeTarget?.presentationControls || []).map((control) => {
+    const state = hass?.states?.[control.entity];
+    const value = String(state?.state || "unknown");
+    const isBoolean = control.domain === "switch";
+    return `<div class="row"><label for="echo-control-${escapeHtml(control.key)}">${escapeHtml(control.label)}</label>${isBoolean ? `<input id="echo-control-${escapeHtml(control.key)}" type="checkbox" data-echo-control="${escapeHtml(control.entity)}" ${value === "on" ? "checked" : ""}>` : `<input id="echo-control-${escapeHtml(control.key)}" type="number" step="1" min="0" data-echo-control="${escapeHtml(control.entity)}" value="${escapeHtml(value === "unknown" || value === "unavailable" ? "" : value)}" placeholder="Unavailable">`}</div>`;
+  }).join("");
+  return {
+    targets: targets2,
+    selectedTarget,
+    selectedProfileId,
+    cardLibrary,
+    savedCardLibrary,
+    dependencyIssues,
+    readinessItems,
+    activeTarget,
+    canApplyDash,
+    selectedMode,
+    selectedKioskMode,
+    selectedIdle,
+    backendDashcastAvailable,
+    missingAttachActions,
+    presentationControlMarkup
+  };
+}
+function managedListMarkup(managedDashboards, managedDashboardsError, targets2) {
+  return managedDashboards.length ? `<ul>${managedDashboards.map((dashboard) => `<li class="camera"><span>${escapeHtml(dashboard.title)}${dashboard.target ? ` \u2014 ${escapeHtml(targets2.find((target) => target.key === dashboard.target)?.label || dashboard.target)}` : ""}</span><button type="button" data-delete-managed="${escapeHtml(dashboard.id)}">Remove</button></li>`).join("")}</ul>` : `<div class="hint">${managedDashboardsError ? `Could not load managed dashboards: ${escapeHtml(managedDashboardsError)}` : "Dashboards created here will appear in this list."}</div>`;
+}
+function findManagedPreview(managedDashboards, selectedTarget) {
+  return managedDashboards.find((dashboard) => dashboard.target === selectedTarget);
+}
+function deploymentMarkup(view, managedDashboardList, staleCameraRefs, deploymentError, standardDashboards, hass) {
+  const {
+    targets: targets2,
+    selectedTarget,
+    selectedProfileId,
+    dependencyIssues,
+    readinessItems,
+    activeTarget,
+    canApplyDash,
+    selectedKioskMode,
+    selectedIdle,
+    backendDashcastAvailable,
+    missingAttachActions,
+    presentationControlMarkup
+  } = view;
+  return `<div class="section" id="echo-deployment"><h3>Deployment</h3><div class="save-explainer">Save Dash stores this named Dash in the library. Apply Dash to Echo saves it, creates or replaces the selected Echo dashboard, and attaches it to that device.</div><div class="hint">Your setups are saved in this builder and previewed here. Applying one creates its Echo dashboard; the previous dashboard made here for that Echo is removed after the new one is attached. The builder stays available for editing and preview.</div>
+        <div class="deployment-layout"><div class="deployment-settings-panel"><h4>Device &amp; presentation</h4>
+        <div class="row"><label for="echo-target">Echo Show</label><select id="echo-target" size="${Math.min(Math.max(targets2.length + 1, 2), 5)}">${targets2.length ? `<option value="">Select a device</option>${targets2.map((target) => {
+    const ready = target.canAttach && (!backendDashcastAvailable || target.hasServerService !== false);
+    return `<option value="${target.key}" ${target.key === selectedTarget ? "selected" : ""}>${escapeHtml(target.label)}${ready ? "" : " \u2014 setup needed"}</option>`;
+  }).join("")}` : `<option value="">No TECHO5 devices discovered</option>`}</select></div>
+        <div class="row"><label>Presentation</label><div class="fixed-setting" role="status">Streamed <span class="hint">(required for EchoShowDashBuilder)</span></div></div>
+        <div class="row"><input id="echo-idle" type="checkbox" ${selectedIdle ? "checked" : ""}><label for="echo-idle">Dashboard when idle</label></div>${presentationControlMarkup}
+        <div class="row"><label for="kiosk-mode">Kiosk on this Echo</label><select id="kiosk-mode"><option value="enabled" ${selectedKioskMode === "enabled" ? "selected" : ""}>Enabled</option><option value="disabled" ${selectedKioskMode === "disabled" ? "selected" : ""}>Disabled</option><option value="inherit" ${selectedKioskMode === "inherit" ? "selected" : ""}>Inherit</option></select></div><div class="hint">This setting is used only when applying this Dash to an Echo. It never changes the builder dashboard.</div></div><div class="dashcast-settings"><h4>DashCast connection</h4><div class="hint">DashCast server settings are managed centrally in <strong>Settings \u2192 Devices &amp; services \u2192 Echo Dash Builder</strong>. The server address and encrypted key are never edited or displayed in this Dash.</div>${backendDashcastAvailable ? `<div class="dashcast-backend-status" role="status">Central server profile available. Choose <strong>Streamed</strong> and save this Dash to use it.</div>` : `<div class="dashcast-backend-status" role="status">Central management is not loaded yet. Install or reload the Echo Dash Builder integration in Home Assistant, then reload this builder.</div>`}</div><div class="deployment-publish-panel"><h4>Readiness &amp; publish</h4><ul class="deployment-readiness">${readinessItems.map((item) => `<li class="${item.ok ? "ready" : "needs-attention"}">${item.ok ? "\u2713" : "!"} ${escapeHtml(item.label)}</li>`).join("")}</ul>
+        <div class="row deployment-actions"><button id="save-profile" type="button" ${selectedProfileId ? "" : "disabled"}>Save Dash</button><button id="echo-create-dashboard" type="button" ${dependencyIssues.length ? 'aria-describedby="deployment-troubleshooting-title"' : ""} ${canApplyDash ? "" : "disabled"}>Apply Dash to Echo</button><div class="action-feedback hint" aria-live="polite"><span id="save-profile-status"></span><span id="echo-create-status"></span></div></div>
+        <div class="save-explainer">Save Dash updates the selected Dash in the library. Apply Dash to Echo saves that Dash, then creates or replaces the selected Echo dashboard.</div></div><div class="deployment-history-panel deployment-history-inline"><div><strong>Deployment history</strong><div class="hint">Applying a new setup replaces the previous builder dashboard for that same Echo.</div></div>${managedDashboardList}<div id="managed-delete-status" class="hint" aria-live="polite"></div></div></div>
+        ${dependencyIssues.length || staleCameraRefs.length || missingAttachActions.length || deploymentError ? `<section class="deployment-troubleshooting" aria-labelledby="deployment-troubleshooting-title"><h4 id="deployment-troubleshooting-title">Troubleshooting</h4>${deploymentError ? `<div class="troubleshooting-item" role="alert"><strong>Apply failed</strong><p>${escapeHtml(deploymentError)}</p></div>` : ""}${dependencyIssues.length ? `<div class="troubleshooting-item"><strong>Apply is blocked because this Dash uses missing cards</strong><ul>${dependencyIssues.map((issue) => `<li>${escapeHtml(issue)}</li>`).join("")}</ul><p>Restore the listed cards in the Custom Card Holder, or replace their references in Menus &amp; Content. Then sync the card library.</p></div>` : ""}${staleCameraRefs.length ? `<p>These saved camera references are no longer registered in Home Assistant. They are excluded from the Echo layout, but their saved menu and camera settings remain until you remove them.</p><ul>${staleCameraRefs.map((entity) => `<li><code>${escapeHtml(entity)}</code></li>`).join("")}</ul><button type="button" id="remove-stale-cameras">Remove unavailable cameras</button><span id="stale-camera-status" class="hint" aria-live="polite"></span>` : ""}${missingAttachActions.length ? `<div class="troubleshooting-item"><strong>This Echo is discovered but not ready to attach</strong><p>Home Assistant is missing these live controls for this device:</p><ul>${missingAttachActions.map((action) => `<li><code>${escapeHtml(action)}</code></li>`).join("")}</ul><p>Update or reload this Echo\u2019s ESPHome firmware/integration so the listed control is exposed, confirm the device is online, then reload this builder. Apply will enable when all required controls are available.</p></div>` : ""}</section>` : ""}
+        <details class="menu-toggles"><summary>Apply a standard Home Assistant dashboard</summary><div class="hint">This assigns an existing dashboard without changing it or adding a kiosk override.</div><div class="row"><label>Dashboard <select id="standard-dashboard">${standardDashboards.map((dashboard) => `<option value="${escapeHtml(dashboard.title)}">${escapeHtml(dashboard.title)}</option>`).join("")}</select></label><button id="echo-apply-standard" type="button" ${activeTarget ? "" : "disabled"}>Apply standard dashboard</button></div><div id="standard-dashboard-status" class="hint" aria-live="polite"></div></details>
+        <div class="hint">Current assignment: ${activeTarget ? `${String(hass?.states[activeTarget.dashboard]?.state || "unknown")} / ${String(hass?.states[activeTarget.dashboardToShow]?.state || "unknown")} / idle ${String(hass?.states[activeTarget.idle]?.state || "unknown")}` : "Select a device to read its current settings."}</div>
+      </div>`;
+}
+function decorateDeployment(root, { activeTarget, selectedProfileId, selectedMode }, savedProfiles, menuProfiles, managedPreview) {
+  const deploymentHeading = root.querySelector("#echo-deployment h3");
+  if (deploymentHeading) deploymentHeading.textContent = "Deployment";
+  root.querySelector(".deployment-publish-panel")?.insertAdjacentHTML("beforebegin", `<aside class="deployment-preview-panel deployment-context-panel"><div class="panel-heading"><div><span class="eyebrow">DEPLOYMENT CONTEXT</span><h4>${escapeHtml(activeTarget?.label || "No Echo selected")}</h4></div></div><dl class="deployment-context-list"><div><dt>Saved Dash</dt><dd>${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "None selected")}</dd></div><div><dt>Presentation</dt><dd>${escapeHtml(selectedMode)}</dd></div><div><dt>Applied dashboard</dt><dd>${managedPreview ? "Available" : "Not applied yet"}</dd></div></dl>${managedPreview ? `<button type="button" id="open-applied-preview" data-dashboard-path="/${escapeHtml(managedPreview.url_path)}/home">Open applied dashboard</button>` : `<p class="hint">Apply this Dash to create or replace the managed Echo dashboard.</p>`}</aside>`);
+  const deploymentLayout = root.querySelector(".deployment-layout");
+  if (deploymentLayout && !deploymentLayout.querySelector(".deployment-column")) {
+    const left = document.createElement("div");
+    left.className = "deployment-column deployment-column-left";
+    const right = document.createElement("div");
+    right.className = "deployment-column deployment-column-right";
+    [".deployment-context-panel", ".deployment-settings-panel", ".deployment-history-inline"].forEach((selector) => {
+      const panel = deploymentLayout.querySelector(selector);
+      if (panel) left.appendChild(panel);
+    });
+    [".dashcast-settings", ".deployment-publish-panel"].forEach((selector) => {
+      const panel = deploymentLayout.querySelector(selector);
+      if (panel) right.appendChild(panel);
+    });
+    deploymentLayout.replaceChildren(left, right);
+    const standardDetails = root.querySelector("#echo-apply-standard")?.closest("details");
+    const standardAssignment = standardDetails?.nextElementSibling instanceof HTMLElement && standardDetails.nextElementSibling.classList.contains("hint") ? standardDetails.nextElementSibling : null;
+    if (standardDetails && standardAssignment) {
+      const standardPanel = document.createElement("section");
+      standardPanel.className = "deployment-history-panel deployment-standard-panel";
+      standardPanel.append(standardDetails, standardAssignment);
+      left.insertBefore(standardPanel, left.querySelector(".deployment-settings-panel"));
+    }
+  }
+  root.querySelector(".deployment-readiness")?.insertAdjacentHTML("afterend", `<div class="publish-summary"><strong>Publish summary</strong><dl><div><dt>Saved Dash</dt><dd>${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "None selected")}</dd></div><div><dt>Target Echo</dt><dd>${escapeHtml(activeTarget?.label || "None selected")}</dd></div><div><dt>Menus</dt><dd>${menuProfiles.length}</dd></div><div><dt>Device dashboard</dt><dd>${managedPreview ? "Replace current builder dashboard" : "Create new dashboard"}</dd></div></dl></div>`);
+}
+
 // src/editor/card-holder.ts
 function newCardId() {
   return typeof crypto?.randomUUID === "function" ? `lovelace-${crypto.randomUUID()}` : `lovelace-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -2645,49 +2814,6 @@ function bindDialog(root, savedProfiles) {
   });
   return openBuilderDialog;
 }
-
-// src/editor/fields.ts
-var MENU_ICON_CHOICES = [
-  ["", "No icon"],
-  ["mdi:view-dashboard", "Dashboard"],
-  ["mdi:home", "Home"],
-  ["mdi:cctv", "Cameras"],
-  ["mdi:camera", "Camera"],
-  ["mdi:lightbulb", "Lights"],
-  ["mdi:thermometer", "Temperature"],
-  ["mdi:sofa", "Living room"],
-  ["mdi:food-fork-drink", "Kitchen"],
-  ["mdi:bed", "Bedroom"],
-  ["mdi:garage", "Garage"],
-  ["mdi:door", "Door"],
-  ["mdi:floor-plan", "Rooms"],
-  ["mdi:shield-home", "Security"],
-  ["mdi:television", "Media"],
-  ["mdi:weather-sunny", "Weather"],
-  ["mdi:dots-grid", "More"]
-];
-function escapeHtml(value) {
-  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-function tileCountLabel(count) {
-  return `${count} ${count === 1 ? "tile" : "tiles"}`;
-}
-function iconChoiceMarkup(value, label) {
-  return `<button type="button" data-menu-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">\xD7</span>`}<span>${escapeHtml(label)}</span></button>`;
-}
-function toggleIconChoiceMarkup(value, label) {
-  return `<button type="button" data-toggle-icon-choice="${escapeHtml(value)}" title="${escapeHtml(label)}">${value ? `<ha-icon icon="${escapeHtml(value)}"></ha-icon>` : `<span class="no-icon-mark">\xD7</span>`}<span>${escapeHtml(label)}</span></button>`;
-}
-var entityOptionLabel = (state) => {
-  const name = String(state?.attributes?.friendly_name || state?.entity_id || "");
-  const value = String(state?.state ?? "unknown");
-  const unit = String(state?.attributes?.unit_of_measurement || "").trim();
-  return `${name} \u2014 ${value}${unit ? ` ${unit}` : ""} \u2014 ${String(state?.entity_id || "")}`;
-};
-function getIconStateEntities(states) {
-  return Object.values(states || {}).filter((state) => String(state?.entity_id || "").includes(".")).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
-}
-var iconStateOptions = (listId, iconStateEntities) => `<datalist id="${escapeHtml(listId)}">${iconStateEntities.map((state) => `<option value="${escapeHtml(String(state.entity_id))}">${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</datalist>`;
 
 // src/editor/profiles.ts
 function libraryMarkup(savedProfiles, selectedProfileId) {
@@ -3802,45 +3928,20 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         <label>Image refresh <select data-camera-refresh="${escapeHtml(camera.entityId)}"><option value="0" ${refreshOverride === 0 ? "selected" : ""}>Use default (${cameraRefreshInterval < 1e3 ? `${cameraRefreshInterval} ms` : `${cameraRefreshInterval / 1e3}s`})</option>${[40, 100, 250, 500, 1e3, 2e3, 3e3, 5e3, 1e4, 15e3].map((value) => `<option value="${value}" ${refreshOverride === value ? "selected" : ""}>${value === 40 ? "40 ms (25 fps, maximum load)" : value === 100 ? "100 ms (10 fps)" : value === 250 ? "250 ms (4 fps)" : value === 500 ? "500 ms (2 fps)" : `${value / 1e3}s`}</option>`).join("")}</select></label><label>Image fit <select data-camera-fit="${escapeHtml(camera.entityId)}"><option value="adaptive" ${o.fit !== "contain" && o.fit !== "cover" ? "selected" : ""}>Adaptive (fill tile)</option><option value="contain" ${o.fit === "contain" ? "selected" : ""}>Contain (show whole feed)</option><option value="cover" ${o.fit === "cover" ? "selected" : ""}>Cover (fill and crop)</option></select></label>${detectionRows}</div>
         <div class="hint">These settings apply wherever this camera is used.</div>${cameraActionOptions(camera.entityId)}</details>`;
     };
-    const targets2 = this.targets();
-    const backendDashcastAvailable = Boolean(this._hass?.services?.echo_dash_builder?.deploy_dashcast);
-    const selectedTarget = String(this.config.echo_target || "");
-    const selectedProfileId = String(this.selectedProfileId || this.config.active_profile_id || "");
-    const cardLibrary = Array.isArray(this.config.card_library) ? this.config.card_library : [];
-    const missingCards = cardLibrary.filter((card) => card.missing);
-    const missingCardRows = missingCards.map((card) => {
-      const menus = menuProfiles.filter((menu) => (menu.lovelace_card_ids || []).includes(card.id)).map((menu) => menu.label);
-      return `<div class="missing-card-row"><div><strong>${escapeHtml(card.name || "Unnamed card")}</strong><small>Used in: ${escapeHtml(menus.length ? menus.join(", ") : "No menu")}</small></div><button type="button" data-remove-missing-card="${escapeHtml(card.id)}">Remove missing card</button></div>`;
-    }).join("");
-    const missingCardSection = missingCards.length ? `<section class="card-library-errors" role="alert" style="margin-top:14px;padding:12px;border:1px solid #e7a7a7;border-radius:8px;background:#fff7f7"><h5 style="margin:0 0 6px;color:#a12626">Missing cards</h5><p class="hint">These card references no longer have a saved card in the library. Removing one deletes its references from the menus listed below.</p>${missingCardRows}</section>` : "";
-    const savedCardLibrary = `<div class="system-setup-card saved-card-library"><h4>Saved card library</h4><p class="hint">Cards are managed in the Custom Card Holder. Choose saved cards as tiles inside each menu\u2019s Dash contents section.</p><div class="row"><button id="open-card-holder" type="button">Open Custom Card Holder</button><button id="sync-card-holder" type="button" ${this.config.card_holder_url_path ? "" : "disabled"}>Sync saved cards</button></div><div id="card-holder-status" class="hint" aria-live="polite"></div>${missingCardSection}</div>`;
-    const dependencyIssues = [...selectedLovelaceCardIds(menuProfiles)].flatMap((id) => {
-      const card = cardLibrary.find((entry) => entry.id === id);
-      return card && !card.missing ? [] : [card ? `${card.name} (${card.card_type})` : id];
-    });
-    const readinessItems = [
-      { label: "Dash selected", ok: Boolean(selectedProfileId) },
-      { label: "Echo selected", ok: Boolean(selectedTarget) },
-      { label: "Echo attach actions available", ok: Boolean(targets2.find((target) => target.key === selectedTarget)?.canAttach && (!backendDashcastAvailable || targets2.find((target) => target.key === selectedTarget)?.hasServerService !== false)) },
-      { label: "Menus configured", ok: menuProfiles.length > 0 },
-      { label: "Card library ready", ok: dependencyIssues.length === 0 }
-    ];
-    const activeTarget = targets2.find((target) => target.key === selectedTarget);
-    const missingAttachActions = activeTarget ? [
-      ...activeTarget.hasServices === false && !activeTarget.canAttach ? [`esphome.${activeTarget.key}_dashboard_path`, `esphome.${activeTarget.key}_dashboard_show`] : [],
-      ...backendDashcastAvailable && activeTarget.hasServerService === false ? [`esphome.${activeTarget.key}_dashboard_server`] : []
-    ] : [];
-    const targetReady = Boolean(activeTarget?.canAttach && (!backendDashcastAvailable || activeTarget.hasServerService !== false));
-    const canApplyDash = targetReady && Boolean(selectedProfileId) && dependencyIssues.length === 0;
-    const selectedMode = "Streamed";
-    const selectedIdle = this.config.echo_dashboard_when_idle === void 0 ? Boolean(activeTarget && this._hass?.states[activeTarget.idle]?.state === "on") : Boolean(this.config.echo_dashboard_when_idle);
-    const selectedKioskMode = kioskModeSetting(this.config.kiosk_mode, this.config.echo_managed ? "enabled" : "inherit");
-    const presentationControlMarkup = (activeTarget?.presentationControls || []).map((control) => {
-      const state = this._hass?.states?.[control.entity];
-      const value = String(state?.state || "unknown");
-      const isBoolean = control.domain === "switch";
-      return `<div class="row"><label for="echo-control-${escapeHtml(control.key)}">${escapeHtml(control.label)}</label>${isBoolean ? `<input id="echo-control-${escapeHtml(control.key)}" type="checkbox" data-echo-control="${escapeHtml(control.entity)}" ${value === "on" ? "checked" : ""}>` : `<input id="echo-control-${escapeHtml(control.key)}" type="number" step="1" min="0" data-echo-control="${escapeHtml(control.entity)}" value="${escapeHtml(value === "unknown" || value === "unavailable" ? "" : value)}" placeholder="Unavailable">`}</div>`;
-    }).join("");
+    const deployment = deploymentReadiness(this.targets(), this._hass, this.config, this.selectedProfileId, menuProfiles);
+    const {
+      targets: targets2,
+      selectedTarget,
+      selectedProfileId,
+      cardLibrary,
+      savedCardLibrary,
+      dependencyIssues,
+      readinessItems,
+      activeTarget,
+      canApplyDash,
+      selectedMode,
+      selectedKioskMode
+    } = deployment;
     const builderPath = window.location.pathname.split("/").filter(Boolean)[0] || "";
     const wantedBuilderPath = "echo-show-dash-builder";
     const toggleEditors = menuToggles.map((toggle) => {
@@ -3998,7 +4099,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       ${unifiedCanvas}${cameraVisualLayout}${nativeVisualLayout}${visualLayout}
     </details>`;
     }).join("");
-    const managedDashboardList = this.managedDashboards.length ? `<ul>${this.managedDashboards.map((dashboard) => `<li class="camera"><span>${escapeHtml(dashboard.title)}${dashboard.target ? ` \u2014 ${escapeHtml(targets2.find((target) => target.key === dashboard.target)?.label || dashboard.target)}` : ""}</span><button type="button" data-delete-managed="${escapeHtml(dashboard.id)}">Remove</button></li>`).join("")}</ul>` : `<div class="hint">${this.managedDashboardsError ? `Could not load managed dashboards: ${escapeHtml(this.managedDashboardsError)}` : "Dashboards created here will appear in this list."}</div>`;
+    const managedDashboardList = managedListMarkup(this.managedDashboards, this.managedDashboardsError, targets2);
     let rememberedMenuId = "";
     if (selectedProfileId) {
       try {
@@ -4081,7 +4182,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         }
       });
     };
-    const managedPreview = this.managedDashboards.find((dashboard) => dashboard.target === selectedTarget);
+    const managedPreview = findManagedPreview(this.managedDashboards, selectedTarget);
     root.innerHTML = `<style>${foundationCss}${workspaceCss}${precedenceCss}
       </style>
       <nav class="section-nav${_EchoShowEditor.sectionNavCollapsed ? " collapsed" : ""}" aria-label="Builder workspace"><button type="button" class="section-nav-toggle" data-toggle-section-nav aria-expanded="${!_EchoShowEditor.sectionNavCollapsed}" aria-label="${_EchoShowEditor.sectionNavCollapsed ? "Expand" : "Collapse"} workspace navigation"><ha-icon icon="${_EchoShowEditor.sectionNavCollapsed ? "mdi:menu" : "mdi:menu-open"}"></ha-icon></button><div class="dash-apply-context" aria-label="Dash being applied"><small>Dash being applied</small><strong>${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "No Dash selected")}</strong><span>${escapeHtml(activeTarget?.label || "No Echo selected")}</span></div><button type="button" data-section-target="overview"><span class="section-nav-icon">\u2302</span><span class="section-nav-label">Overview</span></button><button type="button" data-section-target="menus"><span class="section-nav-icon">\u25A6</span><span class="section-nav-label">Menus &amp; Content</span></button><button type="button" data-section-target="controls"><span class="section-nav-icon">\u2699</span><span class="section-nav-label">Menu Bar</span></button><button type="button" data-section-target="system-setup" aria-label="System Setup" title="System Setup"><span class="section-nav-icon">\u2692</span><span class="section-nav-label">System Setup</span></button><button type="button" data-section-target="deployment"><span class="section-nav-icon">\u25A3</span><span class="section-nav-label">Deployment</span></button></nav><div class="sidebar-menu-panel" hidden>${menuWorkspaceList}</div>
@@ -4092,21 +4193,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       <div class="section" id="dashboard-content"><h3>Menus &amp; Content (${menuProfiles.length})</h3><div class="hint">Choose a menu from the list, then edit its content in the panel beside it.</div><div class="menus-workspace">${menuWorkspaceList}<div class="menu-workspace-editor">${menuEditors}</div></div></div>
       <div class="section" id="system-setup"><h3>System Setup</h3>${savedCardLibrary}<div class="system-setup-card"><h4>Camera and detection defaults</h4><div class="row"><label>Default camera image refresh <select id="camera-refresh-default">${[100, 250, 500, 1e3, 2e3, 3e3, 5e3, 1e4, 15e3].map((value) => `<option value="${value}" ${cameraRefreshInterval === value ? "selected" : ""}>${value === 100 ? "Every 100 ms (10 fps, maximum load)" : value === 250 ? "Every 250 ms (4 fps, high load)" : value === 500 ? "Every 500 ms (2 fps)" : `Every ${value / 1e3} seconds`}</option>`).join("")}</select></label></div><div class="hint">Per-camera overrides remain inside each camera.</div><div class="detection-settings"><h4>Detection styles (${detectionTypes.length})</h4><div class="hint">Types are discovered from matching entity names.</div>${detectionEditors}<button id="add-detection-type" type="button">Add detection type</button></div></div></div>
       <div class="section" id="menu-controls"><h3>Menu Bar</h3><div class="hint">Arrange the menu buttons, live stats, and toggles shown across this Dash.</div><div class="menu-toggles menu-bar-stats"><h4>Menu-bar stats (${menuStatuses.length})</h4><div class="hint">Add a clock, choose from temperature sensors, or choose another sensor. Temperature sensors are left out of the general sensor list.</div>${statusEditors}<div class="row"><button id="add-menu-time" type="button">Add time</button><button id="add-menu-temperature" type="button">Add temperature</button><button id="add-menu-sensor" type="button">Add sensor value</button></div></div><div class="menu-toggles"><h4>Menu-bar toggles (${menuToggles.length})</h4><div class="hint">Add stateful controls such as Meeting mode. Their colour and text follow the chosen helper or switch, and you can run separate actions when turning on and off.</div>${toggleEditors}<button id="add-menu-toggle" type="button">Add toggle</button></div><div class="menu-toggles action-library"><h4>Actions Library (${actionLibrary.length})</h4><div class="hint">Create reusable TECHO5 camera buttons once, then assign and order them per camera in Camera settings.</div>${actionLibrary.map((action) => `<div class="action-library-item" data-action-library-item="${escapeHtml(action.id)}"><div class="row"><label>Label <input type="text" data-action-label value="${escapeHtml(action.label)}"></label><label>Service <input type="text" data-action-service value="${escapeHtml(action.service)}" placeholder="light.toggle"></label><label>Target entity <input type="text" data-action-target value="${escapeHtml(action.target_entity || "")}" placeholder="light.porch"></label><label>Icon <input type="text" data-action-icon value="${escapeHtml(action.icon || "")}" placeholder="mdi:lightbulb"></label></div><button type="button" data-action-remove="${escapeHtml(action.id)}">Remove</button></div>`).join("")}<button id="add-camera-action" type="button">Add reusable action</button></div>${menuBarPreviewMarkup}</div>
-      <div class="section" id="echo-deployment"><h3>Deployment</h3><div class="save-explainer">Save Dash stores this named Dash in the library. Apply Dash to Echo saves it, creates or replaces the selected Echo dashboard, and attaches it to that device.</div><div class="hint">Your setups are saved in this builder and previewed here. Applying one creates its Echo dashboard; the previous dashboard made here for that Echo is removed after the new one is attached. The builder stays available for editing and preview.</div>
-        <div class="deployment-layout"><div class="deployment-settings-panel"><h4>Device &amp; presentation</h4>
-        <div class="row"><label for="echo-target">Echo Show</label><select id="echo-target" size="${Math.min(Math.max(targets2.length + 1, 2), 5)}">${targets2.length ? `<option value="">Select a device</option>${targets2.map((target) => {
-      const ready = target.canAttach && (!backendDashcastAvailable || target.hasServerService !== false);
-      return `<option value="${target.key}" ${target.key === selectedTarget ? "selected" : ""}>${escapeHtml(target.label)}${ready ? "" : " \u2014 setup needed"}</option>`;
-    }).join("")}` : `<option value="">No TECHO5 devices discovered</option>`}</select></div>
-        <div class="row"><label>Presentation</label><div class="fixed-setting" role="status">Streamed <span class="hint">(required for EchoShowDashBuilder)</span></div></div>
-        <div class="row"><input id="echo-idle" type="checkbox" ${selectedIdle ? "checked" : ""}><label for="echo-idle">Dashboard when idle</label></div>${presentationControlMarkup}
-        <div class="row"><label for="kiosk-mode">Kiosk on this Echo</label><select id="kiosk-mode"><option value="enabled" ${selectedKioskMode === "enabled" ? "selected" : ""}>Enabled</option><option value="disabled" ${selectedKioskMode === "disabled" ? "selected" : ""}>Disabled</option><option value="inherit" ${selectedKioskMode === "inherit" ? "selected" : ""}>Inherit</option></select></div><div class="hint">This setting is used only when applying this Dash to an Echo. It never changes the builder dashboard.</div></div><div class="dashcast-settings"><h4>DashCast connection</h4><div class="hint">DashCast server settings are managed centrally in <strong>Settings \u2192 Devices &amp; services \u2192 Echo Dash Builder</strong>. The server address and encrypted key are never edited or displayed in this Dash.</div>${backendDashcastAvailable ? `<div class="dashcast-backend-status" role="status">Central server profile available. Choose <strong>Streamed</strong> and save this Dash to use it.</div>` : `<div class="dashcast-backend-status" role="status">Central management is not loaded yet. Install or reload the Echo Dash Builder integration in Home Assistant, then reload this builder.</div>`}</div><div class="deployment-publish-panel"><h4>Readiness &amp; publish</h4><ul class="deployment-readiness">${readinessItems.map((item) => `<li class="${item.ok ? "ready" : "needs-attention"}">${item.ok ? "\u2713" : "!"} ${escapeHtml(item.label)}</li>`).join("")}</ul>
-        <div class="row deployment-actions"><button id="save-profile" type="button" ${selectedProfileId ? "" : "disabled"}>Save Dash</button><button id="echo-create-dashboard" type="button" ${dependencyIssues.length ? 'aria-describedby="deployment-troubleshooting-title"' : ""} ${canApplyDash ? "" : "disabled"}>Apply Dash to Echo</button><div class="action-feedback hint" aria-live="polite"><span id="save-profile-status"></span><span id="echo-create-status"></span></div></div>
-        <div class="save-explainer">Save Dash updates the selected Dash in the library. Apply Dash to Echo saves that Dash, then creates or replaces the selected Echo dashboard.</div></div><div class="deployment-history-panel deployment-history-inline"><div><strong>Deployment history</strong><div class="hint">Applying a new setup replaces the previous builder dashboard for that same Echo.</div></div>${managedDashboardList}<div id="managed-delete-status" class="hint" aria-live="polite"></div></div></div>
-        ${dependencyIssues.length || staleCameraRefs.length || missingAttachActions.length || this.deploymentError ? `<section class="deployment-troubleshooting" aria-labelledby="deployment-troubleshooting-title"><h4 id="deployment-troubleshooting-title">Troubleshooting</h4>${this.deploymentError ? `<div class="troubleshooting-item" role="alert"><strong>Apply failed</strong><p>${escapeHtml(this.deploymentError)}</p></div>` : ""}${dependencyIssues.length ? `<div class="troubleshooting-item"><strong>Apply is blocked because this Dash uses missing cards</strong><ul>${dependencyIssues.map((issue) => `<li>${escapeHtml(issue)}</li>`).join("")}</ul><p>Restore the listed cards in the Custom Card Holder, or replace their references in Menus &amp; Content. Then sync the card library.</p></div>` : ""}${staleCameraRefs.length ? `<p>These saved camera references are no longer registered in Home Assistant. They are excluded from the Echo layout, but their saved menu and camera settings remain until you remove them.</p><ul>${staleCameraRefs.map((entity) => `<li><code>${escapeHtml(entity)}</code></li>`).join("")}</ul><button type="button" id="remove-stale-cameras">Remove unavailable cameras</button><span id="stale-camera-status" class="hint" aria-live="polite"></span>` : ""}${missingAttachActions.length ? `<div class="troubleshooting-item"><strong>This Echo is discovered but not ready to attach</strong><p>Home Assistant is missing these live controls for this device:</p><ul>${missingAttachActions.map((action) => `<li><code>${escapeHtml(action)}</code></li>`).join("")}</ul><p>Update or reload this Echo\u2019s ESPHome firmware/integration so the listed control is exposed, confirm the device is online, then reload this builder. Apply will enable when all required controls are available.</p></div>` : ""}</section>` : ""}
-        <details class="menu-toggles"><summary>Apply a standard Home Assistant dashboard</summary><div class="hint">This assigns an existing dashboard without changing it or adding a kiosk override.</div><div class="row"><label>Dashboard <select id="standard-dashboard">${this.standardDashboards.map((dashboard) => `<option value="${escapeHtml(dashboard.title)}">${escapeHtml(dashboard.title)}</option>`).join("")}</select></label><button id="echo-apply-standard" type="button" ${activeTarget ? "" : "disabled"}>Apply standard dashboard</button></div><div id="standard-dashboard-status" class="hint" aria-live="polite"></div></details>
-        <div class="hint">Current assignment: ${activeTarget ? `${String(this._hass?.states[activeTarget.dashboard]?.state || "unknown")} / ${String(this._hass?.states[activeTarget.dashboardToShow]?.state || "unknown")} / idle ${String(this._hass?.states[activeTarget.idle]?.state || "unknown")}` : "Select a device to read its current settings."}</div>
-      </div>
+      ${deploymentMarkup(deployment, managedDashboardList, staleCameraRefs, this.deploymentError, this.standardDashboards, this._hass)}
       `;
     const menuBarCanvas = root.querySelector("#menu-bar-layout-canvas");
     if (menuBarCanvas?.setConfig) {
@@ -4783,34 +4870,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         this.emit({ menu_bar_active_color: event.target.value }, true);
       });
     }
-    const deploymentHeading = root.querySelector("#echo-deployment h3");
-    if (deploymentHeading) deploymentHeading.textContent = "Deployment";
-    root.querySelector(".deployment-publish-panel")?.insertAdjacentHTML("beforebegin", `<aside class="deployment-preview-panel deployment-context-panel"><div class="panel-heading"><div><span class="eyebrow">DEPLOYMENT CONTEXT</span><h4>${escapeHtml(activeTarget?.label || "No Echo selected")}</h4></div></div><dl class="deployment-context-list"><div><dt>Saved Dash</dt><dd>${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "None selected")}</dd></div><div><dt>Presentation</dt><dd>${escapeHtml(selectedMode)}</dd></div><div><dt>Applied dashboard</dt><dd>${managedPreview ? "Available" : "Not applied yet"}</dd></div></dl>${managedPreview ? `<button type="button" id="open-applied-preview" data-dashboard-path="/${escapeHtml(managedPreview.url_path)}/home">Open applied dashboard</button>` : `<p class="hint">Apply this Dash to create or replace the managed Echo dashboard.</p>`}</aside>`);
-    const deploymentLayout = root.querySelector(".deployment-layout");
-    if (deploymentLayout && !deploymentLayout.querySelector(".deployment-column")) {
-      const left = document.createElement("div");
-      left.className = "deployment-column deployment-column-left";
-      const right = document.createElement("div");
-      right.className = "deployment-column deployment-column-right";
-      [".deployment-context-panel", ".deployment-settings-panel", ".deployment-history-inline"].forEach((selector) => {
-        const panel = deploymentLayout.querySelector(selector);
-        if (panel) left.appendChild(panel);
-      });
-      [".dashcast-settings", ".deployment-publish-panel"].forEach((selector) => {
-        const panel = deploymentLayout.querySelector(selector);
-        if (panel) right.appendChild(panel);
-      });
-      deploymentLayout.replaceChildren(left, right);
-      const standardDetails = root.querySelector("#echo-apply-standard")?.closest("details");
-      const standardAssignment = standardDetails?.nextElementSibling instanceof HTMLElement && standardDetails.nextElementSibling.classList.contains("hint") ? standardDetails.nextElementSibling : null;
-      if (standardDetails && standardAssignment) {
-        const standardPanel = document.createElement("section");
-        standardPanel.className = "deployment-history-panel deployment-standard-panel";
-        standardPanel.append(standardDetails, standardAssignment);
-        left.insertBefore(standardPanel, left.querySelector(".deployment-settings-panel"));
-      }
-    }
-    root.querySelector(".deployment-readiness")?.insertAdjacentHTML("afterend", `<div class="publish-summary"><strong>Publish summary</strong><dl><div><dt>Saved Dash</dt><dd>${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "None selected")}</dd></div><div><dt>Target Echo</dt><dd>${escapeHtml(activeTarget?.label || "None selected")}</dd></div><div><dt>Menus</dt><dd>${menuProfiles.length}</dd></div><div><dt>Device dashboard</dt><dd>${managedPreview ? "Replace current builder dashboard" : "Create new dashboard"}</dd></div></dl></div>`);
+    decorateDeployment(root, deployment, savedProfiles, menuProfiles, managedPreview);
     const overview = root.querySelector("#quick-start");
     overview?.querySelector(".overview-hero")?.remove();
     if (overview && !overview.querySelector(".overview-cards")) {
