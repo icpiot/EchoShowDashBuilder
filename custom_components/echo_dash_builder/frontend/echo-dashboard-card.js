@@ -2040,6 +2040,95 @@ if (!customElements.get("echo-menu-canvas")) customElements.define("echo-menu-ca
 if (!customElements.get("echo-menu-message")) customElements.define("echo-menu-message", EchoMenuMessage);
 if (!customElements.get("echo-menu-content")) customElements.define("echo-menu-content", EchoMenuContent);
 
+// src/editor/presentation.ts
+async function applyEchoPresentationControls(root, target, editor) {
+  for (const control of target?.presentationControls || []) {
+    const input = root.querySelector(`[data-echo-control="${CSS.escape(control.entity)}"]`);
+    if (!input || !editor.hass?.callService) continue;
+    if (control.domain === "switch") await editor.hass.callService("switch", input.checked ? "turn_on" : "turn_off", { entity_id: control.entity });
+    else if (control.domain === "number" || control.domain === "input_number") {
+      const value = Number(input.value);
+      if (Number.isFinite(value)) await editor.hass.callService(control.domain, "set_value", { entity_id: control.entity, value });
+    } else if (control.domain === "select" && input.value) {
+      await editor.hass.callService("select", "select_option", { entity_id: control.entity, option: input.value });
+    }
+  }
+}
+function bindTargetAndStandard(root, targets2, editor) {
+  const { emit } = editor;
+  root.querySelector("#echo-target")?.addEventListener("change", (event) => {
+    const key = event.target.value;
+    const target = targets2.find((item) => item.key === key);
+    editor.clearDeploymentError();
+    emit({
+      echo_target: key,
+      echo_mode: "Streamed",
+      echo_dashboard_when_idle: Boolean(target && editor.hass?.states[target.idle]?.state === "on")
+    });
+  });
+  root.querySelector("#echo-apply-standard")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const status = root.querySelector("#standard-dashboard-status");
+    const target = targets2.find((item) => item.key === (root.querySelector("#echo-target")?.value || ""));
+    const title = root.querySelector("#standard-dashboard")?.value || "";
+    if (!target || !title) {
+      if (status) status.textContent = "Select an Echo Show and a dashboard first.";
+      return;
+    }
+    button.disabled = true;
+    if (status) status.textContent = "Assigning the standard dashboard\u2026";
+    try {
+      const dashboard = editor.standardDashboards.find((item) => item.title === title);
+      if (!dashboard?.url_path) throw new Error(`The selected dashboard \u201C${title}\u201D no longer exists.`);
+      const mode = "Streamed";
+      const idle = root.querySelector("#echo-idle")?.checked || false;
+      await editor.hass?.callService?.("select", "select_option", { entity_id: target.dashboard, option: mode });
+      await editor.hass?.callService?.("switch", idle ? "turn_on" : "turn_off", { entity_id: target.idle });
+      await applyEchoPresentationControls(root, target, editor);
+      if (target.attachMode === "service") {
+        const backendDeploy = Boolean(editor.hass?.services?.echo_dash_builder?.deploy_dashcast);
+        if (backendDeploy) {
+          await editor.hass?.callService?.("echo_dash_builder", "deploy_dashcast", { device: target.actionPrefix, dashboard_path: `/${dashboard.url_path}`, mode, dashboard_entity: target.dashboard });
+        } else {
+          await editor.hass?.callService?.("esphome", `${target.actionPrefix}_dashboard_path`, { path: `/${dashboard.url_path}` });
+          await editor.hass?.callService?.("esphome", `${target.actionPrefix}_dashboard_show`, {});
+        }
+      } else {
+        const options = editor.hass?.states?.[target.dashboardToShow]?.attributes?.options || [];
+        if (!options.includes(title)) throw new Error(`Home Assistant has not listed \u201C${title}\u201D in this Echo\u2019s Dashboard to show options yet.`);
+        await editor.hass?.callService?.("select", "select_option", { entity_id: target.dashboardToShow, option: title });
+      }
+      if (status) status.textContent = `Applied standard dashboard \u201C${title}\u201D to ${target.label}.`;
+    } catch (error) {
+      if (status) status.textContent = `Could not apply the standard dashboard: ${String(error)}`;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+function bindConnectionFields(root, emit) {
+  root.querySelector("#dashcast-enabled")?.addEventListener("change", (event) => emit({ dashcast_enabled: event.target.checked }, false));
+  root.querySelector("#dashcast-url")?.addEventListener("change", (event) => {
+    const address = event.target.value.trim().replace(/^https?:\/\//i, "");
+    emit({ dashcast_server_address: address, dashcast_url: address }, false);
+  });
+  root.querySelector("#dashcast-test")?.addEventListener("click", async () => {
+    const status = root.querySelector("#dashcast-status");
+    const url = root.querySelector("#dashcast-url")?.value.trim() || "";
+    if (!/^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):(?:[1-9][0-9]{0,4})$/.test(url)) {
+      if (status) status.textContent = "Enter the DashCast address as host:port, for example dashcast.example:9555.";
+      return;
+    }
+    if (status) status.textContent = "Testing connection\u2026";
+    try {
+      if (status) status.textContent = "Address format accepted. TECHO5 will verify the encrypted connection when the Echo connects.";
+    } catch (error) {
+      if (status) status.textContent = `Address validation failed: ${String(error).replace(/^Error:\s*/, "")}`;
+    }
+  });
+  root.querySelector("#echo-idle")?.addEventListener("change", (event) => emit({ echo_dashboard_when_idle: event.target.checked }));
+}
+
 // src/editor/builder-storage.ts
 async function ensureBuilderTitle(callWS, location) {
   const urlPath = location.pathname.split("/").filter(Boolean)[0];
@@ -6024,68 +6113,19 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       const entity = input.dataset.order || "";
       this.emit({ camera_order: moveCameraToPosition(cameraOrder, entity, Number(input.value) - 1) });
     }));
-    root.querySelector("#echo-target")?.addEventListener("change", (event) => {
-      const key = event.target.value;
-      const target = targets2.find((item) => item.key === key);
-      this.deploymentError = "";
-      this.emit({
-        echo_target: key,
-        echo_mode: "Streamed",
-        echo_dashboard_when_idle: Boolean(target && this._hass?.states[target.idle]?.state === "on")
-      });
-    });
-    const applyEchoPresentationControls = async (target) => {
-      for (const control of target?.presentationControls || []) {
-        const input = root.querySelector(`[data-echo-control="${CSS.escape(control.entity)}"]`);
-        if (!input || !this._hass?.callService) continue;
-        if (control.domain === "switch") await this._hass.callService("switch", input.checked ? "turn_on" : "turn_off", { entity_id: control.entity });
-        else if (control.domain === "number" || control.domain === "input_number") {
-          const value = Number(input.value);
-          if (Number.isFinite(value)) await this._hass.callService(control.domain, "set_value", { entity_id: control.entity, value });
-        } else if (control.domain === "select" && input.value) {
-          await this._hass.callService("select", "select_option", { entity_id: control.entity, option: input.value });
-        }
-      }
+    const presentation = {
+      get hass() {
+        return owner._hass;
+      },
+      get standardDashboards() {
+        return owner.standardDashboards;
+      },
+      clearDeploymentError: () => {
+        this.deploymentError = "";
+      },
+      emit: (patch, rerender) => this.emit(patch, rerender)
     };
-    root.querySelector("#echo-apply-standard")?.addEventListener("click", async (event) => {
-      const button = event.currentTarget;
-      const status = root.querySelector("#standard-dashboard-status");
-      const target = targets2.find((item) => item.key === (root.querySelector("#echo-target")?.value || ""));
-      const title = root.querySelector("#standard-dashboard")?.value || "";
-      if (!target || !title) {
-        if (status) status.textContent = "Select an Echo Show and a dashboard first.";
-        return;
-      }
-      button.disabled = true;
-      if (status) status.textContent = "Assigning the standard dashboard\u2026";
-      try {
-        const dashboard = this.standardDashboards.find((item) => item.title === title);
-        if (!dashboard?.url_path) throw new Error(`The selected dashboard \u201C${title}\u201D no longer exists.`);
-        const mode = "Streamed";
-        const idle = root.querySelector("#echo-idle")?.checked || false;
-        await this._hass?.callService?.("select", "select_option", { entity_id: target.dashboard, option: mode });
-        await this._hass?.callService?.("switch", idle ? "turn_on" : "turn_off", { entity_id: target.idle });
-        await applyEchoPresentationControls(target);
-        if (target.attachMode === "service") {
-          const backendDeploy = Boolean(this._hass?.services?.echo_dash_builder?.deploy_dashcast);
-          if (backendDeploy) {
-            await this._hass?.callService?.("echo_dash_builder", "deploy_dashcast", { device: target.actionPrefix, dashboard_path: `/${dashboard.url_path}`, mode, dashboard_entity: target.dashboard });
-          } else {
-            await this._hass?.callService?.("esphome", `${target.actionPrefix}_dashboard_path`, { path: `/${dashboard.url_path}` });
-            await this._hass?.callService?.("esphome", `${target.actionPrefix}_dashboard_show`, {});
-          }
-        } else {
-          const options = this._hass?.states?.[target.dashboardToShow]?.attributes?.options || [];
-          if (!options.includes(title)) throw new Error(`Home Assistant has not listed \u201C${title}\u201D in this Echo\u2019s Dashboard to show options yet.`);
-          await this._hass?.callService?.("select", "select_option", { entity_id: target.dashboardToShow, option: title });
-        }
-        if (status) status.textContent = `Applied standard dashboard \u201C${title}\u201D to ${target.label}.`;
-      } catch (error) {
-        if (status) status.textContent = `Could not apply the standard dashboard: ${String(error)}`;
-      } finally {
-        button.disabled = false;
-      }
-    });
+    bindTargetAndStandard(root, targets2, presentation);
     root.querySelector("#echo-create-dashboard")?.addEventListener("click", async (event) => {
       if (!canApplyDash) return;
       const button = event.currentTarget;
@@ -6203,7 +6243,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         if (!this._hass?.callService) throw new Error("Home Assistant device controls are unavailable.");
         await this._hass.callService("select", "select_option", { entity_id: target.dashboard, option: mode });
         await this._hass.callService("switch", idle ? "turn_on" : "turn_off", { entity_id: target.idle });
-        await applyEchoPresentationControls(target);
+        await applyEchoPresentationControls(root, target, presentation);
         const backendDeploy = Boolean(this._hass.services?.echo_dash_builder?.deploy_dashcast);
         if (backendDeploy) {
           await this._hass.callService("echo_dash_builder", "deploy_dashcast", { device: target.actionPrefix, dashboard_path: `/${urlPath}`, mode, dashboard_entity: target.dashboard });
@@ -6306,26 +6346,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         if (currentButton === button) button.disabled = !canApplyDash;
       }
     });
-    root.querySelector("#dashcast-enabled")?.addEventListener("change", (event) => this.emit({ dashcast_enabled: event.target.checked }, false));
-    root.querySelector("#dashcast-url")?.addEventListener("change", (event) => {
-      const address = event.target.value.trim().replace(/^https?:\/\//i, "");
-      this.emit({ dashcast_server_address: address, dashcast_url: address }, false);
-    });
-    root.querySelector("#dashcast-test")?.addEventListener("click", async () => {
-      const status = root.querySelector("#dashcast-status");
-      const url = root.querySelector("#dashcast-url")?.value.trim() || "";
-      if (!/^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):(?:[1-9][0-9]{0,4})$/.test(url)) {
-        if (status) status.textContent = "Enter the DashCast address as host:port, for example dashcast.example:9555.";
-        return;
-      }
-      if (status) status.textContent = "Testing connection\u2026";
-      try {
-        if (status) status.textContent = "Address format accepted. TECHO5 will verify the encrypted connection when the Echo connects.";
-      } catch (error) {
-        if (status) status.textContent = `Address validation failed: ${String(error).replace(/^Error:\s*/, "")}`;
-      }
-    });
-    root.querySelector("#echo-idle")?.addEventListener("change", (event) => this.emit({ echo_dashboard_when_idle: event.target.checked }));
+    bindConnectionFields(root, presentation.emit);
   }
 };
 _EchoShowEditor.lastWorkspacePage = "overview";
