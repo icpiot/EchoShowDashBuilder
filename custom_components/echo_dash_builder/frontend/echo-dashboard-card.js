@@ -2440,6 +2440,346 @@ function bindPreviewDialogs(root, runtimeHost, state) {
   }
 }
 
+// src/editor/preview-frame.ts
+var PREVIEW_WIDTH = 1280;
+var PREVIEW_CONTENT_HEIGHT = 728;
+var PREVIEW_PRESETS = {
+  all: { label: "All Devices", width: 1280, contentHeight: 728, screenClass: "preview-all-devices" },
+  show8: { label: "Show 8", width: 1280, contentHeight: 728, screenClass: "preview-show8" },
+  show5: { label: "Show 5", width: 960, contentHeight: 408, screenClass: "preview-show5" }
+};
+function previewFrame({
+  isSaving,
+  getConfig,
+  getHass,
+  getPreset,
+  orderedMenuCameras,
+  cameras,
+  cardLibrary,
+  menuProfiles,
+  selectedProfileId,
+  header
+}) {
+  const { menuStatuses, menuToggles } = header;
+  const requiredRowsForMenu = (menu) => {
+    if (!menu || menu.action === "navigate") return 0;
+    const ids = orderedMenuCameras(menu).filter((id) => cameras.some((camera) => camera.entityId === id));
+    if (!ids.length) return 0;
+    const positions = getConfig().camera_positions || {};
+    const positioned = ids.filter((id) => positions[id] && Number(positions[id].row) > 0);
+    const positionedRows = positioned.length ? Math.max(...positioned.map((id) => Math.max(1, Number(positions[id].row) || 1) + tileRowSpan(getConfig().camera_heights?.[id]) - 1)) : 0;
+    const layout = cameraWallLayout(ids.map((id) => ({ span: Number(getConfig().camera_spans?.[id]) || 1, height: Number(getConfig().camera_heights?.[id]) || 1 })), PREVIEW_WIDTH, PREVIEW_CONTENT_HEIGHT, Number(menu.columns) || 0, Number(getConfig().min_tile_width || 180), Boolean((menu.lights || []).length || (menu.temperatures || []).length));
+    return Math.max(positionedRows, layout?.rows || 0);
+  };
+  const menuPreviewMarkup = (menu) => {
+    const selectedCameras = orderedMenuCameras(menu).filter((id) => cameras.some((camera) => camera.entityId === id));
+    let tiles = menu?.action === "navigate" ? [{ label: "Opens another dashboard", span: 2, kind: "navigation" }] : [
+      ...(menu?.lights || []).map((id) => ({ entity: id, label: String(getHass()?.states[id]?.attributes?.friendly_name || id), span: 1, kind: "light" })),
+      ...(menu?.temperatures || []).map((id) => ({ entity: id, label: String(getHass()?.states[id]?.attributes?.friendly_name || id), span: 1, kind: "temperature" })),
+      ...selectedCameras.map((id) => ({ entity: id, label: cameras.find((camera) => camera.entityId === id)?.label || id, image: String(getHass()?.states[id]?.attributes?.entity_picture || ""), span: Math.max(1, Math.min(3, Number(getConfig().camera_spans?.[id]) || 1)), kind: "camera" })),
+      ...(menu?.lovelace_card_ids || []).map((id) => ({ entity: id, label: cardLibrary.find((card) => card.id === id)?.name || id, span: Math.max(1, Number(menu?.lovelace_card_layouts?.[id]?.width) || 1), kind: "card" }))
+    ];
+    if (menu && menu.action !== "navigate" && Array.isArray(menu.canvas_order) && menu.canvas_order.length) {
+      const order = menu.canvas_order.map(String);
+      tiles = [...tiles].sort((a, b) => {
+        const key = (item) => item.kind === "camera" ? `camera:${item.entity}` : item.kind === "light" ? `light:${item.entity}` : item.kind === "temperature" ? `sensor:${item.entity}` : `card:${item.entity || item.label}`;
+        return (order.indexOf(key(a)) < 0 ? 9999 : order.indexOf(key(a))) - (order.indexOf(key(b)) < 0 ? 9999 : order.indexOf(key(b)));
+      });
+    }
+    const previewPreset = PREVIEW_PRESETS[getPreset()] || PREVIEW_PRESETS.all;
+    const previewWidth = previewPreset.width, previewHeight = previewPreset.contentHeight;
+    const compact = Boolean((menu?.lights || []).length || (menu?.temperatures || []).length);
+    const minWidth = Number(getConfig().min_tile_width || 180);
+    const requestedColumns = Number(menu?.columns) > 0 ? Math.max(1, Math.min(10, Number(menu?.columns))) : 0;
+    const previewColumnValues = Array.from({ length: 10 }, (_, i) => i + 1);
+    const requestedRows = Number(menu?.rows) > 0 ? Math.max(1, Math.min(MAX_CONTENT_GRID_ROWS, Number(menu?.rows))) : 0;
+    const manualUnavailable = typeof window !== "undefined" && (window.innerWidth <= 601 || document.documentElement.clientWidth <= 601 || window.matchMedia?.("(max-width: 600px)").matches === true);
+    const manualOptionLabel = manualUnavailable ? "Manual placement (desktop only)" : "Manual placement";
+    const layoutMode = menuTileLayoutMode(menu);
+    const best = cameraWallLayout(tiles, previewWidth, compact ? Math.min(previewHeight, 190) : previewHeight, requestedColumns, minWidth, compact) || { columns: 1, rowHeight: previewHeight, spans: tiles.map(() => 1), rows: 1 };
+    best.spans = tiles.map((tile, index) => tile.kind === "camera" ? Math.max(1, Math.min(3, Number(tile.span) || 1)) : best.spans[index] || 1);
+    const leftControls = [...menuStatuses.filter((item) => item.placement !== "right"), ...menuToggles.filter((item) => item.placement !== "right")].sort((a, b) => Number(a.order || 0) - Number(b.order || 0));
+    const rightControls = [...menuToggles.filter((item) => item.placement === "right"), ...menuStatuses.filter((item) => item.placement === "right")].sort((a, b) => Number(a.order || 0) - Number(b.order || 0));
+    const controls = (items) => items.map((item) => `<span class="preview-control">${escapeHtml(item.label || (item.type === "time" ? "Time" : "Status"))}</span>`).join("") || `<span class="preview-control">\u2014</span>`;
+    const tileMarkup = tiles.map((tile, index) => {
+      const fit = tile.kind === "camera" ? getConfig().camera_overlays?.[tile.entity || ""]?.fit || "adaptive" : "contain";
+      const tileHeight = tile.kind === "camera" ? Math.max(1, Math.min(3, Number(getConfig().camera_heights?.[tile.entity || ""]) || 1)) : 1;
+      const showName = tile.kind !== "camera" || getConfig().camera_overlays?.[tile.entity || ""]?.show !== false;
+      return `<span data-camera-tile="${escapeHtml(tile.kind === "camera" ? tile.entity || "" : "")}" style="grid-column:span ${best.spans[index] || 1};grid-row:span ${tileHeight}" class="preview-tile-${tile.kind} fit-${fit}">${tile.kind === "camera" && tile.image ? `<img src="${escapeHtml(tile.image)}" alt="">` : ""}${showName ? `<b>${escapeHtml(tile.label)}</b>` : ""}${tile.kind === "camera" ? `<span class="preview-tile-actions"><button type="button" data-camera-settings="${escapeHtml(tile.entity || "")}" aria-label="Open ${escapeHtml(tile.label)} camera settings">\u2699</button></span><span class="preview-tile-resize" data-camera-resize="${escapeHtml(tile.entity || "")}" aria-label="Resize ${escapeHtml(tile.label)}"></span>` : ""}</span>`;
+    }).join("");
+    const renderedTileHeight = Math.floor(best.rowHeight * 0.625);
+    const previewRows = requestedRows || best.rows || 0;
+    const requiredRows = requiredRowsForMenu(menu);
+    const rowWarning = menu?.content_overflow !== "scroll" && requestedRows > 0 && requiredRows > requestedRows ? `Current tile arrangement needs ${requiredRows} rows. Setting ${requestedRows} rows will compress/reflow the tiles to fit the menu height.` : "";
+    const screenMode = `${previewRows ? " rows-fixed" : ""}${menu?.content_overflow === "scroll" ? "" : " fit-area"}`;
+    return `<div class="preview-layout-settings" data-preview-settings="${escapeHtml(menu?.id || "")}"><label>Preview device <select data-preview-device-preset aria-label="Preview device"><option value="all" ${getPreset() === "all" ? "selected" : ""}>All Devices</option><option value="show8" ${getPreset() === "show8" ? "selected" : ""}>Show 8</option><option value="show5" ${getPreset() === "show5" ? "selected" : ""}>Show 5</option></select></label><label>Content below menu <select data-preview-content-overflow><option value="fit" ${menu?.content_overflow === "scroll" ? "" : "selected"}>Fit to remaining area</option><option value="scroll" ${menu?.content_overflow === "scroll" ? "selected" : ""}>Scrollable below menu</option></select></label><label>Grid columns <select data-preview-columns><option value="" ${!requestedColumns ? "selected" : ""}>Automatic</option>${Array.from({ length: 10 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${requestedColumns === n ? "selected" : ""}>${n} ${n === 1 ? "column" : "columns"}</option>`).join("")}</select></label><label>Grid rows <select data-preview-rows><option value="" ${!requestedRows ? "selected" : ""}>Automatic</option>${Array.from({ length: MAX_CONTENT_GRID_ROWS }, (_, i) => i + 1).map((n) => `<option value="${n}" ${requestedRows === n ? "selected" : ""}>${n} ${n === 1 ? "row" : "rows"}</option>`).join("")}</select></label><label>Tile layout <select data-preview-layout-mode><option value="auto" ${layoutMode === "auto" ? "selected" : ""}>Auto arrange</option><option value="manual" ${layoutMode === "manual" ? "selected" : ""} ${manualUnavailable ? "disabled" : ""}>${manualOptionLabel}</option></select></label><button type="button" class="secondary-action preview-reset-layout" data-preview-reset-layout>Reset arrangement</button><button type="button" data-preview-save-draft class="primary-action" ${selectedProfileId && !isSaving() ? "" : "disabled"}>Save Draft</button><div class="preview-save-feedback" data-preview-save-status role="status"></div>${rowWarning ? `<div class="preview-row-warning" role="alert">\u26A0 ${escapeHtml(rowWarning)}</div>` : ""}</div><div class="echo-preview-screen${screenMode} ${previewPreset.screenClass}" data-preview-preset="${getPreset()}" data-virtual-tile-height="${Math.floor(best.rowHeight)}" data-preview-row-count="${previewRows}"><div class="echo-preview-nav"><div class="preview-control-group left">${controls(leftControls)}</div><div class="echo-preview-menu-buttons">${menuProfiles.map((item) => `<span class="${item.id === menu?.id ? "active" : ""}">${escapeHtml(item.label)}</span>`).join("")}</div><div class="preview-control-group right">${controls(rightControls)}</div></div><div class="echo-preview-content"><div class="echo-preview-tiles preview-cols-${best.columns}" style="--preview-tile-height:${renderedTileHeight}px;--preview-rows:${previewRows || "auto"};grid-template-columns:repeat(${best.columns},minmax(0,1fr))">${tileMarkup || `<span>No content selected</span>`}</div></div></div>`;
+  };
+  const includedItemsMarkup = (menu) => {
+    const ids = orderedMenuCameras(menu).concat(menu?.lights || [], menu?.temperatures || [], menu?.lovelace_card_ids || []);
+    const labelFor = (id) => cardLibrary.find((card) => card.id === id)?.name || cameras.find((camera) => camera.entityId === id)?.label || String(getHass()?.states[id]?.attributes?.friendly_name || id);
+    return `<div class="included-items-panel"><div class="panel-heading"><div><span class="eyebrow">CONTENT</span><h4>Included items <em>${ids.length}</em></h4></div></div>${ids.length ? `<ol>${ids.slice(0, 12).map((id, index) => `<li><span class="item-order">${index + 1}</span><strong>${escapeHtml(labelFor(id))}</strong><small>${id.startsWith("camera.") ? cameras.some((camera) => camera.entityId === id) ? "Camera" : "Unavailable camera" : id.startsWith("light.") ? "Light" : id.startsWith("sensor.") ? "Sensor" : "Card"}</small></li>`).join("")}</ol>${ids.length > 12 ? `<div class="hint">+${ids.length - 12} more items</div>` : ""}` : `<p class="hint">Choose content for this menu in the editor above.</p>`}</div>`;
+  };
+  return { requiredRowsForMenu, menuPreviewMarkup, includedItemsMarkup };
+}
+function extendPreviewColumnOptions(scope) {
+  scope?.querySelectorAll("[data-preview-columns]").forEach((select) => {
+    for (let column = 7; column <= 10; column += 1) {
+      if (!select.querySelector(`option[value="${column}"]`)) select.insertAdjacentHTML("beforeend", `<option value="${column}">${column} columns</option>`);
+    }
+  });
+}
+function preparePreviewRows(root, menuProfiles, requiredRowsForMenu) {
+  root.querySelectorAll("[data-preview-settings]").forEach((settings) => {
+    const overflow = settings.querySelector("[data-preview-content-overflow]")?.value;
+    const rows = settings.querySelector("[data-preview-rows]");
+    const previewMenu = menuProfiles.find((item) => item.id === settings.dataset.previewSettings);
+    const requiredRows = requiredRowsForMenu(previewMenu);
+    if (rows && requiredRows > 6 && !rows.querySelector(`option[value="${requiredRows}"]`)) {
+      for (let row = 7; row <= requiredRows; row += 1) rows.append(new Option(`${row} rows`, String(row)));
+    }
+    if (rows && overflow === "scroll") {
+      rows.disabled = false;
+      settings.querySelector("[data-scroll-rows-hint]")?.remove();
+    }
+  });
+}
+function appendPreviewSettingsStyle(root, previewPanel) {
+  const previewSettingsStyle = document.createElement("style");
+  previewSettingsStyle.textContent = `
+      .phone-preview-tile-settings { display:none }
+      @media (max-width:601px) {
+        .phone-preview-tile-settings { display:block; margin:12px 0 }
+        .phone-preview-tile-settings > summary { display:flex; align-items:center; min-height:44px; cursor:pointer }
+        .phone-preview-tile-settings > summary::after { content:"+"; margin-left:auto }
+        .phone-preview-tile-settings[open] > summary::after { content:"\u2212" }
+        .phone-preview-tile-settings button {
+          display:block; inline-size:100%; min-height:44px; margin-bottom:4px;
+          text-align:start; white-space:normal; overflow-wrap:anywhere
+        }
+        .camera-settings-modal label:has(:is([data-camera-tile-width], [data-camera-tile-height], [data-canvas-width], [data-canvas-height])),
+        .canvas-tile-settings-modal .row:has([data-canvas-move]),
+        .canvas-tile-settings-modal .row:has([data-canvas-width]) { display:none }
+      }
+    `;
+  if (previewPanel) root.append(previewSettingsStyle);
+}
+
+// src/editor/live-preview.ts
+function createLivePreview(context) {
+  const {
+    owner,
+    root,
+    menuSection,
+    selectedMenu,
+    cameras,
+    menuProfiles,
+    lights,
+    temperatures,
+    cardLibrary,
+    headerControls,
+    openBuilderDialog,
+    orderedMenuCameras,
+    resolveLovelaceCards: resolveLovelaceCards2
+  } = context;
+  let previewGeneration = 0;
+  const mountRuntimePreview = async (menu) => {
+    const generation = ++previewGeneration;
+    const runtimePreview = menuSection?.querySelector("[data-menu-preview]");
+    const runtimeHost = runtimePreview?.querySelector(".echo-preview-content");
+    const runtimeScreen = runtimePreview?.querySelector(".echo-preview-screen");
+    runtimePreview?.querySelector(".phone-preview-tile-settings")?.remove();
+    const runtimeCameras = orderedMenuCameras(menu).map((id) => {
+      const camera = cameras.find((item) => item.entityId === id);
+      return camera ? { entity: camera.entityId, label: camera.label, span: owner.config.camera_spans?.[id], height: owner.config.camera_heights?.[id], position: owner.config.camera_positions?.[id], fit: owner.config.camera_overlays?.[id]?.fit || "adaptive", zoom: owner.config.camera_overlays?.[id]?.zoom || 100, name_overlay: owner.config.camera_overlays?.[id], refresh_interval: owner.config.camera_refresh_intervals?.[id] || owner.config.camera_refresh_interval || 3e3, detections: owner.config.camera_detections?.[id] || [] } : null;
+    }).filter(Boolean);
+    const runtimeRows = Math.max(0, Math.min(MAX_CONTENT_GRID_ROWS, Number(menu?.rows) || Number(runtimePreview?.querySelector("[data-preview-rows]")?.value) || 0));
+    if (!runtimeHost || !runtimeScreen) return;
+    runtimeScreen.classList.toggle("rows-fixed", runtimeRows > 0);
+    runtimeScreen.classList.toggle("fit-area", menu?.content_overflow !== "scroll");
+    runtimeScreen.dataset.previewRowCount = String(runtimeRows);
+    runtimeScreen.querySelector(".echo-preview-tiles")?.style.setProperty("--preview-rows", String(runtimeRows || "auto"));
+    runtimeHost.style.width = "100%";
+    runtimeHost.style.minWidth = "0";
+    runtimeHost.style.alignSelf = "stretch";
+    const previewScrollable = menu?.content_overflow === "scroll";
+    runtimeHost.classList.toggle("preview-scrollable", previewScrollable);
+    runtimeHost.classList.toggle("preview-fit", !previewScrollable);
+    runtimeHost.style.overflow = previewScrollable ? "auto" : "visible";
+    runtimeHost.style.overflowY = previewScrollable ? "auto" : "visible";
+    runtimeHost.style.overflowX = previewScrollable ? "auto" : "visible";
+    runtimeScreen.style.overflow = previewScrollable ? "hidden" : "visible";
+    runtimeHost.querySelector(".echo-preview-tiles")?.style.setProperty("display", "none");
+    runtimeScreen.querySelectorAll("echo-menu").forEach((node) => node.remove());
+    runtimeHost.querySelectorAll(".runtime-preview-content, echo-light-controls, echo-temperature-readings, echo-card-layout, echo-menu-content, echo-menu").forEach((node) => node.remove());
+    const runtimeMenu = document.createElement("echo-menu");
+    runtimeMenu.className = "runtime-preview-menu";
+    runtimeMenu.inert = true;
+    runtimeMenu.style.pointerEvents = "none";
+    const menuItems = menuProfiles.map((item) => ({ path: item.id, label: item.label, icon: item.icon, icon_entity: item.icon_entity, icon_placement: item.icon_placement, action: item.action, destination: item.destination }));
+    const menuToggles = (Array.isArray(owner.config.menu_toggles) ? owner.config.menu_toggles : []).filter((toggle) => String(toggle?.state_entity || "").trim()).map((toggle, index) => ({ id: String(toggle.id || `toggle-${index + 1}`), label: String(toggle.label || `Toggle ${index + 1}`), on_label: String(toggle.on_label || ""), off_label: String(toggle.off_label || ""), icon: String(toggle.icon || ""), icon_entity: String(toggle.icon_entity || ""), icon_placement: toggle.icon_placement === "center" || toggle.icon_placement === "right" ? toggle.icon_placement : "left", state_entity: String(toggle.state_entity), placement: toggle.placement === "right" ? "right" : "left", order: Math.max(1, Number(toggle.order) || index + 1), active_color: String(toggle.active_color || ""), type: toggle.type === "automation" ? "automation" : "script", on_target: String(toggle.on_target || ""), off_target: String(toggle.off_target || ""), subtitle: String(toggle.subtitle || ""), confirm: toggle.confirm === true, off_long_press: toggle.off_long_press === true, hide_unavailable: toggle.hide_unavailable === true, sync_state: toggle.sync_state !== false }));
+    const menuStatuses = (Array.isArray(owner.config.menu_statuses) ? owner.config.menu_statuses : []).map((status, index) => ({ id: String(status.id || `status-${index + 1}`), label: String(status.label || ""), icon: String(status.icon || ""), icon_entity: String(status.icon_entity || ""), type: status.type === "time" ? "time" : "entity", sensor_kind: status.sensor_kind === "temperature" ? "temperature" : status.sensor_kind === "sensor" ? "sensor" : void 0, time_format: status.time_format === "24" ? "24" : "12", entity: String(status.entity || ""), placement: status.placement === "right" ? "right" : "left", alignment: status.alignment === "center" || status.alignment === "right" ? status.alignment : "left", order: Math.max(1, Number(status.order) || index + 1), action: status.action === "navigate" ? "navigate" : status.action === "service" ? "service" : "none", destination: localDashboardPath(status.destination), service: String(status.service || "") }));
+    menuStatuses.forEach((status, index) => {
+      const raw = Array.isArray(owner.config.menu_statuses) ? owner.config.menu_statuses[index] : void 0;
+      if (raw?.type === "call") Object.assign(status, { type: "call", call_device: String(raw.call_device || ""), call_type: raw.call_type === "video" ? "video" : "voice" });
+    });
+    runtimeMenu.setConfig?.({ items: menuItems, toggles: menuToggles, statuses: menuStatuses, stats_layout: owner.config.menu_bar_layout, call_source: owner.config.echo_target, active_path: menu?.id });
+    runtimeMenu.hass = owner._hass;
+    const fallbackNav = runtimeScreen.querySelector(".echo-preview-nav");
+    if (fallbackNav) fallbackNav.remove();
+    runtimeScreen.insertBefore(runtimeMenu, runtimeHost);
+    let canvasConfig;
+    const runtimeLights = (menu?.lights || []).map((id) => lights.find((item) => String(item.entity_id) === String(id))).filter(Boolean).map((item) => ({ entity: String(item.entity_id), label: String(item.attributes?.friendly_name || item.entity_id) }));
+    const runtimeTemperatures = (menu?.temperatures || []).map((id) => temperatures.find((item) => String(item.entity_id) === String(id))).filter(Boolean).map((item) => ({ entity: String(item.entity_id), label: String(item.attributes?.friendly_name || item.entity_id) }));
+    let resolvedCards = {};
+    if (menu && Array.isArray(menu.lovelace_card_ids) && menu.lovelace_card_ids.length) {
+      try {
+        resolvedCards = await resolveLovelaceCards2((message) => owner.callWS(message), owner.config, [menu]);
+      } catch (error) {
+        const message = document.createElement("div");
+        message.className = "preview-note";
+        message.textContent = `Custom cards unavailable: ${String(error).replace(/^Error:\s*/, "")}`;
+        runtimeContentPlaceholder(runtimeHost, message);
+      }
+      if (generation !== previewGeneration) return;
+    }
+    if (menu && menu.action !== "navigate" && customElements.get("echo-menu-canvas")) {
+      const canvasItems = [];
+      runtimeLights.forEach((light) => canvasItems.push({ id: `light:${light.entity}`, kind: "light", light, width: 1, height: 1 }));
+      runtimeTemperatures.forEach((sensor) => canvasItems.push({ id: `sensor:${sensor.entity}`, kind: "temperature", sensor, width: 1, height: 1 }));
+      runtimeCameras.forEach((camera) => canvasItems.push({ id: `camera:${camera.entity}`, kind: "camera", camera, width: Number(owner.config.camera_spans?.[camera.entity]) || 1, height: Number(owner.config.camera_heights?.[camera.entity]) || 1 }));
+      Object.entries(resolvedCards).forEach(([id, config]) => {
+        const layout = menu?.lovelace_card_layouts?.[id] || {};
+        canvasItems.push({ id: `card:${id}`, kind: "card", card: { id, config, width: Number(layout.width) || 1, height: Number(layout.height) || 1 }, width: Number(layout.width) || 1, height: Number(layout.height) || 1 });
+      });
+      const byId = new Map(canvasItems.map((item) => [item.id, item]));
+      const savedOrder = Array.isArray(menu.canvas_order) ? menu.canvas_order : [];
+      const defaultOrder = canvasItems.map((item) => item.id);
+      const order = [...savedOrder.filter((id) => byId.has(id)), ...defaultOrder.filter((id) => !savedOrder.includes(id))];
+      const requestedCanvasColumns = Math.max(0, Math.min(10, Number(menu.columns) || 0));
+      const canvasColumns = requestedCanvasColumns || cameraWallLayout(runtimeCameras.map((camera) => ({ span: Number(owner.config.camera_spans?.[camera.entity]) || 1, height: Number(owner.config.camera_heights?.[camera.entity]) || 1 })), PREVIEW_WIDTH, PREVIEW_CONTENT_HEIGHT, 0, Number(owner.config.min_tile_width || 180), Boolean(runtimeLights.length || runtimeTemperatures.length))?.columns || 3;
+      const orderedItems = order.map((id) => {
+        const item = byId.get(id);
+        return item ? { ...item, layout: menu.canvas_layouts?.[id] || { width: item.width, height: item.height } } : null;
+      }).filter(Boolean);
+      canvasConfig = { items: orderedItems, columns: canvasColumns, rows: runtimeRows, layout_mode: menuTileLayoutMode(menu), builder_controls: true, content_overflow: previewScrollable ? "scroll" : "fit", detection_types: owner.config.detection_types || [] };
+    }
+    const runtimeContent = document.createElement("div");
+    runtimeContent.className = "runtime-preview-content";
+    Object.assign(runtimeContent.style, {
+      display: "flex",
+      flexDirection: "column",
+      minHeight: "0",
+      height: previewScrollable ? "auto" : "100%",
+      flex: previewScrollable ? "0 0 auto" : "1 1 auto",
+      overflow: previewScrollable ? "visible" : "hidden"
+    });
+    runtimeHost.append(runtimeContent);
+    if (canvasConfig) {
+      const card = document.createElement("echo-menu-canvas");
+      if (!previewScrollable) {
+        card.setAttribute("data-fit-preview", "");
+        card.style.flex = "1 1 auto";
+      }
+      card.setConfig(canvasConfig);
+      card.hass = owner._hass;
+      runtimeContent.append(card);
+      if (canvasConfig.items.length) {
+        const settings = document.createElement("details");
+        settings.className = "phone-preview-tile-settings";
+        const summary = document.createElement("summary");
+        summary.textContent = "Tile settings";
+        settings.append(summary);
+        for (const item of canvasConfig.items) {
+          const label = String(item.camera?.label || item.light?.label || item.sensor?.label || cardLibrary.find((entry) => entry.id === item.card?.id)?.name || item.id);
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = label;
+          button.setAttribute("aria-label", `Open ${label} settings`);
+          button.addEventListener("click", () => runtimeHost.dispatchEvent(new CustomEvent(
+            "echo-builder-canvas-settings",
+            { detail: { id: item.id, kind: item.kind } }
+          )));
+          settings.append(button);
+        }
+        runtimeScreen.after(settings);
+      }
+    }
+    if (!runtimeHost.dataset.builderCanvasLayout) {
+      runtimeHost.dataset.builderCanvasLayout = "1";
+      runtimeHost.addEventListener("echo-builder-canvas-place", (event) => {
+        const { positions = {} } = event.detail || {};
+        const selected = owner.getCurrentConfig().menus.find((entry) => entry.id === owner.selectedMenuId);
+        if (!selected || !Object.keys(positions).length) return;
+        const layouts = { ...selected.canvas_layouts || {} };
+        for (const [id, position] of Object.entries(positions)) {
+          layouts[id] = { ...layouts[id] || {}, ...position };
+        }
+        const canvas = runtimeHost.querySelector("echo-menu-canvas");
+        const visible = Array.from(canvas?.shadowRoot?.querySelectorAll("[data-canvas-item]") || [], (tile) => tile.dataset.canvasItem || "").filter(Boolean);
+        const canUpdateInPlace = selected.layout_mode === "manual" && Boolean(canvas?.updateItemPositions);
+        owner.emit({ menus: owner.getCurrentConfig().menus.map((entry) => entry.id === selected.id ? { ...entry, layout_mode: "manual", canvas_order: visible, canvas_layouts: layouts } : entry) }, !canUpdateInPlace);
+        if (canUpdateInPlace) canvas?.updateItemPositions?.(positions);
+      });
+      runtimeHost.addEventListener("echo-builder-canvas-resize", (event) => {
+        const { id = "", width = 1, height = 1 } = event.detail || {};
+        const selected = owner.getCurrentConfig().menus.find((entry) => entry.id === owner.selectedMenuId);
+        if (!selected || !id) return;
+        const liveCanvas = runtimeHost.querySelector("echo-menu-canvas");
+        const applied = liveCanvas?.updateItemLayout?.(id, width, height) || { width, height };
+        const layouts = { ...selected.canvas_layouts || {}, [id]: { ...selected.canvas_layouts?.[id] || {}, width: applied.width, height: applied.height } };
+        owner.emit({ menus: owner.getCurrentConfig().menus.map((entry) => entry.id === selected.id ? { ...entry, canvas_layouts: layouts } : entry) }, false);
+        if (!liveCanvas?.updateItemLayout) owner.render();
+      });
+      runtimeHost.addEventListener("echo-builder-canvas-move", (event) => {
+        const { source = "", target = "" } = event.detail || {};
+        const selected = owner.getCurrentConfig().menus.find((entry) => entry.id === owner.selectedMenuId);
+        if (!selected || !source || !target || source === target) return;
+        const visible = Array.from(runtimeHost.querySelector("echo-menu-canvas")?.shadowRoot?.querySelectorAll("[data-canvas-item]") || [], (tile) => tile.dataset.canvasItem || "").filter(Boolean);
+        const order = [...(selected.canvas_order || []).filter((id) => visible.includes(id)), ...visible.filter((id) => !(selected.canvas_order || []).includes(id))];
+        const from = order.indexOf(source), to = order.indexOf(target);
+        if (from < 0 || to < 0) return;
+        order.splice(from, 1);
+        order.splice(to, 0, source);
+        const layouts = Object.fromEntries(Object.entries(selected.canvas_layouts || {}).map(([id, layout]) => [id, { ...layout, row: void 0, column: void 0 }]));
+        owner.emit({ menus: owner.getCurrentConfig().menus.map((entry) => entry.id === selected.id ? { ...entry, canvas_order: order, canvas_layouts: layouts } : entry) }, true);
+      });
+    }
+    bindPreviewDialogs(root, runtimeHost, {
+      cameras,
+      runtimeCameras,
+      mountRuntimePreview,
+      get config() {
+        return owner.config;
+      },
+      get selectedMenuId() {
+        return owner.selectedMenuId;
+      },
+      getCurrentConfig: headerControls.getCurrentConfig,
+      emit: headerControls.emit,
+      openBuilderDialog: (options) => openBuilderDialog(options)
+    });
+    scalePreviewScreens(runtimePreview || root);
+  };
+  const runtimeContentPlaceholder = (host, node) => {
+    host.append(node);
+  };
+  queueMicrotask(() => void mountRuntimePreview(selectedMenu));
+  function scalePreviewScreens(scope = root) {
+    scope.querySelectorAll(".echo-preview-screen").forEach((screen) => {
+      const virtualWidth = screen.dataset.previewPreset === "show5" ? PREVIEW_PRESETS.show5.width : PREVIEW_WIDTH;
+      const scale = Math.min(1, Math.max(0.2, screen.clientWidth / virtualWidth));
+      screen.style.setProperty("--preview-scale", String(scale));
+      const virtual = Number(screen.dataset.virtualTileHeight || 0);
+      const tiles = screen.querySelector(".echo-preview-tiles");
+      if (virtual && tiles) tiles.style.setProperty("--preview-tile-height", `${Math.max(40, Math.floor(virtual * scale))}px`);
+    });
+  }
+  const previewResizeObserver = new ResizeObserver(() => scalePreviewScreens());
+  root.querySelectorAll(".echo-preview-screen").forEach((screen) => previewResizeObserver.observe(screen));
+  scalePreviewScreens();
+  return { mountRuntimePreview, scalePreviewScreens, previewResizeObserver, runtimeContentPlaceholder };
+}
+
 // src/editor/camera-actions.ts
 function bindStaleCameras(root, state, staleCameraRefs, openBuilderDialog) {
   root.querySelector("#remove-stale-cameras")?.addEventListener("click", async () => {
@@ -2566,130 +2906,6 @@ function bindDetectionChanges(root, state, cameraOrder) {
     const entity = input.dataset.order || "";
     state.emit({ camera_order: moveCameraToPosition(cameraOrder, entity, Number(input.value) - 1) });
   }));
-}
-
-// src/editor/preview-frame.ts
-var PREVIEW_WIDTH = 1280;
-var PREVIEW_CONTENT_HEIGHT = 728;
-var PREVIEW_PRESETS = {
-  all: { label: "All Devices", width: 1280, contentHeight: 728, screenClass: "preview-all-devices" },
-  show8: { label: "Show 8", width: 1280, contentHeight: 728, screenClass: "preview-show8" },
-  show5: { label: "Show 5", width: 960, contentHeight: 408, screenClass: "preview-show5" }
-};
-function previewFrame({
-  isSaving,
-  getConfig,
-  getHass,
-  getPreset,
-  orderedMenuCameras,
-  cameras,
-  cardLibrary,
-  menuProfiles,
-  selectedProfileId,
-  header
-}) {
-  const { menuStatuses, menuToggles } = header;
-  const requiredRowsForMenu = (menu) => {
-    if (!menu || menu.action === "navigate") return 0;
-    const ids = orderedMenuCameras(menu).filter((id) => cameras.some((camera) => camera.entityId === id));
-    if (!ids.length) return 0;
-    const positions = getConfig().camera_positions || {};
-    const positioned = ids.filter((id) => positions[id] && Number(positions[id].row) > 0);
-    const positionedRows = positioned.length ? Math.max(...positioned.map((id) => Math.max(1, Number(positions[id].row) || 1) + tileRowSpan(getConfig().camera_heights?.[id]) - 1)) : 0;
-    const layout = cameraWallLayout(ids.map((id) => ({ span: Number(getConfig().camera_spans?.[id]) || 1, height: Number(getConfig().camera_heights?.[id]) || 1 })), PREVIEW_WIDTH, PREVIEW_CONTENT_HEIGHT, Number(menu.columns) || 0, Number(getConfig().min_tile_width || 180), Boolean((menu.lights || []).length || (menu.temperatures || []).length));
-    return Math.max(positionedRows, layout?.rows || 0);
-  };
-  const menuPreviewMarkup = (menu) => {
-    const selectedCameras = orderedMenuCameras(menu).filter((id) => cameras.some((camera) => camera.entityId === id));
-    let tiles = menu?.action === "navigate" ? [{ label: "Opens another dashboard", span: 2, kind: "navigation" }] : [
-      ...(menu?.lights || []).map((id) => ({ entity: id, label: String(getHass()?.states[id]?.attributes?.friendly_name || id), span: 1, kind: "light" })),
-      ...(menu?.temperatures || []).map((id) => ({ entity: id, label: String(getHass()?.states[id]?.attributes?.friendly_name || id), span: 1, kind: "temperature" })),
-      ...selectedCameras.map((id) => ({ entity: id, label: cameras.find((camera) => camera.entityId === id)?.label || id, image: String(getHass()?.states[id]?.attributes?.entity_picture || ""), span: Math.max(1, Math.min(3, Number(getConfig().camera_spans?.[id]) || 1)), kind: "camera" })),
-      ...(menu?.lovelace_card_ids || []).map((id) => ({ entity: id, label: cardLibrary.find((card) => card.id === id)?.name || id, span: Math.max(1, Number(menu?.lovelace_card_layouts?.[id]?.width) || 1), kind: "card" }))
-    ];
-    if (menu && menu.action !== "navigate" && Array.isArray(menu.canvas_order) && menu.canvas_order.length) {
-      const order = menu.canvas_order.map(String);
-      tiles = [...tiles].sort((a, b) => {
-        const key = (item) => item.kind === "camera" ? `camera:${item.entity}` : item.kind === "light" ? `light:${item.entity}` : item.kind === "temperature" ? `sensor:${item.entity}` : `card:${item.entity || item.label}`;
-        return (order.indexOf(key(a)) < 0 ? 9999 : order.indexOf(key(a))) - (order.indexOf(key(b)) < 0 ? 9999 : order.indexOf(key(b)));
-      });
-    }
-    const previewPreset = PREVIEW_PRESETS[getPreset()] || PREVIEW_PRESETS.all;
-    const previewWidth = previewPreset.width, previewHeight = previewPreset.contentHeight;
-    const compact = Boolean((menu?.lights || []).length || (menu?.temperatures || []).length);
-    const minWidth = Number(getConfig().min_tile_width || 180);
-    const requestedColumns = Number(menu?.columns) > 0 ? Math.max(1, Math.min(10, Number(menu?.columns))) : 0;
-    const previewColumnValues = Array.from({ length: 10 }, (_, i) => i + 1);
-    const requestedRows = Number(menu?.rows) > 0 ? Math.max(1, Math.min(MAX_CONTENT_GRID_ROWS, Number(menu?.rows))) : 0;
-    const manualUnavailable = typeof window !== "undefined" && (window.innerWidth <= 601 || document.documentElement.clientWidth <= 601 || window.matchMedia?.("(max-width: 600px)").matches === true);
-    const manualOptionLabel = manualUnavailable ? "Manual placement (desktop only)" : "Manual placement";
-    const layoutMode = menuTileLayoutMode(menu);
-    const best = cameraWallLayout(tiles, previewWidth, compact ? Math.min(previewHeight, 190) : previewHeight, requestedColumns, minWidth, compact) || { columns: 1, rowHeight: previewHeight, spans: tiles.map(() => 1), rows: 1 };
-    best.spans = tiles.map((tile, index) => tile.kind === "camera" ? Math.max(1, Math.min(3, Number(tile.span) || 1)) : best.spans[index] || 1);
-    const leftControls = [...menuStatuses.filter((item) => item.placement !== "right"), ...menuToggles.filter((item) => item.placement !== "right")].sort((a, b) => Number(a.order || 0) - Number(b.order || 0));
-    const rightControls = [...menuToggles.filter((item) => item.placement === "right"), ...menuStatuses.filter((item) => item.placement === "right")].sort((a, b) => Number(a.order || 0) - Number(b.order || 0));
-    const controls = (items) => items.map((item) => `<span class="preview-control">${escapeHtml(item.label || (item.type === "time" ? "Time" : "Status"))}</span>`).join("") || `<span class="preview-control">\u2014</span>`;
-    const tileMarkup = tiles.map((tile, index) => {
-      const fit = tile.kind === "camera" ? getConfig().camera_overlays?.[tile.entity || ""]?.fit || "adaptive" : "contain";
-      const tileHeight = tile.kind === "camera" ? Math.max(1, Math.min(3, Number(getConfig().camera_heights?.[tile.entity || ""]) || 1)) : 1;
-      const showName = tile.kind !== "camera" || getConfig().camera_overlays?.[tile.entity || ""]?.show !== false;
-      return `<span data-camera-tile="${escapeHtml(tile.kind === "camera" ? tile.entity || "" : "")}" style="grid-column:span ${best.spans[index] || 1};grid-row:span ${tileHeight}" class="preview-tile-${tile.kind} fit-${fit}">${tile.kind === "camera" && tile.image ? `<img src="${escapeHtml(tile.image)}" alt="">` : ""}${showName ? `<b>${escapeHtml(tile.label)}</b>` : ""}${tile.kind === "camera" ? `<span class="preview-tile-actions"><button type="button" data-camera-settings="${escapeHtml(tile.entity || "")}" aria-label="Open ${escapeHtml(tile.label)} camera settings">\u2699</button></span><span class="preview-tile-resize" data-camera-resize="${escapeHtml(tile.entity || "")}" aria-label="Resize ${escapeHtml(tile.label)}"></span>` : ""}</span>`;
-    }).join("");
-    const renderedTileHeight = Math.floor(best.rowHeight * 0.625);
-    const previewRows = requestedRows || best.rows || 0;
-    const requiredRows = requiredRowsForMenu(menu);
-    const rowWarning = menu?.content_overflow !== "scroll" && requestedRows > 0 && requiredRows > requestedRows ? `Current tile arrangement needs ${requiredRows} rows. Setting ${requestedRows} rows will compress/reflow the tiles to fit the menu height.` : "";
-    const screenMode = `${previewRows ? " rows-fixed" : ""}${menu?.content_overflow === "scroll" ? "" : " fit-area"}`;
-    return `<div class="preview-layout-settings" data-preview-settings="${escapeHtml(menu?.id || "")}"><label>Preview device <select data-preview-device-preset aria-label="Preview device"><option value="all" ${getPreset() === "all" ? "selected" : ""}>All Devices</option><option value="show8" ${getPreset() === "show8" ? "selected" : ""}>Show 8</option><option value="show5" ${getPreset() === "show5" ? "selected" : ""}>Show 5</option></select></label><label>Content below menu <select data-preview-content-overflow><option value="fit" ${menu?.content_overflow === "scroll" ? "" : "selected"}>Fit to remaining area</option><option value="scroll" ${menu?.content_overflow === "scroll" ? "selected" : ""}>Scrollable below menu</option></select></label><label>Grid columns <select data-preview-columns><option value="" ${!requestedColumns ? "selected" : ""}>Automatic</option>${Array.from({ length: 10 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${requestedColumns === n ? "selected" : ""}>${n} ${n === 1 ? "column" : "columns"}</option>`).join("")}</select></label><label>Grid rows <select data-preview-rows><option value="" ${!requestedRows ? "selected" : ""}>Automatic</option>${Array.from({ length: MAX_CONTENT_GRID_ROWS }, (_, i) => i + 1).map((n) => `<option value="${n}" ${requestedRows === n ? "selected" : ""}>${n} ${n === 1 ? "row" : "rows"}</option>`).join("")}</select></label><label>Tile layout <select data-preview-layout-mode><option value="auto" ${layoutMode === "auto" ? "selected" : ""}>Auto arrange</option><option value="manual" ${layoutMode === "manual" ? "selected" : ""} ${manualUnavailable ? "disabled" : ""}>${manualOptionLabel}</option></select></label><button type="button" class="secondary-action preview-reset-layout" data-preview-reset-layout>Reset arrangement</button><button type="button" data-preview-save-draft class="primary-action" ${selectedProfileId && !isSaving() ? "" : "disabled"}>Save Draft</button><div class="preview-save-feedback" data-preview-save-status role="status"></div>${rowWarning ? `<div class="preview-row-warning" role="alert">\u26A0 ${escapeHtml(rowWarning)}</div>` : ""}</div><div class="echo-preview-screen${screenMode} ${previewPreset.screenClass}" data-preview-preset="${getPreset()}" data-virtual-tile-height="${Math.floor(best.rowHeight)}" data-preview-row-count="${previewRows}"><div class="echo-preview-nav"><div class="preview-control-group left">${controls(leftControls)}</div><div class="echo-preview-menu-buttons">${menuProfiles.map((item) => `<span class="${item.id === menu?.id ? "active" : ""}">${escapeHtml(item.label)}</span>`).join("")}</div><div class="preview-control-group right">${controls(rightControls)}</div></div><div class="echo-preview-content"><div class="echo-preview-tiles preview-cols-${best.columns}" style="--preview-tile-height:${renderedTileHeight}px;--preview-rows:${previewRows || "auto"};grid-template-columns:repeat(${best.columns},minmax(0,1fr))">${tileMarkup || `<span>No content selected</span>`}</div></div></div>`;
-  };
-  const includedItemsMarkup = (menu) => {
-    const ids = orderedMenuCameras(menu).concat(menu?.lights || [], menu?.temperatures || [], menu?.lovelace_card_ids || []);
-    const labelFor = (id) => cardLibrary.find((card) => card.id === id)?.name || cameras.find((camera) => camera.entityId === id)?.label || String(getHass()?.states[id]?.attributes?.friendly_name || id);
-    return `<div class="included-items-panel"><div class="panel-heading"><div><span class="eyebrow">CONTENT</span><h4>Included items <em>${ids.length}</em></h4></div></div>${ids.length ? `<ol>${ids.slice(0, 12).map((id, index) => `<li><span class="item-order">${index + 1}</span><strong>${escapeHtml(labelFor(id))}</strong><small>${id.startsWith("camera.") ? cameras.some((camera) => camera.entityId === id) ? "Camera" : "Unavailable camera" : id.startsWith("light.") ? "Light" : id.startsWith("sensor.") ? "Sensor" : "Card"}</small></li>`).join("")}</ol>${ids.length > 12 ? `<div class="hint">+${ids.length - 12} more items</div>` : ""}` : `<p class="hint">Choose content for this menu in the editor above.</p>`}</div>`;
-  };
-  return { requiredRowsForMenu, menuPreviewMarkup, includedItemsMarkup };
-}
-function extendPreviewColumnOptions(scope) {
-  scope?.querySelectorAll("[data-preview-columns]").forEach((select) => {
-    for (let column = 7; column <= 10; column += 1) {
-      if (!select.querySelector(`option[value="${column}"]`)) select.insertAdjacentHTML("beforeend", `<option value="${column}">${column} columns</option>`);
-    }
-  });
-}
-function preparePreviewRows(root, menuProfiles, requiredRowsForMenu) {
-  root.querySelectorAll("[data-preview-settings]").forEach((settings) => {
-    const overflow = settings.querySelector("[data-preview-content-overflow]")?.value;
-    const rows = settings.querySelector("[data-preview-rows]");
-    const previewMenu = menuProfiles.find((item) => item.id === settings.dataset.previewSettings);
-    const requiredRows = requiredRowsForMenu(previewMenu);
-    if (rows && requiredRows > 6 && !rows.querySelector(`option[value="${requiredRows}"]`)) {
-      for (let row = 7; row <= requiredRows; row += 1) rows.append(new Option(`${row} rows`, String(row)));
-    }
-    if (rows && overflow === "scroll") {
-      rows.disabled = false;
-      settings.querySelector("[data-scroll-rows-hint]")?.remove();
-    }
-  });
-}
-function appendPreviewSettingsStyle(root, previewPanel) {
-  const previewSettingsStyle = document.createElement("style");
-  previewSettingsStyle.textContent = `
-      .phone-preview-tile-settings { display:none }
-      @media (max-width:601px) {
-        .phone-preview-tile-settings { display:block; margin:12px 0 }
-        .phone-preview-tile-settings > summary { display:flex; align-items:center; min-height:44px; cursor:pointer }
-        .phone-preview-tile-settings > summary::after { content:"+"; margin-left:auto }
-        .phone-preview-tile-settings[open] > summary::after { content:"\u2212" }
-        .phone-preview-tile-settings button {
-          display:block; inline-size:100%; min-height:44px; margin-bottom:4px;
-          text-align:start; white-space:normal; overflow-wrap:anywhere
-        }
-        .camera-settings-modal label:has(:is([data-camera-tile-width], [data-camera-tile-height], [data-canvas-width], [data-canvas-height])),
-        .canvas-tile-settings-modal .row:has([data-canvas-move]),
-        .canvas-tile-settings-modal .row:has([data-canvas-width]) { display:none }
-      }
-    `;
-  if (previewPanel) root.append(previewSettingsStyle);
 }
 
 // src/editor/legacy-layout.ts
@@ -5961,6 +6177,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     return targets(this._hass);
   }
   render() {
+    const owner = this;
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
     const root = this.shadowRoot;
     const currentConfig = this.getCurrentConfig();
@@ -6086,204 +6303,23 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     root.querySelector(".section-nav")?.insertAdjacentHTML("beforebegin", `<header class="builder-app-header"><div class="brand-mark" aria-hidden="true"><span></span><span></span></div><div class="brand-copy"><strong>Echo Dash Builder</strong><small>Dashboard workspace \xB7 cache ${escapeHtml(loadedBuildId)}</small></div><div class="header-spacer"></div><span class="header-dash-name">${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "Choose a Dash")}</span><button type="button" id="header-save-profile" ${selectedProfileId ? "" : "disabled"}>Save Draft</button><button type="button" data-section-target="menus">Edit menus</button><button type="button" data-section-target="deployment" class="primary-action">Review deployment <span aria-hidden="true">\u2197</span></button></header>`);
     preparePreviewRows(root, menuProfiles, requiredRowsForMenu);
     const { menuSection, previewPanel } = arrangeMenuPanels(root, selectedMenu, cameras, this._hass, menuPreviewMarkup);
-    let previewGeneration = 0;
     appendPreviewSettingsStyle(root, previewPanel);
-    const owner = this;
-    const mountRuntimePreview = async (menu) => {
-      const generation = ++previewGeneration;
-      const runtimePreview = menuSection?.querySelector("[data-menu-preview]");
-      const runtimeHost = runtimePreview?.querySelector(".echo-preview-content");
-      const runtimeScreen = runtimePreview?.querySelector(".echo-preview-screen");
-      runtimePreview?.querySelector(".phone-preview-tile-settings")?.remove();
-      const runtimeCameras = orderedMenuCameras(menu).map((id) => {
-        const camera = cameras.find((item) => item.entityId === id);
-        return camera ? { entity: camera.entityId, label: camera.label, span: this.config.camera_spans?.[id], height: this.config.camera_heights?.[id], position: this.config.camera_positions?.[id], fit: this.config.camera_overlays?.[id]?.fit || "adaptive", zoom: this.config.camera_overlays?.[id]?.zoom || 100, name_overlay: this.config.camera_overlays?.[id], refresh_interval: this.config.camera_refresh_intervals?.[id] || this.config.camera_refresh_interval || 3e3, detections: this.config.camera_detections?.[id] || [] } : null;
-      }).filter(Boolean);
-      const runtimeRows = Math.max(0, Math.min(MAX_CONTENT_GRID_ROWS, Number(menu?.rows) || Number(runtimePreview?.querySelector("[data-preview-rows]")?.value) || 0));
-      if (!runtimeHost || !runtimeScreen) return;
-      runtimeScreen.classList.toggle("rows-fixed", runtimeRows > 0);
-      runtimeScreen.classList.toggle("fit-area", menu?.content_overflow !== "scroll");
-      runtimeScreen.dataset.previewRowCount = String(runtimeRows);
-      runtimeScreen.querySelector(".echo-preview-tiles")?.style.setProperty("--preview-rows", String(runtimeRows || "auto"));
-      runtimeHost.style.width = "100%";
-      runtimeHost.style.minWidth = "0";
-      runtimeHost.style.alignSelf = "stretch";
-      const previewScrollable = menu?.content_overflow === "scroll";
-      runtimeHost.classList.toggle("preview-scrollable", previewScrollable);
-      runtimeHost.classList.toggle("preview-fit", !previewScrollable);
-      runtimeHost.style.overflow = previewScrollable ? "auto" : "visible";
-      runtimeHost.style.overflowY = previewScrollable ? "auto" : "visible";
-      runtimeHost.style.overflowX = previewScrollable ? "auto" : "visible";
-      runtimeScreen.style.overflow = previewScrollable ? "hidden" : "visible";
-      runtimeHost.querySelector(".echo-preview-tiles")?.style.setProperty("display", "none");
-      runtimeScreen.querySelectorAll("echo-menu").forEach((node) => node.remove());
-      runtimeHost.querySelectorAll(".runtime-preview-content, echo-light-controls, echo-temperature-readings, echo-card-layout, echo-menu-content, echo-menu").forEach((node) => node.remove());
-      const runtimeMenu = document.createElement("echo-menu");
-      runtimeMenu.className = "runtime-preview-menu";
-      runtimeMenu.inert = true;
-      runtimeMenu.style.pointerEvents = "none";
-      const menuItems = menuProfiles.map((item) => ({ path: item.id, label: item.label, icon: item.icon, icon_entity: item.icon_entity, icon_placement: item.icon_placement, action: item.action, destination: item.destination }));
-      const menuToggles2 = (Array.isArray(this.config.menu_toggles) ? this.config.menu_toggles : []).filter((toggle) => String(toggle?.state_entity || "").trim()).map((toggle, index) => ({ id: String(toggle.id || `toggle-${index + 1}`), label: String(toggle.label || `Toggle ${index + 1}`), on_label: String(toggle.on_label || ""), off_label: String(toggle.off_label || ""), icon: String(toggle.icon || ""), icon_entity: String(toggle.icon_entity || ""), icon_placement: toggle.icon_placement === "center" || toggle.icon_placement === "right" ? toggle.icon_placement : "left", state_entity: String(toggle.state_entity), placement: toggle.placement === "right" ? "right" : "left", order: Math.max(1, Number(toggle.order) || index + 1), active_color: String(toggle.active_color || ""), type: toggle.type === "automation" ? "automation" : "script", on_target: String(toggle.on_target || ""), off_target: String(toggle.off_target || ""), subtitle: String(toggle.subtitle || ""), confirm: toggle.confirm === true, off_long_press: toggle.off_long_press === true, hide_unavailable: toggle.hide_unavailable === true, sync_state: toggle.sync_state !== false }));
-      const menuStatuses2 = (Array.isArray(this.config.menu_statuses) ? this.config.menu_statuses : []).map((status, index) => ({ id: String(status.id || `status-${index + 1}`), label: String(status.label || ""), icon: String(status.icon || ""), icon_entity: String(status.icon_entity || ""), type: status.type === "time" ? "time" : "entity", sensor_kind: status.sensor_kind === "temperature" ? "temperature" : status.sensor_kind === "sensor" ? "sensor" : void 0, time_format: status.time_format === "24" ? "24" : "12", entity: String(status.entity || ""), placement: status.placement === "right" ? "right" : "left", alignment: status.alignment === "center" || status.alignment === "right" ? status.alignment : "left", order: Math.max(1, Number(status.order) || index + 1), action: status.action === "navigate" ? "navigate" : status.action === "service" ? "service" : "none", destination: localDashboardPath(status.destination), service: String(status.service || "") }));
-      menuStatuses2.forEach((status, index) => {
-        const raw = Array.isArray(this.config.menu_statuses) ? this.config.menu_statuses[index] : void 0;
-        if (raw?.type === "call") Object.assign(status, { type: "call", call_device: String(raw.call_device || ""), call_type: raw.call_type === "video" ? "video" : "voice" });
-      });
-      runtimeMenu.setConfig?.({ items: menuItems, toggles: menuToggles2, statuses: menuStatuses2, stats_layout: this.config.menu_bar_layout, call_source: this.config.echo_target, active_path: menu?.id });
-      runtimeMenu.hass = this._hass;
-      const fallbackNav = runtimeScreen.querySelector(".echo-preview-nav");
-      if (fallbackNav) fallbackNav.remove();
-      runtimeScreen.insertBefore(runtimeMenu, runtimeHost);
-      let canvasConfig;
-      const runtimeLights = (menu?.lights || []).map((id) => lights.find((item) => String(item.entity_id) === String(id))).filter(Boolean).map((item) => ({ entity: String(item.entity_id), label: String(item.attributes?.friendly_name || item.entity_id) }));
-      const runtimeTemperatures = (menu?.temperatures || []).map((id) => temperatures.find((item) => String(item.entity_id) === String(id))).filter(Boolean).map((item) => ({ entity: String(item.entity_id), label: String(item.attributes?.friendly_name || item.entity_id) }));
-      let resolvedCards = {};
-      if (menu && Array.isArray(menu.lovelace_card_ids) && menu.lovelace_card_ids.length) {
-        try {
-          resolvedCards = await resolveLovelaceCards((message) => this.callWS(message), this.config, [menu]);
-        } catch (error) {
-          const message = document.createElement("div");
-          message.className = "preview-note";
-          message.textContent = `Custom cards unavailable: ${String(error).replace(/^Error:\s*/, "")}`;
-          runtimeContentPlaceholder(runtimeHost, message);
-        }
-        if (generation !== previewGeneration) return;
-      }
-      if (menu && menu.action !== "navigate" && customElements.get("echo-menu-canvas")) {
-        const canvasItems = [];
-        runtimeLights.forEach((light) => canvasItems.push({ id: `light:${light.entity}`, kind: "light", light, width: 1, height: 1 }));
-        runtimeTemperatures.forEach((sensor) => canvasItems.push({ id: `sensor:${sensor.entity}`, kind: "temperature", sensor, width: 1, height: 1 }));
-        runtimeCameras.forEach((camera) => canvasItems.push({ id: `camera:${camera.entity}`, kind: "camera", camera, width: Number(this.config.camera_spans?.[camera.entity]) || 1, height: Number(this.config.camera_heights?.[camera.entity]) || 1 }));
-        Object.entries(resolvedCards).forEach(([id, config]) => {
-          const layout = menu?.lovelace_card_layouts?.[id] || {};
-          canvasItems.push({ id: `card:${id}`, kind: "card", card: { id, config, width: Number(layout.width) || 1, height: Number(layout.height) || 1 }, width: Number(layout.width) || 1, height: Number(layout.height) || 1 });
-        });
-        const byId = new Map(canvasItems.map((item) => [item.id, item]));
-        const savedOrder = Array.isArray(menu.canvas_order) ? menu.canvas_order : [];
-        const defaultOrder = canvasItems.map((item) => item.id);
-        const order = [...savedOrder.filter((id) => byId.has(id)), ...defaultOrder.filter((id) => !savedOrder.includes(id))];
-        const requestedCanvasColumns = Math.max(0, Math.min(10, Number(menu.columns) || 0));
-        const canvasColumns = requestedCanvasColumns || cameraWallLayout(runtimeCameras.map((camera) => ({ span: Number(this.config.camera_spans?.[camera.entity]) || 1, height: Number(this.config.camera_heights?.[camera.entity]) || 1 })), PREVIEW_WIDTH, PREVIEW_CONTENT_HEIGHT, 0, Number(this.config.min_tile_width || 180), Boolean(runtimeLights.length || runtimeTemperatures.length))?.columns || 3;
-        const orderedItems = order.map((id) => {
-          const item = byId.get(id);
-          return item ? { ...item, layout: menu.canvas_layouts?.[id] || { width: item.width, height: item.height } } : null;
-        }).filter(Boolean);
-        canvasConfig = { items: orderedItems, columns: canvasColumns, rows: runtimeRows, layout_mode: menuTileLayoutMode(menu), builder_controls: true, content_overflow: previewScrollable ? "scroll" : "fit", detection_types: this.config.detection_types || [] };
-      }
-      const runtimeContent = document.createElement("div");
-      runtimeContent.className = "runtime-preview-content";
-      Object.assign(runtimeContent.style, {
-        display: "flex",
-        flexDirection: "column",
-        minHeight: "0",
-        height: previewScrollable ? "auto" : "100%",
-        flex: previewScrollable ? "0 0 auto" : "1 1 auto",
-        overflow: previewScrollable ? "visible" : "hidden"
-      });
-      runtimeHost.append(runtimeContent);
-      if (canvasConfig) {
-        const card = document.createElement("echo-menu-canvas");
-        if (!previewScrollable) {
-          card.setAttribute("data-fit-preview", "");
-          card.style.flex = "1 1 auto";
-        }
-        card.setConfig(canvasConfig);
-        card.hass = this._hass;
-        runtimeContent.append(card);
-        if (canvasConfig.items.length) {
-          const settings = document.createElement("details");
-          settings.className = "phone-preview-tile-settings";
-          const summary = document.createElement("summary");
-          summary.textContent = "Tile settings";
-          settings.append(summary);
-          for (const item of canvasConfig.items) {
-            const label = String(item.camera?.label || item.light?.label || item.sensor?.label || cardLibrary.find((entry) => entry.id === item.card?.id)?.name || item.id);
-            const button = document.createElement("button");
-            button.type = "button";
-            button.textContent = label;
-            button.setAttribute("aria-label", `Open ${label} settings`);
-            button.addEventListener("click", () => runtimeHost.dispatchEvent(new CustomEvent(
-              "echo-builder-canvas-settings",
-              { detail: { id: item.id, kind: item.kind } }
-            )));
-            settings.append(button);
-          }
-          runtimeScreen.after(settings);
-        }
-      }
-      if (!runtimeHost.dataset.builderCanvasLayout) {
-        runtimeHost.dataset.builderCanvasLayout = "1";
-        runtimeHost.addEventListener("echo-builder-canvas-place", (event) => {
-          const { positions = {} } = event.detail || {};
-          const selected = this.getCurrentConfig().menus.find((entry) => entry.id === this.selectedMenuId);
-          if (!selected || !Object.keys(positions).length) return;
-          const layouts = { ...selected.canvas_layouts || {} };
-          for (const [id, position] of Object.entries(positions)) {
-            layouts[id] = { ...layouts[id] || {}, ...position };
-          }
-          const canvas = runtimeHost.querySelector("echo-menu-canvas");
-          const visible = Array.from(canvas?.shadowRoot?.querySelectorAll("[data-canvas-item]") || [], (tile) => tile.dataset.canvasItem || "").filter(Boolean);
-          const canUpdateInPlace = selected.layout_mode === "manual" && Boolean(canvas?.updateItemPositions);
-          this.emit({ menus: this.getCurrentConfig().menus.map((entry) => entry.id === selected.id ? { ...entry, layout_mode: "manual", canvas_order: visible, canvas_layouts: layouts } : entry) }, !canUpdateInPlace);
-          if (canUpdateInPlace) canvas?.updateItemPositions?.(positions);
-        });
-        runtimeHost.addEventListener("echo-builder-canvas-resize", (event) => {
-          const { id = "", width = 1, height = 1 } = event.detail || {};
-          const selected = this.getCurrentConfig().menus.find((entry) => entry.id === this.selectedMenuId);
-          if (!selected || !id) return;
-          const liveCanvas = runtimeHost.querySelector("echo-menu-canvas");
-          const applied = liveCanvas?.updateItemLayout?.(id, width, height) || { width, height };
-          const layouts = { ...selected.canvas_layouts || {}, [id]: { ...selected.canvas_layouts?.[id] || {}, width: applied.width, height: applied.height } };
-          this.emit({ menus: this.getCurrentConfig().menus.map((entry) => entry.id === selected.id ? { ...entry, canvas_layouts: layouts } : entry) }, false);
-          if (!liveCanvas?.updateItemLayout) this.render();
-        });
-        runtimeHost.addEventListener("echo-builder-canvas-move", (event) => {
-          const { source = "", target = "" } = event.detail || {};
-          const selected = this.getCurrentConfig().menus.find((entry) => entry.id === this.selectedMenuId);
-          if (!selected || !source || !target || source === target) return;
-          const visible = Array.from(runtimeHost.querySelector("echo-menu-canvas")?.shadowRoot?.querySelectorAll("[data-canvas-item]") || [], (tile) => tile.dataset.canvasItem || "").filter(Boolean);
-          const order = [...(selected.canvas_order || []).filter((id) => visible.includes(id)), ...visible.filter((id) => !(selected.canvas_order || []).includes(id))];
-          const from = order.indexOf(source), to = order.indexOf(target);
-          if (from < 0 || to < 0) return;
-          order.splice(from, 1);
-          order.splice(to, 0, source);
-          const layouts = Object.fromEntries(Object.entries(selected.canvas_layouts || {}).map(([id, layout]) => [id, { ...layout, row: void 0, column: void 0 }]));
-          this.emit({ menus: this.getCurrentConfig().menus.map((entry) => entry.id === selected.id ? { ...entry, canvas_order: order, canvas_layouts: layouts } : entry) }, true);
-        });
-      }
-      bindPreviewDialogs(root, runtimeHost, {
-        cameras,
-        runtimeCameras,
-        mountRuntimePreview,
-        get config() {
-          return owner.config;
-        },
-        get selectedMenuId() {
-          return owner.selectedMenuId;
-        },
-        getCurrentConfig: headerControls.getCurrentConfig,
-        emit: headerControls.emit,
-        openBuilderDialog: (options) => openBuilderDialog(options)
-      });
-      scalePreviewScreens(runtimePreview || root);
-    };
-    const runtimeContentPlaceholder = (host, node) => {
-      host.append(node);
-    };
-    queueMicrotask(() => void mountRuntimePreview(selectedMenu));
-    function scalePreviewScreens(scope = root) {
-      scope.querySelectorAll(".echo-preview-screen").forEach((screen) => {
-        const virtualWidth = screen.dataset.previewPreset === "show5" ? PREVIEW_PRESETS.show5.width : PREVIEW_WIDTH;
-        const scale = Math.min(1, Math.max(0.2, screen.clientWidth / virtualWidth));
-        screen.style.setProperty("--preview-scale", String(scale));
-        const virtual = Number(screen.dataset.virtualTileHeight || 0);
-        const tiles = screen.querySelector(".echo-preview-tiles");
-        if (virtual && tiles) tiles.style.setProperty("--preview-tile-height", `${Math.max(40, Math.floor(virtual * scale))}px`);
-      });
-    }
-    const previewResizeObserver = new ResizeObserver(() => scalePreviewScreens());
-    root.querySelectorAll(".echo-preview-screen").forEach((screen) => previewResizeObserver.observe(screen));
-    scalePreviewScreens();
+    const livePreview = createLivePreview({
+      owner: this,
+      root,
+      menuSection,
+      selectedMenu,
+      cameras,
+      menuProfiles,
+      lights,
+      temperatures,
+      cardLibrary,
+      headerControls,
+      openBuilderDialog: (options) => openBuilderDialog(options),
+      orderedMenuCameras,
+      resolveLovelaceCards
+    });
+    const { mountRuntimePreview, scalePreviewScreens, previewResizeObserver, runtimeContentPlaceholder } = livePreview;
     markSelectedMenu(menuSection, selectedMenu, this.selectedMenuId, menuProfiles);
     mountHeaderDefaults(root, this.config, headerControls);
     decorateDeployment(root, deployment, savedProfiles, menuProfiles, managedPreview);
