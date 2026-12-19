@@ -2780,6 +2780,120 @@ function createLivePreview(context) {
   return { mountRuntimePreview, scalePreviewScreens, previewResizeObserver, runtimeContentPlaceholder };
 }
 
+// src/editor/preview-controls.ts
+function bindPreviewDevicePreset(root, context) {
+  const { owner, getShadowRoot, menuSection, menuPreviewMarkup, extendPreviewColumnOptions: extendPreviewColumnOptions2, mountRuntimePreview, scalePreviewScreens } = context;
+  const refreshPreviewDevicePreset = (input) => {
+    const next = input.value;
+    if (next !== "all" && next !== "show8" && next !== "show5") return;
+    owner.previewPreset = next;
+    const preview = menuSection?.querySelector("[data-menu-preview]");
+    const current = owner.getCurrentConfig().menus.find((menu) => menu.id === owner.selectedMenuId);
+    if (preview) {
+      preview.innerHTML = menuPreviewMarkup(current);
+      extendPreviewColumnOptions2(preview);
+      bindPreviewDevicePreset2(preview);
+      void mountRuntimePreview(current);
+      scalePreviewScreens(preview);
+    }
+  };
+  const bindPreviewDevicePreset2 = (scope) => scope.querySelectorAll("[data-preview-device-preset]").forEach((input) => input.addEventListener("change", () => refreshPreviewDevicePreset(input)));
+  bindPreviewDevicePreset2(root);
+}
+function bindPreviewSizing(root, context) {
+  const { owner, getShadowRoot, mountRuntimePreview, requiredRowsForMenu } = context;
+  root.querySelectorAll("[data-preview-content-overflow]").forEach((input) => input.addEventListener("change", () => {
+    const rows = input.closest("[data-preview-settings]")?.querySelector("[data-preview-rows]");
+    const warning = input.closest("[data-preview-settings]")?.querySelector(".preview-row-warning");
+    if (rows) {
+      rows.disabled = false;
+    }
+    if (warning) warning.hidden = input.value === "scroll";
+    const current = owner.getCurrentConfig().menus.find((menu) => menu.id === owner.selectedMenuId);
+    if (current) {
+      void mountRuntimePreview(current);
+    }
+    if (input.value === "scroll") {
+      setTimeout(() => {
+        const settings = getShadowRoot()?.querySelector(`[data-preview-settings="${CSS.escape(owner.selectedMenuId || "")}"]`);
+        settings?.querySelector(".preview-row-warning")?.setAttribute("hidden", "");
+        settings?.querySelector("[data-row-confirm]")?.remove();
+      }, 0);
+    }
+  }));
+  root.querySelectorAll("[data-preview-rows]").forEach((input) => {
+    input.dataset.lastRowValue = input.value;
+    input.addEventListener("change", (event) => {
+      const selectedRows = Number(input.value) || 0;
+      const current = owner.getCurrentConfig().menus.find((menu) => menu.id === owner.selectedMenuId);
+      const requiredRows = requiredRowsForMenu(current);
+      if (selectedRows > 0 && requiredRows > selectedRows) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        input.value = String(selectedRows);
+        const rowWarning = input.closest("[data-preview-settings]")?.querySelector(".preview-row-warning");
+        if (rowWarning) rowWarning.textContent = `\u26A0 Current tile arrangement needs ${requiredRows} rows. Setting ${selectedRows} rows will compress/reflow the tiles to fit the menu height.`;
+        const settings = input.closest("[data-preview-settings]");
+        settings?.querySelector("[data-row-confirm]")?.remove();
+        if (settings) {
+          const prompt = document.createElement("div");
+          prompt.dataset.rowConfirm = "true";
+          prompt.setAttribute("role", "alertdialog");
+          prompt.style.cssText = "grid-column:1/-1;padding:10px 11px;border:1px solid #e7b55a;border-radius:8px;background:#fff7df;color:#6e4b00;font-size:.78rem;line-height:1.35;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap";
+          const message = document.createElement("span");
+          message.textContent = `This arrangement needs ${requiredRows} rows. Reduce it to ${selectedRows} rows and compress/reflow the tiles?`;
+          const actions = document.createElement("span");
+          actions.style.cssText = "display:flex;gap:6px";
+          const accept = document.createElement("button");
+          accept.type = "button";
+          accept.textContent = "Reduce rows";
+          const keep = document.createElement("button");
+          keep.type = "button";
+          keep.textContent = `Keep ${requiredRows} rows`;
+          actions.append(accept, keep);
+          prompt.append(message, actions);
+          settings.append(prompt);
+          accept.addEventListener("click", () => {
+            input.value = String(selectedRows);
+            input.dataset.lastRowValue = input.value;
+            prompt.remove();
+            settings?.querySelector(".preview-row-warning")?.remove();
+            owner.emitCurrentConfig();
+            const next = owner.getCurrentConfig().menus.find((menu) => menu.id === owner.selectedMenuId);
+            if (next) {
+              next.rows = selectedRows;
+              const savedMenu = (owner.config.menus || []).find((menu) => menu.id === owner.selectedMenuId);
+              if (savedMenu) savedMenu.rows = selectedRows;
+              owner.config.row_fit_overrides = { ...owner.config.row_fit_overrides || {}, [owner.selectedMenuId]: selectedRows };
+              void mountRuntimePreview(next);
+            }
+          });
+          keep.addEventListener("click", () => {
+            if (!input.querySelector(`option[value="${requiredRows}"]`)) input.append(new Option(`${requiredRows} rows`, String(requiredRows)));
+            input.value = String(requiredRows);
+            input.dataset.lastRowValue = input.value;
+            prompt.remove();
+            owner.emitCurrentConfig();
+            const next = owner.getCurrentConfig().menus.find((menu) => menu.id === owner.selectedMenuId);
+            delete (owner.config.row_fit_overrides || {})[owner.selectedMenuId];
+            if (next) void mountRuntimePreview(next);
+          });
+        }
+        return;
+      }
+      input.dataset.lastRowValue = input.value;
+    }, true);
+  });
+  root.querySelector("[data-preview-reset-layout]")?.addEventListener("click", () => {
+    const menus = owner.getCurrentConfig().menus.map((menu) => menu.id === owner.selectedMenuId ? { ...menu, layout_mode: "auto", canvas_order: [], canvas_layouts: {} } : menu);
+    owner.emit({ menus }, true);
+  });
+  root.querySelectorAll("[data-preview-columns]").forEach((input) => input.addEventListener("change", () => {
+    const current = owner.getCurrentConfig().menus.find((menu) => menu.id === owner.selectedMenuId);
+    if (current) current.columns = Math.max(0, Math.min(10, Number(input.value) || 0)) || void 0;
+  }, true));
+}
+
 // src/editor/camera-actions.ts
 function bindStaleCameras(root, state, staleCameraRefs, openBuilderDialog) {
   root.querySelector("#remove-stale-cameras")?.addEventListener("click", async () => {
@@ -6546,113 +6660,29 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       emit: (patch, rerender = true) => this.emit(patch, rerender)
     };
     bindStaleCameras(root, cameraActions, staleCameraRefs, openBuilderDialog);
-    const refreshPreviewDevicePreset = (input) => {
-      const next = input.value;
-      if (next !== "all" && next !== "show8" && next !== "show5") return;
-      this.previewPreset = next;
-      const preview = menuSection?.querySelector("[data-menu-preview]");
-      const current = this.getCurrentConfig().menus.find((menu) => menu.id === this.selectedMenuId);
-      if (preview) {
-        preview.innerHTML = menuPreviewMarkup(current);
-        extendPreviewColumnOptions(preview);
-        bindPreviewDevicePreset(preview);
-        void mountRuntimePreview(current);
-        scalePreviewScreens(preview);
-      }
-    };
-    const bindPreviewDevicePreset = (scope) => scope.querySelectorAll("[data-preview-device-preset]").forEach((input) => input.addEventListener("change", () => refreshPreviewDevicePreset(input)));
-    bindPreviewDevicePreset(root);
+    bindPreviewDevicePreset(root, {
+      owner: this,
+      getShadowRoot: () => this.shadowRoot,
+      root,
+      menuSection,
+      menuPreviewMarkup,
+      extendPreviewColumnOptions,
+      mountRuntimePreview,
+      scalePreviewScreens,
+      requiredRowsForMenu
+    });
     bindMenuBasics(root, menuActions, () => this.emitCurrentConfig(), headerControls.getCurrentConfig, mountRuntimePreview);
-    root.querySelectorAll("[data-preview-content-overflow]").forEach((input) => input.addEventListener("change", () => {
-      const rows = input.closest("[data-preview-settings]")?.querySelector("[data-preview-rows]");
-      const warning = input.closest("[data-preview-settings]")?.querySelector(".preview-row-warning");
-      if (rows) {
-        rows.disabled = false;
-      }
-      if (warning) warning.hidden = input.value === "scroll";
-      const current = this.getCurrentConfig().menus.find((menu) => menu.id === this.selectedMenuId);
-      if (current) {
-        void mountRuntimePreview(current);
-      }
-      if (input.value === "scroll") {
-        setTimeout(() => {
-          const settings = this.shadowRoot?.querySelector(`[data-preview-settings="${CSS.escape(this.selectedMenuId || "")}"]`);
-          settings?.querySelector(".preview-row-warning")?.setAttribute("hidden", "");
-          settings?.querySelector("[data-row-confirm]")?.remove();
-        }, 0);
-      }
-    }));
-    root.querySelectorAll("[data-preview-rows]").forEach((input) => {
-      input.dataset.lastRowValue = input.value;
-      input.addEventListener("change", (event) => {
-        const selectedRows = Number(input.value) || 0;
-        const current = this.getCurrentConfig().menus.find((menu) => menu.id === this.selectedMenuId);
-        const requiredRows = requiredRowsForMenu(current);
-        if (selectedRows > 0 && requiredRows > selectedRows) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          input.value = String(selectedRows);
-          const rowWarning = input.closest("[data-preview-settings]")?.querySelector(".preview-row-warning");
-          if (rowWarning) rowWarning.textContent = `\u26A0 Current tile arrangement needs ${requiredRows} rows. Setting ${selectedRows} rows will compress/reflow the tiles to fit the menu height.`;
-          const settings = input.closest("[data-preview-settings]");
-          settings?.querySelector("[data-row-confirm]")?.remove();
-          if (settings) {
-            const prompt = document.createElement("div");
-            prompt.dataset.rowConfirm = "true";
-            prompt.setAttribute("role", "alertdialog");
-            prompt.style.cssText = "grid-column:1/-1;padding:10px 11px;border:1px solid #e7b55a;border-radius:8px;background:#fff7df;color:#6e4b00;font-size:.78rem;line-height:1.35;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap";
-            const message = document.createElement("span");
-            message.textContent = `This arrangement needs ${requiredRows} rows. Reduce it to ${selectedRows} rows and compress/reflow the tiles?`;
-            const actions = document.createElement("span");
-            actions.style.cssText = "display:flex;gap:6px";
-            const accept = document.createElement("button");
-            accept.type = "button";
-            accept.textContent = "Reduce rows";
-            const keep = document.createElement("button");
-            keep.type = "button";
-            keep.textContent = `Keep ${requiredRows} rows`;
-            actions.append(accept, keep);
-            prompt.append(message, actions);
-            settings.append(prompt);
-            accept.addEventListener("click", () => {
-              input.value = String(selectedRows);
-              input.dataset.lastRowValue = input.value;
-              prompt.remove();
-              settings?.querySelector(".preview-row-warning")?.remove();
-              this.emitCurrentConfig();
-              const next = this.getCurrentConfig().menus.find((menu) => menu.id === this.selectedMenuId);
-              if (next) {
-                next.rows = selectedRows;
-                const savedMenu = (this.config.menus || []).find((menu) => menu.id === this.selectedMenuId);
-                if (savedMenu) savedMenu.rows = selectedRows;
-                this.config.row_fit_overrides = { ...this.config.row_fit_overrides || {}, [this.selectedMenuId]: selectedRows };
-                void mountRuntimePreview(next);
-              }
-            });
-            keep.addEventListener("click", () => {
-              if (!input.querySelector(`option[value="${requiredRows}"]`)) input.append(new Option(`${requiredRows} rows`, String(requiredRows)));
-              input.value = String(requiredRows);
-              input.dataset.lastRowValue = input.value;
-              prompt.remove();
-              this.emitCurrentConfig();
-              const next = this.getCurrentConfig().menus.find((menu) => menu.id === this.selectedMenuId);
-              delete (this.config.row_fit_overrides || {})[this.selectedMenuId];
-              if (next) void mountRuntimePreview(next);
-            });
-          }
-          return;
-        }
-        input.dataset.lastRowValue = input.value;
-      }, true);
+    bindPreviewSizing(root, {
+      owner: this,
+      getShadowRoot: () => this.shadowRoot,
+      root,
+      menuSection,
+      menuPreviewMarkup,
+      extendPreviewColumnOptions,
+      mountRuntimePreview,
+      scalePreviewScreens,
+      requiredRowsForMenu
     });
-    root.querySelector("[data-preview-reset-layout]")?.addEventListener("click", () => {
-      const menus = this.getCurrentConfig().menus.map((menu) => menu.id === this.selectedMenuId ? { ...menu, layout_mode: "auto", canvas_order: [], canvas_layouts: {} } : menu);
-      this.emit({ menus }, true);
-    });
-    root.querySelectorAll("[data-preview-columns]").forEach((input) => input.addEventListener("change", () => {
-      const current = this.getCurrentConfig().menus.find((menu) => menu.id === this.selectedMenuId);
-      if (current) current.columns = Math.max(0, Math.min(10, Number(input.value) || 0)) || void 0;
-    }, true));
     const updateMenus = bindMenuUpdates(root, menuActions);
     bindIconPickers(
       root,
