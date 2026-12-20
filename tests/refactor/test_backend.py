@@ -80,8 +80,9 @@ class IntegrationTest(unittest.IsolatedAsyncioTestCase):
         await self.impl.async_setup(self.hass, {})
         self.assertEqual(set(self.hass.admin), {"configure_dashcast", "replace_dashcast_key",
                                               "deploy_dashcast", "test_dashcast"})
-        self.hass.http.async_register_static_paths.assert_awaited_once()
-        self.impl.frontend.add_extra_js_url.assert_called_once_with(self.hass, self.impl.FRONTEND_URL)
+        self.hass.http.async_register_static_paths.assert_not_awaited()
+        sys.modules["homeassistant.components.frontend"].add_extra_js_url.assert_not_called()
+        self.assertFalse((Path(self.impl.__file__).parent / "frontend" / "echo-dashboard-card.js").exists())
         self.hass.bus.async_listen_once.assert_called_once()
         self.assertTrue(await self.impl.async_unload_entry(self.hass, self.entry))
         self.assertNotIn("mock", self.hass.data[DOMAIN])

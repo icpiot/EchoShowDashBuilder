@@ -2,3 +2,4 @@ node_modules/
 dist/
 echo-dashboard-card-dev-*.js
 docs/images/
+/Dashcast.txt

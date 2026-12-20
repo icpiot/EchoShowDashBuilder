@@ -2,36 +2,25 @@
 from __future__ import annotations
 import asyncio
 import logging
-from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import EVENT_HOMEASSISTANT_STARTED, HomeAssistant, ServiceCall
 import voluptuous as vol
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
-from homeassistant.components import frontend
 from homeassistant.components.lovelace import LOVELACE_DATA
 from homeassistant.components.lovelace.dashboard import DashboardsCollection
-from homeassistant.components.http import StaticPathConfig
 
 from .const import *
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[str] = ["sensor"]
-FRONTEND_URL = "/echo_dash_builder/echo-dashboard-card.js"
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.data.setdefault(DOMAIN, {})
-    if not hass.data[DOMAIN].get("frontend_registered"):
-        frontend_path = Path(__file__).parent / "frontend" / "echo-dashboard-card.js"
-        if frontend_path.is_file():
-            await hass.http.async_register_static_paths([
-                StaticPathConfig(FRONTEND_URL, str(frontend_path), cache_headers=False)
-            ])
-            frontend.add_extra_js_url(hass, FRONTEND_URL)
-            hass.data[DOMAIN]["frontend_registered"] = True
+    # Marketplace owns the dashboard resource. A second script can register an older editor first.
     if not hass.data[DOMAIN].get("services_registered"):
         async def configure(call: ServiceCall) -> None:
             entry = _entry_for_profile(hass, call.data.get(ATTR_PROFILE))

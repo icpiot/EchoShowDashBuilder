@@ -17,6 +17,7 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: python3 tests/refactor/test_backend.py
       - run: npm test
       - run: npm run test:browser
   hacs:
@@ -24,4 +25,4 @@ jobs:
     steps:
       - uses: hacs/action@main
         with:
-          category: plugin
+          category: integration
