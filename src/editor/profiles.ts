@@ -12,6 +12,7 @@ export function libraryMarkup(savedProfiles: EchoSavedDashboardProfile[], select
 
 interface ProfileEditor {
   selectProfile(id: string, resetMenu?: boolean): void;
+  setLocalConfig(patch: Record<string, unknown>): void;
   emit(patch: Record<string, unknown>, rerender: boolean): void;
   getCurrentConfig(): any;
   readonly savingDraft: boolean;
@@ -37,9 +38,9 @@ export function bindProfileActions(
     editor.selectProfile(id, true);
     const profile = savedProfiles.find((item) => item.id === id);
     if (profile) {
-      editor.emit({ ...profileSettings(profile), saved_profiles: savedProfiles, active_profile_id: profile.id }, true);
+      editor.setLocalConfig({ ...profileSettings(profile), saved_profiles: savedProfiles, active_profile_id: profile.id });
     } else {
-      editor.emit({ saved_profiles: savedProfiles, active_profile_id: "" }, true);
+      editor.setLocalConfig({ saved_profiles: savedProfiles, active_profile_id: "" });
     }
   });
 

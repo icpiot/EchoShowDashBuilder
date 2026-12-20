@@ -376,6 +376,11 @@ class EchoShowEditor extends HTMLElement {
         this.selectedProfileId = id;
         if (resetMenu) this.selectedMenuId = "";
       },
+      setLocalConfig: (patch) => {
+        this.config = migrateMenuLayoutModes({ ...this.config, ...patch });
+        this.hasUnsavedChanges = false;
+        this.render();
+      },
       emit: (patch, rerender) => this.emit(patch, rerender),
       getCurrentConfig: () => this.getCurrentConfig(),
       get savingDraft() { return owner.savingDraft; },

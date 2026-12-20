@@ -5523,9 +5523,9 @@ function bindProfileActions(root, savedProfiles, selectedProfileId, editor) {
     editor.selectProfile(id, true);
     const profile = savedProfiles.find((item) => item.id === id);
     if (profile) {
-      editor.emit({ ...profileSettings(profile), saved_profiles: savedProfiles, active_profile_id: profile.id }, true);
+      editor.setLocalConfig({ ...profileSettings(profile), saved_profiles: savedProfiles, active_profile_id: profile.id });
     } else {
-      editor.emit({ saved_profiles: savedProfiles, active_profile_id: "" }, true);
+      editor.setLocalConfig({ saved_profiles: savedProfiles, active_profile_id: "" });
     }
   });
   const openBuilderDialog = bindDialog(root, savedProfiles);
@@ -6791,6 +6791,11 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       selectProfile: (id, resetMenu) => {
         this.selectedProfileId = id;
         if (resetMenu) this.selectedMenuId = "";
+      },
+      setLocalConfig: (patch) => {
+        this.config = migrateMenuLayoutModes({ ...this.config, ...patch });
+        this.hasUnsavedChanges = false;
+        this.render();
       },
       emit: (patch, rerender) => this.emit(patch, rerender),
       getCurrentConfig: () => this.getCurrentConfig(),
