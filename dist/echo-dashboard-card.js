@@ -6395,6 +6395,8 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     }
   }
   setConfig(config) {
+    const masterBuilder = window.location.pathname.split("/").filter(Boolean)[0] === "echo-show-dash-builder";
+    if (masterBuilder && Array.isArray(this.config?.saved_profiles) && this.config.saved_profiles.length > 0 && !Array.isArray(config?.saved_profiles)) return;
     const preserveEditor = this.preserveEditorOnNextConfig;
     this.preserveEditorOnNextConfig = false;
     this.config = migrateMenuLayoutModes({ ...config });

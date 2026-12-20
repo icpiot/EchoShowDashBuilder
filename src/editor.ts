@@ -95,6 +95,12 @@ class EchoShowEditor extends HTMLElement {
   /** Prevent Home Assistant's echo of a normal Save Dash from redrawing this editor. */
   private preserveEditorOnNextConfig = false;
   setConfig(config: any) {
+    const masterBuilder = window.location.pathname.split("/").filter(Boolean)[0] === "echo-show-dash-builder";
+    // Home Assistant can echo a partial card config while the standalone
+    // builder is changing its editor-only selection.  Never let that partial
+    // echo erase the durable Dash library.  An explicit empty array remains a
+    // valid intentional delete-all operation.
+    if (masterBuilder && Array.isArray(this.config?.saved_profiles) && this.config.saved_profiles.length > 0 && !Array.isArray(config?.saved_profiles)) return;
     const preserveEditor = this.preserveEditorOnNextConfig;
     this.preserveEditorOnNextConfig = false;
     this.config = migrateMenuLayoutModes({ ...config });
