@@ -29,13 +29,17 @@ export function bindProfileActions(
   editor: ProfileEditor,
 ) {
   root.querySelector<HTMLSelectElement>("#saved-profile")?.addEventListener("change", (event) => {
+    // This select is an editor-only choice.  Do not let the bubbling change
+    // event be interpreted by Home Assistant as a replacement dashboard
+    // configuration; that used to drop saved_profiles from the master setup.
+    event.stopPropagation();
     const id = (event.target as HTMLSelectElement).value;
     editor.selectProfile(id, true);
     const profile = savedProfiles.find((item) => item.id === id);
     if (profile) {
-      editor.emit({ ...profileSettings(profile), active_profile_id: profile.id }, true);
+      editor.emit({ ...profileSettings(profile), saved_profiles: savedProfiles, active_profile_id: profile.id }, true);
     } else {
-      editor.emit({ active_profile_id: "" }, true);
+      editor.emit({ saved_profiles: savedProfiles, active_profile_id: "" }, true);
     }
   });
 

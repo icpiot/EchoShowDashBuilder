@@ -5518,13 +5518,14 @@ function libraryMarkup(savedProfiles, selectedProfileId) {
 }
 function bindProfileActions(root, savedProfiles, selectedProfileId, editor) {
   root.querySelector("#saved-profile")?.addEventListener("change", (event) => {
+    event.stopPropagation();
     const id = event.target.value;
     editor.selectProfile(id, true);
     const profile = savedProfiles.find((item) => item.id === id);
     if (profile) {
-      editor.emit({ ...profileSettings(profile), active_profile_id: profile.id }, true);
+      editor.emit({ ...profileSettings(profile), saved_profiles: savedProfiles, active_profile_id: profile.id }, true);
     } else {
-      editor.emit({ active_profile_id: "" }, true);
+      editor.emit({ saved_profiles: savedProfiles, active_profile_id: "" }, true);
     }
   });
   const openBuilderDialog = bindDialog(root, savedProfiles);
