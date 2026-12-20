@@ -45,9 +45,17 @@ export function reconcileCardLibrary(
   const used = new Set<string>();
   for (const card of cards) {
     const fingerprint = cardFingerprint(card.config);
-    // A content match keeps the identity through movement. Only an unchanged
-    // card is eligible, so a removed card can never be silently reassigned.
-    const match = available.find((entry) => !used.has(entry.id) && entry.fingerprint === fingerprint);
+    // A content match keeps the identity through movement. When the content
+    // changes, the holder has no metadata we can write into the card itself,
+    // so retain identity by its stable holder location as a second choice.
+    // This lets an edited card update the existing library entry instead of
+    // leaving every Dash that references the old ID pointing at a missing card.
+    const match = available.find((entry) => !used.has(entry.id) && entry.fingerprint === fingerprint)
+      || available.find((entry) => !used.has(entry.id)
+        && entry.source_dashboard === sourceDashboard
+        && entry.source_view === card.view_path
+        && entry.source_position === card.position
+        && entry.card_type === String(card.config.type || "unknown"));
     const entry: EchoCardLibraryEntry = match || {
       id: makeId(),
       name: suggestedCardName(card.config, `Card ${card.position + 1}`),

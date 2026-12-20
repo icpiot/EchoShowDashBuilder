@@ -24,3 +24,10 @@ test("removing a holder card leaves its reference visibly missing", () => {
   assert.equal(afterRemoval.find((item) => item.id === "id-2")?.missing, true);
   assert.equal(afterRemoval.find((item) => item.id === "id-1")?.missing, false);
 });
+
+test("edited holder cards retain their library identity", async () => {
+  const initial = reconcileCardLibrary([], [card("Office Lamp")], "holder", () => "id-1");
+  const edited = reconcileCardLibrary(initial, [{ ...card("Office Lamp"), config: { type: "custom:button-card", name: "Updated Lamp", entity: "light.updated" } }], "holder", () => "id-2");
+  assert.equal(edited[0].id, "id-1");
+  assert.equal(edited[0].missing, false);
+});
