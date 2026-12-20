@@ -57,6 +57,7 @@
     const builder = elementFor(firstRun.views[0].cards[0]);
     document.body.append(builder);
     check(builder.shadowRoot.textContent.includes("New Dash"), "Blank builder has no New Dash action");
+    check(builder.shadowRoot.querySelector(".brand-copy")?.textContent === "Echo Dash Builder", "Unexpected builder title or cache subtitle");
 
     const dashboard = generateEchoDashboard({
       echo_managed: true,

@@ -151,12 +151,12 @@ export async function setup(browser, { view = [1280, 800], theme = "light", type
     await settle(page);
     const state = await page.evaluate(() => ({
       count: window.reg.length, listings: window.customStrategies.length,
-      banner: sel(".brand-copy small")?.textContent,
+      banner: sel(".brand-copy")?.textContent,
     }));
     assert.equal(state.count, 11);
     assert.equal(state.listings, 1);
     if (type === "editor")
-      assert.ok(state.banner?.endsWith(unversioned ? "cache local" : id), "unexpected workspace build");
+      assert.equal(state.banner, "Echo Dash Builder");
   }
   return { page, errors };
 }

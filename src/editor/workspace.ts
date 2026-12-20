@@ -9,7 +9,7 @@ interface WorkspaceContext {
   [key: string]: any;
 }
 export function workspaceMarkup(context: WorkspaceContext): string {
-  const { builderPath, wantedBuilderPath, loadedBuildId, foundationCss, workspaceCss, precedenceCss,
+  const { builderPath, wantedBuilderPath, foundationCss, workspaceCss, precedenceCss,
     menuWorkspaceList, savedProfiles, selectedProfileId, activeTarget, readinessItems, dependencyIssues,
     sectionNavCollapsed,
     libraryMarkup, dialogMarkup, menuContentMarkup, menuProfiles, menuMarkup, setupMarkup, fields,
@@ -31,8 +31,8 @@ export function workspaceMarkup(context: WorkspaceContext): string {
 }
 
 export function insertAppHeader(root: ShadowRoot, context: WorkspaceContext): void {
-  const { owner, loadedBuildId, savedProfiles, selectedProfileId } = context;
-    root.querySelector(".section-nav")?.insertAdjacentHTML("beforebegin", `<header class="builder-app-header"><div class="brand-mark" aria-hidden="true"><span></span><span></span></div><div class="brand-copy"><strong>Echo Dash Builder</strong><small>Dashboard workspace · cache ${escapeHtml(loadedBuildId)}</small></div><div class="header-spacer"></div><span class="header-dash-name">${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "Choose a Dash")}</span><button type="button" id="header-save-profile" ${selectedProfileId ? "" : "disabled"}>Save Draft</button><button type="button" data-section-target="menus">Edit menus</button><button type="button" data-section-target="deployment" class="primary-action">Review deployment <span aria-hidden="true">↗</span></button></header>`);
+  const { owner, savedProfiles, selectedProfileId } = context;
+    root.querySelector(".section-nav")?.insertAdjacentHTML("beforebegin", `<header class="builder-app-header"><div class="brand-mark" aria-hidden="true"><span></span><span></span></div><div class="brand-copy"><strong>Echo Dash Builder</strong></div><div class="header-spacer"></div><span class="header-dash-name">${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "Choose a Dash")}</span><button type="button" id="header-save-profile" ${selectedProfileId ? "" : "disabled"}>Save Draft</button><button type="button" data-section-target="menus">Edit menus</button><button type="button" data-section-target="deployment" class="primary-action">Review deployment <span aria-hidden="true">↗</span></button></header>`);
 
 }
 

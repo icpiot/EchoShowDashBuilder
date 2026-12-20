@@ -48,11 +48,6 @@ import {
   tileCountLabel,
 } from "./editor/fields";
 
-const loadedBuildId = (() => {
-  const src = import.meta.url;
-  return new URL(src).searchParams.get("v") || "local";
-})();
-
 class EchoShowEditor extends HTMLElement {
   private hostResizeObserver?: ResizeObserver;
   private readonly handleViewportResize = () => {
@@ -276,7 +271,7 @@ class EchoShowEditor extends HTMLElement {
     });
     const managedPreview = findManagedPreview(this.managedDashboards, selectedTarget);
     root.innerHTML = workspaceMarkup({
-      builderPath, wantedBuilderPath, loadedBuildId, foundationCss, workspaceCss, precedenceCss,
+      builderPath, wantedBuilderPath, foundationCss, workspaceCss, precedenceCss,
       menuWorkspaceList, savedProfiles, selectedProfileId, activeTarget, readinessItems, dependencyIssues,
       sectionNavCollapsed: EchoShowEditor.sectionNavCollapsed,
       libraryMarkup, dialogMarkup, menuContentMarkup, menuProfiles, menuMarkup, setupMarkup, fields,
@@ -292,7 +287,7 @@ class EchoShowEditor extends HTMLElement {
     const loadIcons = () => loadMdiIconNames(this.iconCache);
     bindHeaderCanvas(root, header, menuProfiles, headerControls,
       iconStateEntities, () => this.shadowRoot, loadIcons, (options) => openBuilderDialog(options));
-    insertAppHeader(root, { owner: this, loadedBuildId, savedProfiles, selectedProfileId });
+    insertAppHeader(root, { owner: this, savedProfiles, selectedProfileId });
     preparePreviewRows(root, menuProfiles, requiredRowsForMenu);
     const { menuSection, previewPanel } = arrangeMenuPanels(root, selectedMenu, cameras, this._hass, menuPreviewMarkup);
     // Reuse the registered runtime camera-wall element for the preview wall so

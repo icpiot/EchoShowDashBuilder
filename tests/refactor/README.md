@@ -48,11 +48,9 @@ node tests/refactor/effects.mjs ../candidate-effects.json ../baseline-effects.js
 ## Comparing different builds
 
 The default visual check requires identical bundle hashes. To compare builds
-whose code has moved, run both captures with `--unversioned`. This loads the
-same unversioned URL style as the integration, checks the visible `cache local`
-label and records each actual bundle hash in its own `visual.json`. Verify both
-hashes against their respective builds. The versioned browser tests still check
-the visible build identifier separately.
+whose code has moved, run both captures with `--unversioned`. This loads the module
+without a version query. Both modes check the title without a cache subtitle.
+Verify the hash in each `visual.json` against the corresponding build.
 
 ```sh
 node tests/refactor/visual.mjs --unversioned ../before

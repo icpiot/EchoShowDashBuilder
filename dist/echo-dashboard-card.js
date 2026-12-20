@@ -2899,7 +2899,6 @@ function workspaceMarkup(context) {
   const {
     builderPath,
     wantedBuilderPath,
-    loadedBuildId: loadedBuildId2,
     foundationCss: foundationCss2,
     workspaceCss: workspaceCss2,
     precedenceCss: precedenceCss2,
@@ -2944,8 +2943,8 @@ function workspaceMarkup(context) {
       `;
 }
 function insertAppHeader(root, context) {
-  const { owner, loadedBuildId: loadedBuildId2, savedProfiles, selectedProfileId } = context;
-  root.querySelector(".section-nav")?.insertAdjacentHTML("beforebegin", `<header class="builder-app-header"><div class="brand-mark" aria-hidden="true"><span></span><span></span></div><div class="brand-copy"><strong>Echo Dash Builder</strong><small>Dashboard workspace \xB7 cache ${escapeHtml(loadedBuildId2)}</small></div><div class="header-spacer"></div><span class="header-dash-name">${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "Choose a Dash")}</span><button type="button" id="header-save-profile" ${selectedProfileId ? "" : "disabled"}>Save Draft</button><button type="button" data-section-target="menus">Edit menus</button><button type="button" data-section-target="deployment" class="primary-action">Review deployment <span aria-hidden="true">\u2197</span></button></header>`);
+  const { owner, savedProfiles, selectedProfileId } = context;
+  root.querySelector(".section-nav")?.insertAdjacentHTML("beforebegin", `<header class="builder-app-header"><div class="brand-mark" aria-hidden="true"><span></span><span></span></div><div class="brand-copy"><strong>Echo Dash Builder</strong></div><div class="header-spacer"></div><span class="header-dash-name">${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "Choose a Dash")}</span><button type="button" id="header-save-profile" ${selectedProfileId ? "" : "disabled"}>Save Draft</button><button type="button" data-section-target="menus">Edit menus</button><button type="button" data-section-target="deployment" class="primary-action">Review deployment <span aria-hidden="true">\u2197</span></button></header>`);
 }
 function decorateOverview(root, context) {
   const {
@@ -5907,7 +5906,7 @@ var foundationCss = `
       .builder-app-header{position:sticky;top:0;z-index:20}
       .builder-app-header button:not(.primary-action){min-height:40px;padding:9px 14px;border:1px solid #8adbea;border-radius:8px;background:rgba(255,255,255,.08);color:#eafcff;font-weight:700}.builder-app-header button:not(.primary-action):hover{background:rgba(19,205,229,.18);border-color:var(--builder-cyan)}.builder-app-header button:not(.primary-action):disabled{color:#7290aa;background:rgba(255,255,255,.06);border-color:rgba(138,219,234,.35);cursor:not-allowed;opacity:1}
       .builder-app-header button:not(.primary-action):not(:disabled){color:#eafcff!important;background:rgba(255,255,255,.08)!important;border-color:#8adbea!important}.builder-app-header button:not(.primary-action):not(:disabled):hover{color:#fff!important;background:rgba(19,205,229,.18)!important;border-color:var(--builder-cyan)!important}.rail-card button,.overview-panel button,.deployment-publish-panel button,.deployment-preview-panel button{color:var(--builder-button-text)!important;background:var(--builder-surface)!important;border-color:#8adbea!important}.rail-card button:hover,.overview-panel button:hover,.deployment-publish-panel button:hover,.deployment-preview-panel button:hover{color:var(--builder-accent-strong)!important;background:var(--builder-soft)!important;border-color:var(--builder-cyan)!important}
-      .builder-app-header{display:flex;align-items:center;gap:12px;min-height:76px;padding:12px 28px;background:#fff;border-bottom:1px solid #e6e8f3;box-shadow:0 1px 6px #25305d0b}.brand-mark{display:flex;gap:3px;width:34px;height:28px}.brand-mark span{display:block;flex:1;border-radius:4px;background:linear-gradient(145deg,#13cde5,#0876d1)}.brand-mark span:first-child{opacity:.77}.brand-copy{display:grid;gap:1px}.brand-copy strong{font-size:1.12rem;letter-spacing:-.02em}.brand-copy small{font-size:.75rem;color:var(--builder-muted)}.header-spacer{flex:1}.header-dash-name{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--builder-muted);font-size:.88rem}.primary-action{padding:11px 18px;border:0;border-radius:9px;background:linear-gradient(135deg,#0876d1,#062653);color:#fff;font-weight:700;box-shadow:0 5px 12px #06265330;cursor:pointer}
+      .builder-app-header{display:flex;align-items:center;gap:12px;min-height:76px;padding:12px 28px;background:#fff;border-bottom:1px solid #e6e8f3;box-shadow:0 1px 6px #25305d0b}.brand-mark{display:flex;gap:3px;width:34px;height:28px}.brand-mark span{display:block;flex:1;border-radius:4px;background:linear-gradient(145deg,#13cde5,#0876d1)}.brand-mark span:first-child{opacity:.77}.brand-copy{display:grid;gap:1px}.brand-copy strong{font-size:1.12rem;letter-spacing:-.02em}.header-spacer{flex:1}.header-dash-name{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--builder-muted);font-size:.88rem}.primary-action{padding:11px 18px;border:0;border-radius:9px;background:linear-gradient(135deg,#0876d1,#062653);color:#fff;font-weight:700;box-shadow:0 5px 12px #06265330;cursor:pointer}
       .section-nav{float:left;width:190px;top:98px;margin:22px 22px 0 20px;padding:10px;background:#fff;border:1px solid #e6e8f3;border-radius:14px;box-shadow:0 8px 24px #26305a0a}.section-nav button{min-height:46px;padding:11px 12px;border-radius:9px;color:#404962;font-size:.91rem}.section-nav button.active{background:#e8faff;color:#0876d1;box-shadow:inset 3px 0 #0876d1}.section-nav button:hover{background:#e8faff;color:#0876d1}
       .section{margin-left:232px;margin-right:24px;padding:0 0 24px;border:0}.section>h3{font-size:1.45rem;letter-spacing:-.025em;margin:4px 0 5px}.section>.hint{color:var(--builder-muted);font-size:.9rem}.section[hidden]{display:none}.section .hint{line-height:1.45;color:var(--builder-muted)}
       #system-setup,#menu-controls{scroll-margin-block-start:64px}.system-setup-card{max-width:960px;padding:16px 18px;background:#fff;border:1px solid #e1e5f2;border-radius:14px;box-shadow:0 6px 20px #26305a0b}.system-setup-card+.system-setup-card{margin-top:14px}.saved-card-library>p{margin:0 0 12px}.system-setup-card>h4{margin:0 0 12px;font-size:1.08rem}.system-setup-card>.row{margin:0 0 8px}.system-setup-card .detection-settings{margin-top:14px;padding-top:14px;border-top:1px solid #e1e5f2}.system-setup-card .detection-settings>h4{margin:0 0 6px;font-size:1rem}.system-setup-card .detection-settings>.hint{margin-bottom:8px}
@@ -5922,7 +5921,7 @@ var foundationCss = `
       .preview-control-group{display:flex;gap:3px;min-width:0}.preview-control-group.right{justify-content:flex-end}.preview-control{min-width:0}.echo-preview-tiles{grid-auto-rows:var(--preview-tile-height,auto)}
       @media(max-width:1380px){.menus-workspace{grid-template-columns:minmax(180px,220px) minmax(0,1fr)}.menu-preview-panel{grid-column:1/-1;position:static}.echo-preview-screen{max-width:430px}}
       @media(max-width:900px){.builder-app-header{padding:10px 16px}.header-dash-name{display:none}.section-nav{float:none;width:auto;position:sticky;top:0;z-index:10;flex-direction:row;overflow:auto;margin:0 0 16px;padding:8px;border-radius:0}.section-nav button{width:auto;white-space:nowrap}.section{margin:0 16px}.menus-workspace{grid-template-columns:1fr}.menu-workspace-list{position:static}.menu-preview-panel{grid-column:auto}#menu-controls:not([hidden]){grid-template-columns:1fr}.quick-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
-      @media(max-width:560px){.brand-copy small{display:none}.primary-action{padding:9px 10px;font-size:.76rem}.overview-hero{align-items:flex-start;flex-direction:column}.overview-hero h2{font-size:1.55rem}.quick-steps{grid-template-columns:1fr}.deployment-layout{grid-template-columns:1fr}.section{margin:0 12px}}
+      @media(max-width:560px){.primary-action{padding:9px 10px;font-size:.76rem}.overview-hero{align-items:flex-start;flex-direction:column}.overview-hero h2{font-size:1.55rem}.quick-steps{grid-template-columns:1fr}.deployment-layout{grid-template-columns:1fr}.section{margin:0 12px}}
       .builder-app-header button:not(.primary-action){padding:9px 13px;border:1px solid #dce0ef;border-radius:8px;background:#fff;color:#29314b;font-weight:650}.builder-app-header button:disabled{opacity:.45;cursor:not-allowed}.overview-main{min-width:0}.quick-start:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:16px;align-items:start}.overview-rail{display:grid;gap:14px}.rail-card{padding:18px;border:1px solid #e1e5f2;border-radius:14px;background:#fff;box-shadow:0 6px 20px #26305a0b}.rail-card h4{margin:4px 0 12px;font-size:1.04rem}.rail-card dl{margin:0}.rail-card dl>div{padding:9px 0;border-bottom:1px solid #edf0f7}.rail-card dt{font-size:.75rem;color:var(--builder-muted)}.rail-card dd{margin:4px 0 0;font-size:.89rem;font-weight:700;overflow-wrap:anywhere}.rail-card button{margin-top:13px;padding:8px 10px;border:1px solid #d9dcf0;border-radius:8px;background:#e8faff;color:#0876d1;font-weight:700}.rail-card p{font-size:.82rem;line-height:1.45;color:var(--builder-muted)}.rail-status{padding:11px 12px;border-radius:9px;font-weight:750}.rail-status.ready{background:#e8faff;color:#075bb0}.rail-status.draft{background:#fff2e3;color:#915a0b}
       .quick-steps{position:relative;gap:0;padding:16px 4px;border:1px solid #e1e5f2;border-radius:13px;background:#fff;box-shadow:0 5px 17px #26305a0b}.quick-steps li{position:relative;min-width:0;text-align:center}.quick-steps li:not(:last-child)::after{content:"";position:absolute;top:15px;left:calc(50% + 20px);right:calc(-50% + 20px);height:2px;background:#d9dded}.quick-steps li.complete:not(:last-child)::after{background:#0876d1}.quick-steps button{display:grid;justify-items:center;align-content:start;gap:7px;width:100%;min-height:65px;padding:0 4px;border:0;background:transparent;box-shadow:none;text-align:center;color:#48506b;font-size:.77rem;line-height:1.25}.quick-steps button::before{display:grid;width:30px;height:30px;margin:0;border-radius:9px;background:#eff0f7;color:#636b84;font-size:.88rem}.quick-steps .complete button::before{content:"\u2713";background:#e8faff;color:#075bb0}.quick-steps .complete button{color:#29334b;font-weight:750}
       .dash-library-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:11px;margin:16px 0}.dash-library-tile{display:flex;align-items:center;gap:9px;min-height:74px;padding:12px;border:1px solid #dce1ef;border-radius:10px;background:#fff;color:#25304b;text-align:left}.dash-library-tile strong{font-size:.83rem;line-height:1.25;overflow-wrap:anywhere}.dash-library-tile small{margin-left:auto;padding:4px 6px;border-radius:6px;background:#e8faff;color:#0876d1;font-size:.68rem}.dash-library-tile.current{border-color:#0876d1;background:#e8faff;box-shadow:0 0 0 1px #0876d1}.dash-tile-icon{display:grid;place-items:center;width:30px;height:30px;flex:none;border-radius:7px;background:#e8faff;color:#0876d1;font-size:1rem}.dash-library-tile.add-tile{justify-content:center;border-style:dashed;color:#0876d1}.dash-tile-icon{font-size:1.2rem}.dash-library-tile.add-tile span{font-size:1.2rem}
@@ -6346,10 +6345,6 @@ var precedenceCss = `
        }`;
 
 // src/editor.ts
-var loadedBuildId = (() => {
-  const src = import.meta.url;
-  return new URL(src).searchParams.get("v") || "local";
-})();
 var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
   constructor() {
     super(...arguments);
@@ -6620,7 +6615,6 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     root.innerHTML = workspaceMarkup({
       builderPath,
       wantedBuilderPath,
-      loadedBuildId,
       foundationCss,
       workspaceCss,
       precedenceCss,
@@ -6667,7 +6661,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       loadIcons,
       (options) => openBuilderDialog(options)
     );
-    insertAppHeader(root, { owner: this, loadedBuildId, savedProfiles, selectedProfileId });
+    insertAppHeader(root, { owner: this, savedProfiles, selectedProfileId });
     preparePreviewRows(root, menuProfiles, requiredRowsForMenu);
     const { menuSection, previewPanel } = arrangeMenuPanels(root, selectedMenu, cameras, this._hass, menuPreviewMarkup);
     appendPreviewSettingsStyle(root, previewPanel);
