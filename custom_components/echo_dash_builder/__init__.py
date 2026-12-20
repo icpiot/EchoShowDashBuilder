@@ -9,6 +9,7 @@ import voluptuous as vol
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.components.lovelace import LOVELACE_DATA
+from homeassistant.components.lovelace.const import ConfigNotFound
 from homeassistant.components.lovelace.dashboard import DashboardsCollection
 
 from .const import *
@@ -109,6 +110,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
 async def _ensure_builder_dashboard(hass: HomeAssistant) -> None:
     """Create and seed the user-facing builder dashboard once."""
+    # Lovelace also reports ConfigNotFound in recovery mode, even for saved Dashes.
+    if hass.config.recovery_mode:
+        return
     for attempt in range(5):
         try:
             lovelace = hass.data.get(LOVELACE_DATA)
@@ -133,14 +137,21 @@ async def _ensure_builder_dashboard(hass: HomeAssistant) -> None:
             store = lovelace.dashboards.get("echo-show-dash-builder")
             if store is None:
                 raise RuntimeError("Builder dashboard store was not created")
-            await store.async_save({
-                "strategy": {
-                    "type": "custom:echo-show",
-                    "title": "Echo Show Dash Builder",
-                    "echo_managed": False,
-                }
-            })
-            hass.data.setdefault(DOMAIN, {})["builder_dashboard_ready"] = True
+            # Registration and dashboard storage can become available on different
+            # starts. Only an explicitly missing configuration needs a seed.
+            try:
+                await store.async_load(force=False)
+            except ConfigNotFound:
+                await store.async_save({
+                    "strategy": {
+                        "type": "custom:echo-show",
+                        "title": "Echo Show Dash Builder",
+                        "echo_managed": False,
+                    }
+                })
+            state = hass.data.setdefault(DOMAIN, {})
+            state.pop("builder_dashboard_error", None)
+            state["builder_dashboard_ready"] = True
             return
         except Exception as err:  # pragma: no cover - HA version-dependent startup
             hass.data.setdefault(DOMAIN, {})["builder_dashboard_error"] = str(err)
