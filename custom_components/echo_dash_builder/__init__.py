@@ -1,7 +1,9 @@
 """Secure server-side DashCast configuration and deployment services."""
 from __future__ import annotations
 import asyncio
+import json
 import logging
+from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import EVENT_HOMEASSISTANT_STARTED, HomeAssistant, ServiceCall
@@ -142,13 +144,29 @@ async def _ensure_builder_dashboard(hass: HomeAssistant) -> None:
             try:
                 await store.async_load(force=False)
             except ConfigNotFound:
-                await store.async_save({
-                    "strategy": {
-                        "type": "custom:echo-show",
-                        "title": "Echo Show Dash Builder",
-                        "echo_managed": False,
-                    }
-                })
+                # A restored storage file can be present before the dashboard
+                # store is first opened.  Load the explicit one-time restore
+                # handoff through HA's store instead of seeding over it.
+                restore_path = Path(hass.config.path(".storage", "lovelace.echo_show_dash_builder.restore"))
+                restored = None
+                if restore_path.is_file():
+                    try:
+                        raw = json.loads(restore_path.read_text(encoding="utf-8"))
+                        restored = raw.get("data", {}).get("config")
+                        if isinstance(restored, dict) and isinstance(restored.get("strategy"), dict):
+                            await store.async_save(restored)
+                            restore_path.unlink()
+                    except (OSError, ValueError, TypeError) as err:
+                        _LOGGER.warning("Unable to load Dash Builder restore handoff: %s", err)
+                        restored = None
+                if restored is None:
+                    await store.async_save({
+                        "strategy": {
+                            "type": "custom:echo-show",
+                            "title": "Echo Show Dash Builder",
+                            "echo_managed": False,
+                        }
+                    })
             state = hass.data.setdefault(DOMAIN, {})
             state.pop("builder_dashboard_error", None)
             state["builder_dashboard_ready"] = True

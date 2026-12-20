@@ -112,7 +112,13 @@ export function menuEditors({
 }
 
 export function menuStructure(menuProfiles: EchoMenuConfig[], selectedMenuId: string) {
-  return `<aside class="menu-workspace-list"><div class="panel-heading"><div><span class="eyebrow">STRUCTURE</span><h4>Dashboard menus <em>${menuProfiles.length}</em></h4></div></div><p class="hint">Choose a menu to edit its content.</p><ol>${menuProfiles.map((menu, index) => { const selected = menu.id === selectedMenuId; const style = selected ? "background:#e8faff!important;color:#20243a!important;border:1px solid #13cde5!important;box-shadow:inset 3px 0 #13cde5!important" : "background:#fff!important;color:#20243a!important;border:1px solid #d8e1ef!important;box-shadow:none!important"; return `<li><button type="button" data-menu-focus="${escapeHtml(menu.id)}" class="${selected ? "selected" : ""}" style="${style}" ${selected ? 'aria-current="true"' : ""}><span class="menu-number">${index + 1}</span><span class="menu-list-copy"><strong>${escapeHtml(menu.label)}</strong><small>${menu.action === "navigate" ? "Navigation" : tileCountLabel((menu.cameras?.length || 0) + (menu.lights?.length || 0) + (menu.temperatures?.length || 0) + (menu.lovelace_card_ids?.length || 0))}</small></span></button></li>`; }).join("")}</ol><button type="button" id="add-menu" class="secondary-action" style="background:#fff!important;color:#075bb0!important;border:1px dashed #13cde5!important">＋ Add menu</button></aside>`;
+  return `<aside class="menu-workspace-list"><div class="panel-heading"><div><span class="eyebrow">STRUCTURE</span><h4>Dashboard menus <em>${menuProfiles.length}</em></h4></div></div><p class="hint">Choose a menu to edit its content.</p><ol>${menuProfiles.map((menu, index) => { const selected = menu.id === selectedMenuId; return `<li><button type="button" data-menu-focus="${escapeHtml(menu.id)}" class="${selected ? "selected" : ""}" ${selected ? 'aria-current="true"' : ""}><span class="menu-number">${index + 1}</span><span class="menu-list-copy"><strong>${escapeHtml(menu.label)}</strong><small>${menu.action === "navigate" ? "Navigation" : tileCountLabel((menu.cameras?.length || 0) + (menu.lights?.length || 0) + (menu.temperatures?.length || 0) + (menu.lovelace_card_ids?.length || 0))}</small></span></button></li>`; }).join("")}</ol><button type="button" id="add-menu" class="secondary-action">＋ Add menu</button></aside>`;
+}
+
+export function setMenuSelectionState(button: HTMLButtonElement, selected: boolean) {
+  button.classList.toggle("selected", selected);
+  if (selected) button.setAttribute("aria-current", "true");
+  else button.removeAttribute("aria-current");
 }
 
 export function menuContentMarkup(menuProfiles: EchoMenuConfig[], menuWorkspaceList: string, menuEditors: string) {

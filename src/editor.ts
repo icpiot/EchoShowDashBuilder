@@ -7,7 +7,7 @@ import {
   bindInclusion, bindMenuBasics, bindMenuList, bindMenuOrdering, bindMenuUpdates, rememberOpenPickers,
 } from "./editor/menu-actions";
 import { bindIconPickers, loadMdiIconNames, type IconCache } from "./editor/icons";
-import { arrangeMenuPanels, markSelectedMenu, menuContentMarkup, menuEditors, menuStructure } from "./editor/menu-view";
+import { arrangeMenuPanels, markSelectedMenu, menuContentMarkup, menuEditors, menuStructure, setMenuSelectionState } from "./editor/menu-view";
 import {
   PREVIEW_WIDTH, PREVIEW_CONTENT_HEIGHT, PREVIEW_PRESETS, type PreviewPreset,
   previewFrame, extendPreviewColumnOptions, preparePreviewRows, appendPreviewSettingsStyle,
@@ -325,9 +325,7 @@ class EchoShowEditor extends HTMLElement {
         owner.rememberSelectedMenu();
         root.querySelectorAll<HTMLButtonElement>("[data-menu-focus]").forEach((item) => {
           const selected = item.dataset.menuFocus === id;
-          item.classList.toggle("selected", selected);
-          if (selected) item.setAttribute("aria-current", "true");
-          else item.removeAttribute("aria-current");
+          setMenuSelectionState(item, selected);
         });
         root.querySelectorAll<HTMLDetailsElement>("[data-menu-card]").forEach((other) => {
           if (other !== card && other.open) other.open = false;

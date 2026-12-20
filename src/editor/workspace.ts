@@ -4,6 +4,7 @@
 import type { EchoMenuConfig, EchoSavedDashboardProfile } from "../model/dashboard";
 import { escapeHtml } from "./fields";
 import { MAX_CONTENT_GRID_ROWS } from "../grid-size";
+import { setMenuSelectionState } from "./menu-view";
 
 interface WorkspaceContext {
   [key: string]: any;
@@ -149,9 +150,7 @@ export function bindWorkspace(root: ShadowRoot, context: WorkspaceContext): (pag
       owner.selectedMenuId = button.dataset.menuFocus || "";
       owner.rememberSelectedMenu();
       root.querySelectorAll<HTMLButtonElement>("[data-menu-focus]").forEach((item) => {
-        item.classList.toggle("selected", item === button);
-        if (item === button) item.setAttribute("aria-current", "true");
-        else item.removeAttribute("aria-current");
+        setMenuSelectionState(item, item === button);
       });
       const preview = root.querySelector<HTMLElement>("[data-menu-preview]");
       const currentMenu = owner.config.menus?.find((menu: EchoMenuConfig) => menu.id === owner.selectedMenuId) || menuProfiles.find((menu) => menu.id === owner.selectedMenuId);
