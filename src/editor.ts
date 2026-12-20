@@ -310,6 +310,17 @@ class EchoShowEditor extends HTMLElement {
     root.querySelectorAll<HTMLDetailsElement>("[data-menu-card]").forEach((card) => card.addEventListener("toggle", () => {
       const id = card.dataset.menuCard || "";
       if (card.open) {
+        // Opening a menu editor is also a selection action. Keep the
+        // persistent menu list in sync when the user opens a menu directly
+        // rather than clicking its list row first.
+        owner.selectedMenuId = id;
+        owner.rememberSelectedMenu();
+        root.querySelectorAll<HTMLButtonElement>("[data-menu-focus]").forEach((item) => {
+          const selected = item.dataset.menuFocus === id;
+          item.classList.toggle("selected", selected);
+          if (selected) item.setAttribute("aria-current", "true");
+          else item.removeAttribute("aria-current");
+        });
         root.querySelectorAll<HTMLDetailsElement>("[data-menu-card]").forEach((other) => {
           if (other !== card && other.open) other.open = false;
           if (other !== card) EchoShowEditor.openMenuCards[other.dataset.menuCard || ""] = false;

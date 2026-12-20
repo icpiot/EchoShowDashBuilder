@@ -5960,6 +5960,7 @@ var foundationCss = `
 
 // src/editor/styles/workspace.ts
 var workspaceCss = `
+      .camera-settings-heading-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
       @media(max-width:700px){
         .section-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;overflow:visible;align-items:stretch;padding:8px;margin:0 0 12px;position:static;max-height:none}
         .section-nav button{width:100%;min-height:42px;padding:8px 7px;white-space:normal;text-align:center;font-size:.8rem;line-height:1.15}
@@ -6703,6 +6704,14 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     root.querySelectorAll("[data-menu-card]").forEach((card) => card.addEventListener("toggle", () => {
       const id = card.dataset.menuCard || "";
       if (card.open) {
+        owner.selectedMenuId = id;
+        owner.rememberSelectedMenu();
+        root.querySelectorAll("[data-menu-focus]").forEach((item) => {
+          const selected = item.dataset.menuFocus === id;
+          item.classList.toggle("selected", selected);
+          if (selected) item.setAttribute("aria-current", "true");
+          else item.removeAttribute("aria-current");
+        });
         root.querySelectorAll("[data-menu-card]").forEach((other) => {
           if (other !== card && other.open) other.open = false;
           if (other !== card) _EchoShowEditor.openMenuCards[other.dataset.menuCard || ""] = false;

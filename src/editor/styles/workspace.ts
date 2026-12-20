@@ -1,4 +1,5 @@
 export const workspaceCss = `
+      .camera-settings-heading-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
       @media(max-width:700px){
         .section-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;overflow:visible;align-items:stretch;padding:8px;margin:0 0 12px;position:static;max-height:none}
         .section-nav button{width:100%;min-height:42px;padding:8px 7px;white-space:normal;text-align:center;font-size:.8rem;line-height:1.15}
