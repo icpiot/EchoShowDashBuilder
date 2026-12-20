@@ -145,13 +145,15 @@ class EchoShowEditor extends HTMLElement {
     // When rendered as the master builder page, persistence is handled by the
     // builder's own WebSocket save. Sending Home Assistant's editor event here
     // makes it try to reinterpret this card as a dashboard strategy.
-    if (!this.config.builder_standalone) this.dispatchEvent(new CustomEvent("config-changed", { bubbles: true, composed: true, detail: { config: this.config } }));
+    const masterBuilder = window.location.pathname.split("/").filter(Boolean)[0] === "echo-show-dash-builder";
+    if (!this.config.builder_standalone && !masterBuilder) this.dispatchEvent(new CustomEvent("config-changed", { bubbles: true, composed: true, detail: { config: this.config } }));
     if (rerender) this.render();
   }
   private emitCurrentConfig() {
     this.config = this.getCurrentConfig();
     this.hasUnsavedChanges = true;
-    if (!this.config.builder_standalone) this.dispatchEvent(new CustomEvent("config-changed", { bubbles: true, composed: true, detail: { config: this.config } }));
+    const masterBuilder = window.location.pathname.split("/").filter(Boolean)[0] === "echo-show-dash-builder";
+    if (!this.config.builder_standalone && !masterBuilder) this.dispatchEvent(new CustomEvent("config-changed", { bubbles: true, composed: true, detail: { config: this.config } }));
   }
   private callWS(message: Record<string, unknown>): Promise<any> {
     if (this._hass?.callWS) return this._hass.callWS(message);

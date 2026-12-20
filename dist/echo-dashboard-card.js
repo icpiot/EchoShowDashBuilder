@@ -6446,13 +6446,15 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
   emit(patch, rerender = true) {
     this.config = migrateMenuLayoutModes({ ...this.config, ...patch });
     this.hasUnsavedChanges = true;
-    if (!this.config.builder_standalone) this.dispatchEvent(new CustomEvent("config-changed", { bubbles: true, composed: true, detail: { config: this.config } }));
+    const masterBuilder = window.location.pathname.split("/").filter(Boolean)[0] === "echo-show-dash-builder";
+    if (!this.config.builder_standalone && !masterBuilder) this.dispatchEvent(new CustomEvent("config-changed", { bubbles: true, composed: true, detail: { config: this.config } }));
     if (rerender) this.render();
   }
   emitCurrentConfig() {
     this.config = this.getCurrentConfig();
     this.hasUnsavedChanges = true;
-    if (!this.config.builder_standalone) this.dispatchEvent(new CustomEvent("config-changed", { bubbles: true, composed: true, detail: { config: this.config } }));
+    const masterBuilder = window.location.pathname.split("/").filter(Boolean)[0] === "echo-show-dash-builder";
+    if (!this.config.builder_standalone && !masterBuilder) this.dispatchEvent(new CustomEvent("config-changed", { bubbles: true, composed: true, detail: { config: this.config } }));
   }
   callWS(message) {
     if (this._hass?.callWS) return this._hass.callWS(message);
