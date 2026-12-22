@@ -38,3 +38,10 @@ Install **Echo Show Dash Builder Dashboard** as a Dashboard package, then instal
 After installation, the integration automatically creates the **Echo Show Dash Builder** dashboard and adds it to the sidebar. Open it directly from the sidebar; if it is not present, restart Home Assistant once so the integration can finish creating it.
 
 If the dashboard is still missing after the restart, reload the browser and check **Settings → Dashboards → Resources** for the installed JavaScript module. The resource should be supplied by Marketplace; do not add a second manual `/local/` copy.
+
+## Frigate event playback
+
+The Frigate Events card uses Frigate's native export API and resizes clips to
+the selected Echo profile: **Show 8: 1280×800** or **Show 5: 960×480**. The
+source recording is not changed. Echo's native player does not provide zoom or
+pan controls; that would require a separate browser-based viewer.

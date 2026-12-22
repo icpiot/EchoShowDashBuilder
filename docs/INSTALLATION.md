@@ -62,6 +62,15 @@ Open **Deployment** and check the DashCast profile. A saved profile alone does n
 
 The [user guide](USER_GUIDE.md) covers camera settings, saved cards, menu-bar controls, and troubleshooting.
 
+### Frigate event playback
+
+If you add the Frigate Events card, playback uses Frigate's native export API.
+The builder applies the target device size automatically: **Echo Show 8 uses
+1280×800** and **Echo Show 5 uses 960×480**. The source recording is left
+unchanged. After selecting an event, wait for the export to finish before the
+Echo player opens it. The Echo native player supports normal playback only; it
+does not provide zoom or pan across the clip.
+
 ## Updates
 
 Use **Settings → Updates** to update the Marketplace packages. Reload the browser after a dashboard update and restart Home Assistant after an integration update.
