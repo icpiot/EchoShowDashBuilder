@@ -3313,7 +3313,7 @@ function markSelectedMenu(menuSection, selectedMenu, selectedMenuId, menuProfile
 }
 
 // src/editor/workspace.ts
-var BUILDER_VERSION = "0.2.23";
+var BUILDER_VERSION = "0.2.24";
 function workspaceMarkup(context) {
   const {
     builderPath,
