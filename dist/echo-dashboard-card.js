@@ -69,6 +69,14 @@ function cameraWallLayout(cameras, width, height, requestedColumns = 0, minimumW
 }
 
 // src/dashboard-strategy.ts
+function applyEventSettings(card, options) {
+  if (Array.isArray(card)) return card.map((child) => applyEventSettings(child, options));
+  if (!card || typeof card !== "object") return card;
+  if (card.type === "custom:echo-frigate-events-card") {
+    return { ...card, ...options, type: card.type, play_video_action: card.play_video_action };
+  }
+  return Object.fromEntries(Object.entries(card).map(([key, value]) => [key, applyEventSettings(value, options)]));
+}
 function resolveCameraAction(target, hass) {
   if (!target) return void 0;
   const services = hass.services?.esphome || {};
@@ -208,7 +216,8 @@ function generateEchoDashboard(config, hass) {
       const selectedIds = menu.lovelace_card_ids?.length ? menu.lovelace_card_ids : menu.lovelace_card_id ? [menu.lovelace_card_id] : [];
       const cardOrder = (id) => Math.max(1, Number(menu.lovelace_card_layouts?.[id]?.order) || selectedIds.indexOf(id) + 1);
       for (const id of [...selectedIds].sort((a, b) => cardOrder(a) - cardOrder(b))) {
-        const card = config.lovelace_cards?.[id];
+        const original = config.lovelace_cards?.[id];
+        const card = original && (config.frigate_defaults || menu.frigate_override) ? applyEventSettings(original, { ...config.frigate_defaults, ...menu.frigate_override }) : original;
         if (!card) {
           content.push({ type: "custom:echo-menu-message", message: "A selected Lovelace Card is no longer available in the Custom Card Holder." });
           continue;
@@ -317,7 +326,7 @@ function reconcileCardLibrary(existing, cards, sourceDashboard, makeId) {
   const used = /* @__PURE__ */ new Set();
   for (const card of cards) {
     const fingerprint = cardFingerprint(card.config);
-    const match = available.find((entry2) => !used.has(entry2.id) && entry2.fingerprint === fingerprint);
+    const match = available.find((entry2) => !used.has(entry2.id) && entry2.fingerprint === fingerprint) || available.find((entry2) => !used.has(entry2.id) && entry2.source_dashboard === sourceDashboard && entry2.source_view === card.view_path && entry2.source_position === card.position && entry2.card_type === String(card.config.type || "unknown"));
     const entry = match || {
       id: makeId(),
       name: suggestedCardName(card.config, `Card ${card.position + 1}`),
@@ -2413,7 +2422,7 @@ function bindPreviewDialogs(root, runtimeHost, state) {
           const dialog = document.createElement("section");
           dialog.className = "camera-settings-dialog";
           const heading = document.createElement("header");
-          heading.innerHTML = `<h3>${escapeHtml(cameras.find((camera2) => camera2.entityId === entity)?.label || entity)} settings</h3><div class="camera-settings-heading-actions"><button type="button" class="danger-action" data-remove-camera-from-menu>Remove from this menu</button><button type="button" class="camera-settings-close" aria-label="Close camera settings">\xD7</button></div>`;
+          heading.innerHTML = `<h3>${escapeHtml(cameras.find((camera2) => camera2.entityId === entity)?.label || entity)} settings</h3><div class="camera-settings-heading-actions"><button type="button" class="primary-action" data-camera-settings-save>Save settings</button><button type="button" class="danger-action" data-remove-camera-from-menu>Remove from this menu</button><button type="button" class="camera-settings-close" aria-label="Close camera settings">\xD7</button></div>`;
           dialog.append(heading, details);
           modal.append(dialog);
           root.append(modal);
@@ -2424,6 +2433,7 @@ function bindPreviewDialogs(root, runtimeHost, state) {
             modal.remove();
           };
           heading.querySelector(".camera-settings-close")?.addEventListener("click", close);
+          heading.querySelector("[data-camera-settings-save]")?.addEventListener("click", close);
           heading.querySelector("[data-remove-camera-from-menu]")?.addEventListener("click", async () => {
             if (await openBuilderDialog({ title: `Remove \u201C${entity}\u201D from this menu?`, message: "This removes the camera tile from the selected menu. It does not delete the Home Assistant camera.", kind: "confirm", confirmLabel: "Remove camera" }) !== true) return;
             const menus = state.getCurrentConfig().menus.map((menu) => menu.id === state.selectedMenuId ? { ...menu, cameras: (menu.cameras || []).filter((value) => value !== entity), canvas_order: (menu.canvas_order || []).filter((value) => value !== `camera:${entity}`), canvas_layouts: Object.fromEntries(Object.entries(menu.canvas_layouts || {}).filter(([key]) => key !== `camera:${entity}`)) } : menu);
@@ -2894,7 +2904,293 @@ function bindPreviewSizing(root, context) {
   }, true));
 }
 
+// src/editor/camera-fields.ts
+function cameraFields(config, cameras, hass, entityAreas, openCameraSettings) {
+  const overlays = config.camera_overlays || {};
+  const spans = config.camera_spans || {};
+  const cameraRefreshIntervals = config.camera_refresh_intervals || {};
+  const cameraHeights = config.camera_heights || {};
+  const detectionTypes = Array.isArray(config.detection_types) && config.detection_types.length ? config.detection_types : [
+    { id: "person", label: "Person", match: "person", animation: "soft-pulse", color: "#ffc107", show_badge: false, badge_text: "Person" },
+    { id: "dog", label: "Dog", match: "dog", animation: "soft-pulse", color: "#0876d1", show_badge: true, badge_text: "Dog" }
+  ];
+  const cameraDetections = { ...config.camera_detections || {} };
+  for (const [camera, entity] of Object.entries(config.camera_person_entities || {})) {
+    if (!cameraDetections[camera]?.length && entity) cameraDetections[camera] = [{ id: "person", type_id: "person", entity }];
+  }
+  const iconStateEntities = getIconStateEntities(hass?.states);
+  const cameraRefreshInterval = Math.max(100, Number(config.camera_refresh_interval || config.refresh_interval || 3e3));
+  const configuredOrder = Array.isArray(config.camera_order) ? config.camera_order : [];
+  const cameraOrder = [...configuredOrder.filter((entity) => cameras.some((camera) => camera.entityId === entity)), ...cameras.filter((camera) => !configuredOrder.includes(camera.entityId)).map((camera) => camera.entityId)];
+  const orderedCameras = [...cameras].sort((a, b) => cameraOrder.indexOf(a.entityId) - cameraOrder.indexOf(b.entityId));
+  const actionLibrary = Array.isArray(config.action_library) ? config.action_library.map((action, index) => ({ id: String(action.id || `action-${index + 1}`), label: String(action.label || `Action ${index + 1}`), service: String(action.service || ""), target_entity: String(action.target_entity || ""), icon: String(action.icon || ""), enabled: action.enabled !== false })) : [];
+  const cameraActionOptions = (entity) => {
+    const assigned = Array.isArray(config.camera_actions?.[entity]) ? config.camera_actions[entity] : [];
+    return `<div class="camera-actions" data-camera-actions="${escapeHtml(entity)}"><strong>Camera actions</strong><p class="hint">Reusable TECHO5 buttons assigned to this camera. Order is per camera.</p>${assigned.map((id, index) => {
+      const action = actionLibrary.find((item) => item.id === id);
+      return `<div class="camera-action-row"><select data-camera-action-select><option value="">No action</option>${actionLibrary.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === id ? "selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}</select><button type="button" title="Move up" aria-label="Move action up" data-camera-action-move="up" data-camera-action-index="${index}">\u2191</button><button type="button" title="Move down" aria-label="Move action down" data-camera-action-move="down" data-camera-action-index="${index}">\u2193</button><button type="button" title="Remove action" aria-label="Remove action" data-camera-action-remove data-camera-action-index="${index}">\xD7</button>${action ? `<small>${escapeHtml(action.service)}${action.target_entity ? `:${escapeHtml(action.target_entity)}` : ""}</small>` : ""}</div>`;
+    }).join("") || `<span class="hint">No buttons assigned.</span>`}<button type="button" data-camera-action-add="${escapeHtml(entity)}">Add action</button></div>`;
+  };
+  return {
+    overlays,
+    spans,
+    cameraRefreshIntervals,
+    cameraHeights,
+    detectionTypes,
+    cameraDetections,
+    iconStateEntities,
+    cameraRefreshInterval,
+    cameraOrder,
+    actionLibrary,
+    cameraActionOptions,
+    hass,
+    entityAreas,
+    openCameraSettings
+  };
+}
+function cameraAppearance(fields, camera, menuId) {
+  const {
+    overlays,
+    spans,
+    cameraRefreshIntervals,
+    cameraHeights,
+    detectionTypes,
+    cameraDetections,
+    cameraRefreshInterval,
+    cameraOrder,
+    cameraActionOptions,
+    hass,
+    entityAreas,
+    openCameraSettings
+  } = fields;
+  const o = overlays[camera.entityId] || {};
+  const span = Math.max(1, Math.min(3, Number(spans[camera.entityId]) || 1));
+  const height = tileRowSpan(cameraHeights[camera.entityId]);
+  const refreshOverride = Number(cameraRefreshIntervals[camera.entityId]) || 0;
+  const position = cameraOrder.indexOf(camera.entityId) + 1;
+  const stateKey = `${menuId}::${camera.entityId}`;
+  const settingsOpen = openCameraSettings[stateKey] ?? false;
+  const cameraArea = entityAreas[camera.entityId] || "";
+  const cameraWords = `${camera.entityId} ${camera.label}`.toLowerCase().replace(/[_-]+/g, " ").split(/\s+/).filter((word) => word.length > 2 && !["camera"].includes(word));
+  const detectionOptions = (type) => Object.values(hass?.states || {}).filter((state) => {
+    const entity = String(state.entity_id || "");
+    const text = `${entity} ${state.attributes?.friendly_name || ""}`.toLowerCase().replace(/[_-]+/g, " ");
+    const typeWords = String(type.match || type.label || "").toLowerCase().replace(/[_-]+/g, " ").split(/\s+/).filter(Boolean);
+    const supportedSignal = entity.startsWith("binary_sensor.") || entity.startsWith("sensor.") && /(active\s+)?count|occupancy/i.test(text);
+    return supportedSignal && typeWords.some((word) => text.includes(word)) && (cameraArea ? entityAreas[entity] === cameraArea : cameraWords.some((word) => text.includes(word)));
+  }).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
+  const detectionRows = detectionTypes.map((type) => {
+    const choices = detectionOptions(type);
+    const current = (cameraDetections[camera.entityId] || []).find((item) => item.type_id === type.id)?.entity || "";
+    return `<label>${escapeHtml(type.label)} entity <select data-camera-detection="${escapeHtml(`${camera.entityId}::${type.id}`)}"><option value="">No ${escapeHtml(type.label)} alert</option>${choices.map((state) => `<option value="${escapeHtml(state.entity_id)}" ${state.entity_id === current ? "selected" : ""}>${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</select></label>`;
+  }).join("");
+  return `<details class="camera-appearance" data-camera-appearance="${escapeHtml(stateKey)}" ${settingsOpen ? "open" : ""}>
+        <summary aria-label="Expand camera settings"></summary>
+        <div class="camera-settings-row"><label>Show name <input type="checkbox" data-overlay-show="${escapeHtml(camera.entityId)}" ${o.show !== false ? "checked" : ""}></label>
+        <label class="overlay-position ${o.show === false ? "overlay-position-hidden" : ""}">Name position <select data-overlay-h="${escapeHtml(camera.entityId)}"><option value="left" ${o.horizontal === "left" || !o.horizontal ? "selected" : ""}>Left</option><option value="center" ${o.horizontal === "center" ? "selected" : ""}>Centre</option><option value="right" ${o.horizontal === "right" ? "selected" : ""}>Right</option></select></label>
+        <label class="overlay-position ${o.show === false ? "overlay-position-hidden" : ""}">Vertical position <select data-overlay-v="${escapeHtml(camera.entityId)}"><option value="top" ${o.vertical === "top" ? "selected" : ""}>Top</option><option value="bottom" ${o.vertical !== "top" ? "selected" : ""}>Bottom</option></select></label>
+        
+        <label>Image refresh <select data-camera-refresh="${escapeHtml(camera.entityId)}"><option value="0" ${refreshOverride === 0 ? "selected" : ""}>Use default (${cameraRefreshInterval < 1e3 ? `${cameraRefreshInterval} ms` : `${cameraRefreshInterval / 1e3}s`})</option>${[40, 100, 250, 500, 1e3, 2e3, 3e3, 5e3, 1e4, 15e3].map((value) => `<option value="${value}" ${refreshOverride === value ? "selected" : ""}>${value === 40 ? "40 ms (25 fps, maximum load)" : value === 100 ? "100 ms (10 fps)" : value === 250 ? "250 ms (4 fps)" : value === 500 ? "500 ms (2 fps)" : `${value / 1e3}s`}</option>`).join("")}</select></label><label>Image fit <select data-camera-fit="${escapeHtml(camera.entityId)}"><option value="adaptive" ${o.fit !== "contain" && o.fit !== "cover" ? "selected" : ""}>Adaptive (fill tile)</option><option value="contain" ${o.fit === "contain" ? "selected" : ""}>Contain (show whole feed)</option><option value="cover" ${o.fit === "cover" ? "selected" : ""}>Cover (fill and crop)</option></select></label>${detectionRows}</div>
+        <div class="hint">These settings apply wherever this camera is used.</div>${cameraActionOptions(camera.entityId)}</details>`;
+}
+function detectionMarkup({ detectionTypes }) {
+  return detectionTypes.map((type) => `<details class="toggle-config" data-detection-type="${escapeHtml(type.id)}"><summary>${escapeHtml(type.label)} detection style</summary><div class="row"><label>Type name <input type="text" data-detection-label value="${escapeHtml(type.label)}"></label><label>Match words <input type="text" data-detection-match value="${escapeHtml(type.match || type.label)}" placeholder="person, dog, car"></label><label>Animation <select data-detection-animation><option value="solid" ${type.animation === "solid" ? "selected" : ""}>Solid glow</option><option value="soft-pulse" ${!type.animation || type.animation === "soft-pulse" ? "selected" : ""}>Soft pulse</option><option value="beacon" ${type.animation === "beacon" ? "selected" : ""}>Beacon pulse</option><option value="corner" ${type.animation === "corner" ? "selected" : ""}>Corner indicator</option><option value="glow-badge" ${type.animation === "glow-badge" ? "selected" : ""}>Glow plus badge</option><option value="none" ${type.animation === "none" ? "selected" : ""}>None</option></select></label><label class="colour-field">Glow colour <input type="color" data-detection-color value="${escapeHtml(/^#[0-9a-f]{6}$/i.test(type.color || "") ? type.color : "#ffc107")}"></label><label class="toggle-sync"><input type="checkbox" data-detection-badge ${type.show_badge ? "checked" : ""}> Show badge</label><label>Badge text <input type="text" data-detection-badge-text value="${escapeHtml(type.badge_text || type.label)}"></label></div><button type="button" data-remove-detection-type="${escapeHtml(type.id)}">Remove type</button></details>`).join("");
+}
+function setupMarkup({ detectionTypes, cameraRefreshInterval }, savedCardLibrary, detectionEditors) {
+  return `<div class="section" id="system-setup"><h3>System Setup</h3>${savedCardLibrary}<div class="system-setup-card"><h4>Camera and detection defaults</h4><div class="row"><label>Default camera image refresh <select id="camera-refresh-default">${[100, 250, 500, 1e3, 2e3, 3e3, 5e3, 1e4, 15e3].map((value) => `<option value="${value}" ${cameraRefreshInterval === value ? "selected" : ""}>${value === 100 ? "Every 100 ms (10 fps, maximum load)" : value === 250 ? "Every 250 ms (4 fps, high load)" : value === 500 ? "Every 500 ms (2 fps)" : `Every ${value / 1e3} seconds`}</option>`).join("")}</select></label></div><div class="hint">Per-camera overrides remain inside each camera.</div><div class="detection-settings"><h4>Detection styles (${detectionTypes.length})</h4><div class="hint">Types are discovered from matching entity names.</div>${detectionEditors}<button id="add-detection-type" type="button">Add detection type</button></div></div></div>`;
+}
+
+// src/editor/menu-view.ts
+function menuEditors({
+  entities,
+  fields,
+  cardLibrary,
+  config,
+  areas,
+  entityAreas,
+  menuAreaFilters,
+  areaRegistryLoading,
+  areaRegistryError,
+  dashboardDestinations,
+  dashboardDestinationsError,
+  dashboardDestinationsLoading,
+  openMenuCards,
+  openMenuPickers
+}) {
+  const { cameras, lights, temperatures, menuProfiles } = entities;
+  const { spans, cameraHeights, iconStateEntities, cameraOrder } = fields;
+  const orderedMenuCameras = (menu) => [...menu?.cameras || []].sort((a, b) => {
+    const aIndex = cameraOrder.indexOf(a);
+    const bIndex = cameraOrder.indexOf(b);
+    return (aIndex < 0 ? Number.MAX_SAFE_INTEGER : aIndex) - (bIndex < 0 ? Number.MAX_SAFE_INTEGER : bIndex);
+  });
+  const rememberedOpenMenuId = menuProfiles.find((menu) => openMenuCards[menu.id])?.id || "";
+  const markup = menuProfiles.map((menu, index) => {
+    const isLightsMenu = /lights?/i.test(menu.label);
+    const pickerOpen = openMenuPickers[menu.id] || {};
+    const currentArea = menuAreaFilters[menu.id] || "";
+    const matchesArea = (entityId) => currentArea === "" ? true : currentArea === "__no_area__" ? !entityAreas[entityId] : entityAreas[entityId] === currentArea;
+    const menuCameras = cameras.filter((camera) => matchesArea(camera.entityId));
+    const menuLights = lights.filter((light) => matchesArea(String(light.entity_id)));
+    const menuTemperatures = temperatures.filter((sensor) => matchesArea(String(sensor.entity_id)));
+    const areaSelect = `<label class="area-filter">Area filter <select data-menu-area><option value="" ${currentArea === "" ? "selected" : ""}>All areas</option><option value="__no_area__" ${currentArea === "__no_area__" ? "selected" : ""}>No area assigned</option>${areas.map((area) => `<option value="${escapeHtml(area.area_id)}" ${currentArea === area.area_id ? "selected" : ""}>${escapeHtml(area.name)}</option>`).join("")}</select></label>`;
+    const destination = String(menu.destination || "");
+    const destinationIsListed = dashboardDestinations.some((item) => item.path === destination);
+    const destinationSelect = `<label>Dashboard/view <select data-menu-destination><option value="">Select a dashboard or view</option>${dashboardDestinations.map((item) => `<option value="${escapeHtml(item.path)}" ${item.path === destination ? "selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}<option value="__custom__" ${destination && !destinationIsListed ? "selected" : ""}>Custom path\u2026</option></select></label>`;
+    const customDestination = destination && !destinationIsListed ? `<label>Custom path <input type="text" data-menu-custom-destination value="${escapeHtml(destination)}" placeholder="/lovelace/0"></label>` : "";
+    const selectedCards = new Set(Array.isArray(menu.lovelace_card_ids) && menu.lovelace_card_ids.length ? menu.lovelace_card_ids : menu.lovelace_card_id ? [menu.lovelace_card_id] : []);
+    const lovelaceCards = cardLibrary.filter((card) => !card.missing || selectedCards.has(card.id));
+    for (const id of selectedCards) {
+      if (!lovelaceCards.some((card) => card.id === id)) {
+        lovelaceCards.push({ id, name: id, fingerprint: "", source_dashboard: "", source_view: "", source_position: 0, card_type: "unknown", missing: true });
+      }
+    }
+    const selectedCardIds = Array.from(selectedCards);
+    const cardLayouts = cardLayoutsFor(selectedCardIds, menu.lovelace_card_layouts);
+    const visualLayout = selectedCardIds.length ? `<div class="visual-layout" data-visual-layout-menu="${escapeHtml(menu.id)}"><strong>Arrange cards on the Echo</strong><p class="hint">Drag a card to move it. Use the buttons on a card to resize it. The preview uses the Echo grid and saves the layout immediately.</p><div class="visual-layout-grid">${[...selectedCardIds].sort((a, b) => (cardLayouts[a]?.order || 0) - (cardLayouts[b]?.order || 0)).map((id) => {
+      const card = lovelaceCards.find((item) => item.id === id);
+      const layout = cardLayouts[id] || { order: 1, width: 1, height: 1 };
+      return `<article class="visual-layout-item span-${layout.width} row-${layout.height}" draggable="true" data-layout-drag="${escapeHtml(id)}" title="Drag to move ${escapeHtml(card?.name || id)}"><span class="visual-layout-name">${escapeHtml(card?.name || id)}</span><span class="visual-layout-type">Card</span><span class="visual-layout-size">${layout.width} wide \xB7 ${layout.height} high</span><div class="visual-layout-actions"><button type="button" data-layout-resize="narrower" data-layout-card="${escapeHtml(id)}" aria-label="Make ${escapeHtml(card?.name || id)} narrower">\u2212</button><button type="button" data-layout-resize="wider" data-layout-card="${escapeHtml(id)}" aria-label="Make ${escapeHtml(card?.name || id)} wider">+</button><button type="button" data-layout-resize="shorter" data-layout-card="${escapeHtml(id)}" aria-label="Make ${escapeHtml(card?.name || id)} shorter">\u2212</button><button type="button" data-layout-resize="taller" data-layout-card="${escapeHtml(id)}" aria-label="Make ${escapeHtml(card?.name || id)} taller">+</button></div></article>`;
+    }).join("")}</div><div class="hint">Width: \u2212/+ \xB7 Height: \u2212/+ \xB7 Drag cards to change their order.</div></div>` : "";
+    const selectedCameraIds = orderedMenuCameras(menu);
+    const availableCameraIds = selectedCameraIds.filter((id) => cameras.some((camera) => camera.entityId === id));
+    const unavailableCameraIds = selectedCameraIds.filter((id) => !cameras.some((camera) => camera.entityId === id));
+    const cameraLayout = cameraWallLayout(
+      availableCameraIds.map((id) => ({ span: Number(spans[id]) || 1, height: Number(cameraHeights[id]) || 1 })),
+      PREVIEW_WIDTH,
+      PREVIEW_CONTENT_HEIGHT,
+      Number(menu.columns) || 0,
+      Number(config.min_tile_width || 180),
+      Boolean((menu.lights || []).length || (menu.temperatures || []).length)
+    );
+    const arrangerColumns = cameraLayout?.columns || Math.max(1, Number(menu.columns) || 3);
+    const cameraVisualLayout = selectedCameraIds.length ? `<div class="visual-layout camera-visual-layout"><strong>Arrange cameras on the Echo</strong><p class="hint">The grid uses the same available cameras, columns, order and spans as the Echo preview. Selected cameras that are unavailable are listed separately and will not occupy a tile.</p><div class="visual-layout-grid" style="grid-template-columns:repeat(${arrangerColumns},minmax(0,1fr))">${availableCameraIds.map((id, cameraIndex) => {
+      const camera = cameras.find((item) => item.entityId === id);
+      const width = Math.max(1, Math.min(arrangerColumns, Number(spans[id]) || 1));
+      const height = Math.max(1, Math.min(2, Number(cameraHeights[id]) || 1));
+      const label = camera?.label || id;
+      return `<article class="visual-layout-item span-${width} row-${height}" draggable="true" data-camera-layout="${escapeHtml(id)}" title="Drag to move ${escapeHtml(label)}"><span class="visual-layout-name">${escapeHtml(label)}</span><span class="visual-layout-type">Camera</span><span class="visual-layout-size">${width} wide \xB7 ${height} high</span><div class="visual-layout-actions"><button type="button" data-camera-move="up" data-camera-id="${escapeHtml(id)}" aria-label="Move ${escapeHtml(label)} earlier" ${cameraIndex === 0 ? "disabled" : ""}>\u2191</button><button type="button" data-camera-move="down" data-camera-id="${escapeHtml(id)}" aria-label="Move ${escapeHtml(label)} later" ${cameraIndex === availableCameraIds.length - 1 ? "disabled" : ""}>\u2193</button><button type="button" data-camera-size="narrower" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} narrower">\u2212</button><button type="button" data-camera-size="wider" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} wider">+</button><button type="button" data-camera-size="shorter" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} shorter">\u2212</button><button type="button" data-camera-size="taller" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} taller">+</button></div></article>`;
+    }).join("")}</div>${unavailableCameraIds.length ? `<div class="visual-layout-unavailable"><strong>Unavailable cameras</strong><ul>${unavailableCameraIds.map((id) => `<li><span>${escapeHtml(id)}</span><small>Not available in Home Assistant; excluded from preview and Echo layout.</small></li>`).join("")}</ul></div>` : ""}</div>` : "";
+    const nativeIds = [...menu.lights || [], ...menu.temperatures || []];
+    const nativeVisualLayout = nativeIds.length ? `<div class="visual-layout native-visual-layout"><strong>Arrange controls on the Echo</strong><p class="hint">Use the same width, height and order controls for lights and temperature readings.</p><div class="visual-layout-grid">${nativeIds.map((id, itemIndex) => {
+      const layout = menu.item_layouts?.[id] || {};
+      const width = Math.max(1, Math.min(Number(menu.columns) || 3, Number(layout.width) || 1));
+      const height = Math.max(1, Math.min(2, Number(layout.height) || 1));
+      const item = lights.find((light) => light.entity_id === id) || temperatures.find((sensor) => sensor.entity_id === id);
+      const itemType = lights.some((light) => light.entity_id === id) ? "Light" : "Temperature";
+      const itemLabel = item?.attributes?.friendly_name || id;
+      return `<article class="visual-layout-item span-${width} row-${height}"><span class="visual-layout-name">${escapeHtml(itemLabel)}</span><span class="visual-layout-type">${itemType}</span><span class="visual-layout-size">${width} wide \xB7 ${height} high</span><div class="visual-layout-actions"><button type="button" data-native-move="up" data-native-id="${escapeHtml(id)}" ${itemIndex === 0 ? "disabled" : ""}>\u2191</button><button type="button" data-native-move="down" data-native-id="${escapeHtml(id)}" ${itemIndex === nativeIds.length - 1 ? "disabled" : ""}>\u2193</button><button type="button" data-native-size="narrower" data-native-id="${escapeHtml(id)}">\u2212</button><button type="button" data-native-size="wider" data-native-id="${escapeHtml(id)}">+</button><button type="button" data-native-size="shorter" data-native-id="${escapeHtml(id)}">\u2212</button><button type="button" data-native-size="taller" data-native-id="${escapeHtml(id)}">+</button></div></article>`;
+    }).join("")}</div></div>` : "";
+    const canvasEntities = [
+      ...(menu.lights || []).map((id) => ({ id: `light:${id}`, kind: "Light", label: lights.find((item) => item.entity_id === id)?.attributes?.friendly_name || id, image: "", width: Number(menu.item_layouts?.[id]?.width) || 1, height: Number(menu.item_layouts?.[id]?.height) || 1 })),
+      ...(menu.temperatures || []).map((id) => ({ id: `sensor:${id}`, kind: "Temperature", label: temperatures.find((item) => item.entity_id === id)?.attributes?.friendly_name || id, image: "", width: Number(menu.item_layouts?.[id]?.width) || 1, height: Number(menu.item_layouts?.[id]?.height) || 1 })),
+      ...availableCameraIds.map((id) => ({ id: `camera:${id}`, kind: "Camera", label: cameras.find((camera) => camera.entityId === id)?.label || id, image: cameras.find((camera) => camera.entityId === id)?.pictureUrl || "", width: Math.max(1, Math.min(arrangerColumns, Number(spans[id]) || 1)), height: tileRowSpan(cameraHeights[id]) })),
+      ...(menu.lovelace_card_ids || []).map((id) => ({ id: `card:${id}`, kind: "Card", label: lovelaceCards.find((card) => card.id === id)?.name || id, image: "", width: Number(menu.lovelace_card_layouts?.[id]?.width) || 1, height: Number(menu.lovelace_card_layouts?.[id]?.height) || 1 }))
+    ];
+    const canvasIds = new Set(canvasEntities.map((item) => item.id));
+    const canvasOrder = [...(menu.canvas_order || []).filter((id) => canvasIds.has(id)), ...canvasEntities.map((item) => item.id).filter((id) => !(menu.canvas_order || []).includes(id))];
+    const unifiedCanvas = canvasEntities.length ? `<div class="visual-layout unified-canvas" data-unified-canvas="${escapeHtml(menu.id)}"><strong>Menu canvas</strong><p class="hint">Drag any camera, saved card, light, or temperature item to reorder it. Every item uses the same resize controls and the preview follows this canvas.</p><div class="visual-layout-grid" style="grid-template-columns:repeat(${arrangerColumns},minmax(0,1fr))">${canvasOrder.map((id) => {
+      const item = canvasEntities.find((entry) => entry.id === id);
+      const layout = menu.canvas_layouts?.[id] || item;
+      return `<article class="visual-layout-item unified-canvas-item span-${Math.max(1, Math.min(arrangerColumns, Number(layout.width) || 1))} row-${Math.max(1, Math.min(3, Number(layout.height) || 1))}" draggable="true" data-canvas-item="${escapeHtml(id)}" title="Drag to move ${escapeHtml(item.label)}">${item.image ? `<img src="${escapeHtml(item.image)}" alt="" aria-hidden="true">` : ""}<span class="visual-layout-name">${escapeHtml(item.label)}</span><span class="visual-layout-type">${escapeHtml(item.kind)}</span><span class="visual-layout-size">${Math.max(1, Number(layout.width) || 1)} wide \xB7 ${Math.max(1, Number(layout.height) || 1)} high</span><div class="visual-layout-actions"><button type="button" data-canvas-size="narrower" data-canvas-id="${escapeHtml(id)}">\u2212</button><button type="button" data-canvas-size="wider" data-canvas-id="${escapeHtml(id)}">+</button><button type="button" data-canvas-size="shorter" data-canvas-id="${escapeHtml(id)}">\u2212</button><button type="button" data-canvas-size="taller" data-canvas-id="${escapeHtml(id)}">+</button></div></article>`;
+    }).join("")}</div></div>` : "";
+    const cardPicker = menu.action === "navigate" ? "" : `<details class="content-picker card-content-picker" data-menu-picker="cards" ${pickerOpen.cards ?? false ? "open" : ""}><summary>Cards \xB7 ${selectedCards.size} selected</summary><div class="card-picker"><div class="hint">Choose saved cards to add as tiles in this menu. Standalone menu buttons are managed separately from saved cards.</div>${lovelaceCards.map((card) => {
+      const selected = selectedCards.has(card.id);
+      return `<div class="custom-card-choice" data-card-layout="${escapeHtml(card.id)}"><label class="camera"><input type="checkbox" data-menu-lovelace-card value="${escapeHtml(card.id)}" ${selected ? "checked" : ""}>${escapeHtml(card.name)}${card.missing ? " (missing from holder)" : ""}</label></div>`;
+    }).join("") || `<div class="hint">No cards are available. Open the Custom Card Holder and Sync card library.</div>`}</div><div class="hint">Arrange cards with the other menu tiles in the canvas below.</div></details>`;
+    const menuOpen = rememberedOpenMenuId === menu.id;
+    return `<details class="menu-config" data-menu-card="${escapeHtml(menu.id)}" ${menuOpen ? "open" : ""}>
+      <summary>Menu ${index + 1}: ${escapeHtml(menu.label)}<span class="menu-summary"> \xB7 ${menu.action === "navigate" ? "Navigation" : tileCountLabel((menu.cameras || []).length + (menu.lights || []).length + (menu.temperatures || []).length + selectedCardIds.length)} \xB7 Order ${index + 1}</span></summary>
+      <section class="menu-editor-group menu-settings-panel"><header class="menu-editor-heading"><div><h3>Menu settings</h3><p>Set up the button that opens this Dash page.</p></div></header><div class="row"><label>Menu name <input type="text" data-menu-label value="${escapeHtml(menu.label)}"></label><label class="icon-field">Icon (optional)<span class="icon-control"><span class="icon-preview" data-icon-preview>${menu.icon ? `<ha-icon icon="${escapeHtml(menu.icon)}"></ha-icon>` : "No icon"}</span><input type="text" data-menu-icon value="${escapeHtml(menu.icon)}" placeholder="Leave blank for no icon"><details class="icon-picker"><summary>Choose icon</summary><label>Icon follows state (optional)<input type="text" list="menu-icon-state-entities-${escapeHtml(menu.id)}" data-menu-icon-entity value="${escapeHtml(menu.icon_entity || "")}" placeholder="Search by name or entity ID">${iconStateOptions(`menu-icon-state-entities-${menu.id}`, iconStateEntities)}</label><input type="search" data-icon-search placeholder="Search all Material Design icons"><div class="icon-options">${MENU_ICON_CHOICES.map(([value, label]) => iconChoiceMarkup(value, label)).join("")}</div><div class="icon-search-status hint"></div></details></span></label></div>
+      <div class="row"><label>Action <select data-menu-action><option value="view" ${menu.action === "navigate" ? "" : "selected"}>Show this menu</option><option value="navigate" ${menu.action === "navigate" ? "selected" : ""}>Navigate to Dashboard</option></select></label>${menu.action === "navigate" ? `${destinationSelect}${customDestination}` : ""}</div>
+      <div class="row"><label>Menu order <select data-menu-order>${menuProfiles.map((_, position) => `<option value="${position + 1}" ${position === index ? "selected" : ""}>${position + 1}</option>`).join("")}</select></label><label class="menu-default-choice"><input type="checkbox" data-menu-default ${config.default_menu_id && config.default_menu_id === menu.id || !config.default_menu_id && index === 0 ? "checked" : ""}> Default landing menu</label></div><div class="hint">The default landing menu opens first on the Echo. Choosing it here clears the previous default.</div>${menu.action === "navigate" ? `<div class="hint">Choose any available Home Assistant dashboard or view. Custom paths are limited to this Home Assistant instance and open in the current session without changing the Echo assignment.</div>${dashboardDestinationsLoading ? `<div class="hint">Loading dashboards and views\u2026</div>` : ""}${dashboardDestinationsError ? `<div class="hint">Could not load the dashboard list: ${escapeHtml(dashboardDestinationsError)}</div>` : ""}` : ""}
+       <button type="button" data-remove-menu ${menuProfiles.length <= 1 ? "disabled" : ""}>Remove menu</button></section>${menu.action === "navigate" ? "" : `<section class="menu-editor-group dash-contents-panel"><header class="menu-editor-heading"><div><h3>Dash contents</h3><p>Choose the cards and Home Assistant items that appear on this menu.</p></div></header>${cardPicker}<div class="menu-entity-content"><header class="menu-editor-heading entity-content-heading"><div><h4>Home Assistant entities</h4><p>Choose cameras, lights, and temperature sensors. The area filter below applies only to these entities, never to saved cards.</p></div></header><div class="row">${areaSelect.replace("Area filter", "Entity area filter")}</div>${areaRegistryError ? `<div class="hint">Area filters are unavailable: ${escapeHtml(areaRegistryError)}</div>` : areaRegistryLoading ? `<div class="hint">Loading Home Assistant areas\u2026</div>` : `<div class="hint">Filter the entity lists by Home Assistant area, then choose what to show.</div>`}
+       <details class="content-picker" data-menu-picker="cameras" ${pickerOpen.cameras ?? false ? "open" : ""}><summary>Cameras \xB7 ${(menu.cameras || []).length} selected</summary>${menuCameras.length ? menuCameras.map((camera) => `<div class="camera-choice"><label class="camera"><input type="checkbox" data-menu-camera value="${escapeHtml(camera.entityId)}" ${(menu.cameras || []).includes(camera.entityId) ? "checked" : ""}>${escapeHtml(camera.label)}</label>${cameraAppearance(fields, camera, menu.id)}</div>`).join("") : `<div class="hint">No cameras are available in this area.</div>`}</details>
+      <details class="content-picker" data-menu-picker="lights" ${pickerOpen.lights ?? false ? "open" : ""}><summary>Choose lights \xB7 ${(menu.lights || []).length} selected</summary>${menuLights.length ? menuLights.map((light) => {
+      const selected = (menu.lights || []).includes(light.entity_id);
+      const order = selected ? (menu.lights || []).indexOf(light.entity_id) + 1 : 0;
+      return `<div class="camera-choice"><label class="camera"><input type="checkbox" data-menu-light value="${escapeHtml(light.entity_id)}" ${selected ? "checked" : ""}>${escapeHtml(light.attributes?.friendly_name || light.entity_id)}</label>${selected ? `<label class="light-order">Order <select data-light-order data-light-id="${escapeHtml(light.entity_id)}">${(menu.lights || []).map((_, index2) => `<option value="${index2 + 1}" ${order === index2 + 1 ? "selected" : ""}>${index2 + 1}</option>`).join("")}</select></label>` : ""}</div>`;
+    }).join("") : `<div class="hint">No lights are available in this area.</div>`}</details>
+      <details class="content-picker" data-menu-picker="temperatures" ${pickerOpen.temperatures ?? false ? "open" : ""}><summary>Temperature sensors \xB7 ${(menu.temperatures || []).length} selected</summary>${menuTemperatures.length ? menuTemperatures.map((sensor) => `<label class="camera"><input type="checkbox" data-menu-temperature value="${escapeHtml(sensor.entity_id)}" ${(menu.temperatures || []).includes(sensor.entity_id) ? "checked" : ""}>${escapeHtml(sensor.attributes?.friendly_name || sensor.entity_id)}</label>`).join("") : `<div class="hint">No temperature sensors are available in this area.</div>`}</details></div></section>`}
+      ${unifiedCanvas}${cameraVisualLayout}${nativeVisualLayout}${visualLayout}
+    </details>`;
+  }).join("");
+  return { markup, orderedMenuCameras };
+}
+function menuStructure(menuProfiles, selectedMenuId) {
+  return `<aside class="menu-workspace-list"><div class="panel-heading"><div><span class="eyebrow">STRUCTURE</span><h4>Dashboard menus <em>${menuProfiles.length}</em></h4></div></div><p class="hint">Choose a menu to edit its content.</p><ol>${menuProfiles.map((menu, index) => {
+    const selected = menu.id === selectedMenuId;
+    return `<li><button type="button" data-menu-focus="${escapeHtml(menu.id)}" class="${selected ? "selected" : ""}" ${selected ? 'aria-current="true"' : ""}><span class="menu-number">${index + 1}</span><span class="menu-list-copy"><strong>${escapeHtml(menu.label)}</strong><small>${menu.action === "navigate" ? "Navigation" : tileCountLabel((menu.cameras?.length || 0) + (menu.lights?.length || 0) + (menu.temperatures?.length || 0) + (menu.lovelace_card_ids?.length || 0))}</small></span></button></li>`;
+  }).join("")}</ol><button type="button" id="add-menu" class="secondary-action">\uFF0B Add menu</button></aside>`;
+}
+function setMenuSelectionState(button, selected) {
+  button.classList.toggle("selected", selected);
+  if (selected) button.setAttribute("aria-current", "true");
+  else button.removeAttribute("aria-current");
+}
+function menuContentMarkup(menuProfiles, menuWorkspaceList, menuEditors2) {
+  return `<div class="section" id="dashboard-content"><h3>Menus &amp; Content (${menuProfiles.length})</h3><div class="hint">Choose a menu from the list, then edit its content in the panel beside it.</div><div class="menus-workspace">${menuWorkspaceList}<div class="menu-workspace-editor">${menuEditors2}</div></div></div>`;
+}
+function arrangeMenuPanels(root, selectedMenu, cameras, _hass, menuPreviewMarkup) {
+  const menuSection = root.querySelector("#dashboard-content");
+  menuSection?.querySelectorAll(".menus-workspace > .menu-workspace-list").forEach((node) => node.remove());
+  const previewWorkspace = menuSection?.querySelector(".menus-workspace");
+  if (previewWorkspace) {
+    const previewPanels = Array.from(previewWorkspace.querySelectorAll(":scope > .menu-preview-panel"));
+    previewPanels.slice(1).forEach((panel) => panel.remove());
+    if (!previewPanels[0]) previewWorkspace.insertAdjacentHTML("beforeend", `<aside class="menu-preview-panel"><div class="panel-heading"><div><span class="eyebrow">PREVIEW</span><h4>Menu layout</h4></div></div><p class="hint">A scaled Show 8 preview using the draft menu layout.</p><div data-menu-preview>${menuPreviewMarkup(selectedMenu)}</div><div class="preview-note">The Echo uses the selected device and its available entities when this Dash is applied.</div></aside>`);
+    extendPreviewColumnOptions(previewWorkspace);
+  }
+  const combinedPreviewPanel = menuSection?.querySelector(".menu-preview-panel");
+  const combinedPreview = combinedPreviewPanel?.querySelector("[data-menu-preview]");
+  if (combinedPreviewPanel && combinedPreview) {
+    root.querySelectorAll("[data-menu-card] > .visual-layout").forEach((layout) => {
+      layout.dataset.menuOwner = layout.closest("[data-menu-card]")?.dataset.menuCard || "";
+      layout.hidden = layout.dataset.menuOwner !== (selectedMenu?.id || "");
+      combinedPreviewPanel.insertBefore(layout, combinedPreview);
+    });
+    root.querySelectorAll(".camera-visual-layout [data-camera-layout]").forEach((tile) => {
+      const actions = tile.querySelector(".visual-layout-actions");
+      const id = tile.dataset.cameraLayout || "";
+      const imageUrl = String(cameras.find((camera) => camera.entityId === id)?.pictureUrl || _hass?.states?.[id]?.attributes?.entity_picture || "");
+      if (imageUrl && !tile.querySelector(".camera-arranger-image")) {
+        tile.style.position = "relative";
+        const image = document.createElement("img");
+        image.className = "camera-arranger-image";
+        image.src = imageUrl;
+        image.alt = "";
+        image.setAttribute("aria-hidden", "true");
+        image.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.3;pointer-events:none;z-index:0";
+        tile.prepend(image);
+        Array.from(tile.children).forEach((child) => {
+          if (child !== image) {
+            child.style.position = "relative";
+            child.style.zIndex = "1";
+          }
+        });
+      }
+      if (actions && id && !actions.querySelector("[data-camera-settings]")) actions.insertAdjacentHTML("beforeend", `<button type="button" class="camera-settings-cog" data-camera-settings="${escapeHtml(id)}" aria-label="Open camera settings">\u2699</button>`);
+    });
+  }
+  const menuDefaultsPanel = menuSection?.querySelector(".menu-secondary-settings");
+  const previewPanel = menuSection?.querySelector(".menu-preview-panel");
+  if (menuDefaultsPanel && previewPanel) previewPanel.after(menuDefaultsPanel);
+  return { menuSection, previewPanel };
+}
+function markSelectedMenu(menuSection, selectedMenu, selectedMenuId, menuProfiles) {
+  menuSection?.querySelectorAll("[data-menu-card]").forEach((card) => {
+    card.hidden = card.dataset.menuCard !== selectedMenuId;
+  });
+  const menuEditor = menuSection?.querySelector(".menu-workspace-editor");
+  menuEditor?.insertAdjacentHTML("afterbegin", `<div class="selected-menu-heading" data-selected-menu-heading><div><span class="eyebrow">EDITING MENU</span><h4>${escapeHtml(selectedMenu?.label || "Choose a menu")}</h4><p>Configure the button and the content it shows on the Echo.</p></div><span class="editing-badge">Editing</span></div>`);
+  const selectedMenuCard = menuEditor?.querySelector(`[data-menu-card="${CSS.escape(selectedMenuId)}"]`);
+  const menuHeading = menuSection?.querySelector("h3");
+  if (menuHeading) menuHeading.textContent = `Menus & Content (${menuProfiles.length})`;
+  return selectedMenuCard;
+}
+
 // src/editor/workspace.ts
+var BUILDER_VERSION = "0.2.22";
 function workspaceMarkup(context) {
   const {
     builderPath,
@@ -2944,7 +3240,7 @@ function workspaceMarkup(context) {
 }
 function insertAppHeader(root, context) {
   const { owner, savedProfiles, selectedProfileId } = context;
-  root.querySelector(".section-nav")?.insertAdjacentHTML("beforebegin", `<header class="builder-app-header"><div class="brand-mark" aria-hidden="true"><span></span><span></span></div><div class="brand-copy"><strong>Echo Dash Builder</strong></div><div class="header-spacer"></div><span class="header-dash-name">${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "Choose a Dash")}</span><button type="button" id="header-save-profile" ${selectedProfileId ? "" : "disabled"}>Save Draft</button><button type="button" data-section-target="menus">Edit menus</button><button type="button" data-section-target="deployment" class="primary-action">Review deployment <span aria-hidden="true">\u2197</span></button></header>`);
+  root.querySelector(".section-nav")?.insertAdjacentHTML("beforebegin", `<header class="builder-app-header"><div class="brand-mark" aria-hidden="true"><span></span><span></span></div><div class="brand-copy"><strong>Echo Dash Builder</strong><small>v${BUILDER_VERSION}</small></div><div class="header-spacer"></div><span class="header-dash-name">${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "Choose a Dash")}</span><button type="button" id="header-save-profile" ${selectedProfileId ? "" : "disabled"}>Save Draft</button><button type="button" data-section-target="menus">Edit menus</button><button type="button" data-section-target="deployment" class="primary-action">Review deployment <span aria-hidden="true">\u2197</span></button></header>`);
 }
 function decorateOverview(root, context) {
   const {
@@ -3084,9 +3380,7 @@ function bindWorkspace(root, context) {
     owner.selectedMenuId = button.dataset.menuFocus || "";
     owner.rememberSelectedMenu();
     root.querySelectorAll("[data-menu-focus]").forEach((item) => {
-      item.classList.toggle("selected", item === button);
-      if (item === button) item.setAttribute("aria-current", "true");
-      else item.removeAttribute("aria-current");
+      setMenuSelectionState(item, item === button);
     });
     const preview = root.querySelector("[data-menu-preview]");
     const currentMenu = owner.config.menus?.find((menu) => menu.id === owner.selectedMenuId) || menuProfiles.find((menu) => menu.id === owner.selectedMenuId);
@@ -3919,285 +4213,23 @@ function bindIconPickers(root, loadIcons, updateMenus, updateToggles) {
   }));
 }
 
-// src/editor/camera-fields.ts
-function cameraFields(config, cameras, hass, entityAreas, openCameraSettings) {
-  const overlays = config.camera_overlays || {};
-  const spans = config.camera_spans || {};
-  const cameraRefreshIntervals = config.camera_refresh_intervals || {};
-  const cameraHeights = config.camera_heights || {};
-  const detectionTypes = Array.isArray(config.detection_types) && config.detection_types.length ? config.detection_types : [
-    { id: "person", label: "Person", match: "person", animation: "soft-pulse", color: "#ffc107", show_badge: false, badge_text: "Person" },
-    { id: "dog", label: "Dog", match: "dog", animation: "soft-pulse", color: "#0876d1", show_badge: true, badge_text: "Dog" }
-  ];
-  const cameraDetections = { ...config.camera_detections || {} };
-  for (const [camera, entity] of Object.entries(config.camera_person_entities || {})) {
-    if (!cameraDetections[camera]?.length && entity) cameraDetections[camera] = [{ id: "person", type_id: "person", entity }];
-  }
-  const iconStateEntities = getIconStateEntities(hass?.states);
-  const cameraRefreshInterval = Math.max(100, Number(config.camera_refresh_interval || config.refresh_interval || 3e3));
-  const configuredOrder = Array.isArray(config.camera_order) ? config.camera_order : [];
-  const cameraOrder = [...configuredOrder.filter((entity) => cameras.some((camera) => camera.entityId === entity)), ...cameras.filter((camera) => !configuredOrder.includes(camera.entityId)).map((camera) => camera.entityId)];
-  const orderedCameras = [...cameras].sort((a, b) => cameraOrder.indexOf(a.entityId) - cameraOrder.indexOf(b.entityId));
-  const actionLibrary = Array.isArray(config.action_library) ? config.action_library.map((action, index) => ({ id: String(action.id || `action-${index + 1}`), label: String(action.label || `Action ${index + 1}`), service: String(action.service || ""), target_entity: String(action.target_entity || ""), icon: String(action.icon || ""), enabled: action.enabled !== false })) : [];
-  const cameraActionOptions = (entity) => {
-    const assigned = Array.isArray(config.camera_actions?.[entity]) ? config.camera_actions[entity] : [];
-    return `<div class="camera-actions" data-camera-actions="${escapeHtml(entity)}"><strong>Camera actions</strong><p class="hint">Reusable TECHO5 buttons assigned to this camera. Order is per camera.</p>${assigned.map((id, index) => {
-      const action = actionLibrary.find((item) => item.id === id);
-      return `<div class="camera-action-row"><select data-camera-action-select><option value="">No action</option>${actionLibrary.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === id ? "selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}</select><button type="button" title="Move up" aria-label="Move action up" data-camera-action-move="up" data-camera-action-index="${index}">\u2191</button><button type="button" title="Move down" aria-label="Move action down" data-camera-action-move="down" data-camera-action-index="${index}">\u2193</button><button type="button" title="Remove action" aria-label="Remove action" data-camera-action-remove data-camera-action-index="${index}">\xD7</button>${action ? `<small>${escapeHtml(action.service)}${action.target_entity ? `:${escapeHtml(action.target_entity)}` : ""}</small>` : ""}</div>`;
-    }).join("") || `<span class="hint">No buttons assigned.</span>`}<button type="button" data-camera-action-add="${escapeHtml(entity)}">Add action</button></div>`;
-  };
-  return {
-    overlays,
-    spans,
-    cameraRefreshIntervals,
-    cameraHeights,
-    detectionTypes,
-    cameraDetections,
-    iconStateEntities,
-    cameraRefreshInterval,
-    cameraOrder,
-    actionLibrary,
-    cameraActionOptions,
-    hass,
-    entityAreas,
-    openCameraSettings
-  };
+// src/editor/clip-target.ts
+function dashCastReady(hass) {
+  return Boolean(hass?.services?.echo_dash_builder?.deploy_dashcast) && (hass?.states?.["sensor.echo_dash_builder_status"] ?? hass?.states?.["sensor.dashcast_deployment_status"])?.attributes?.credential_configured !== false;
 }
-function cameraAppearance(fields, camera, menuId) {
-  const {
-    overlays,
-    spans,
-    cameraRefreshIntervals,
-    cameraHeights,
-    detectionTypes,
-    cameraDetections,
-    cameraRefreshInterval,
-    cameraOrder,
-    cameraActionOptions,
-    hass,
-    entityAreas,
-    openCameraSettings
-  } = fields;
-  const o = overlays[camera.entityId] || {};
-  const span = Math.max(1, Math.min(3, Number(spans[camera.entityId]) || 1));
-  const height = tileRowSpan(cameraHeights[camera.entityId]);
-  const refreshOverride = Number(cameraRefreshIntervals[camera.entityId]) || 0;
-  const position = cameraOrder.indexOf(camera.entityId) + 1;
-  const stateKey = `${menuId}::${camera.entityId}`;
-  const settingsOpen = openCameraSettings[stateKey] ?? false;
-  const cameraArea = entityAreas[camera.entityId] || "";
-  const cameraWords = `${camera.entityId} ${camera.label}`.toLowerCase().replace(/[_-]+/g, " ").split(/\s+/).filter((word) => word.length > 2 && !["camera"].includes(word));
-  const detectionOptions = (type) => Object.values(hass?.states || {}).filter((state) => {
-    const entity = String(state.entity_id || "");
-    const text = `${entity} ${state.attributes?.friendly_name || ""}`.toLowerCase().replace(/[_-]+/g, " ");
-    const typeWords = String(type.match || type.label || "").toLowerCase().replace(/[_-]+/g, " ").split(/\s+/).filter(Boolean);
-    const supportedSignal = entity.startsWith("binary_sensor.") || entity.startsWith("sensor.") && /(active\s+)?count|occupancy/i.test(text);
-    return supportedSignal && typeWords.some((word) => text.includes(word)) && (cameraArea ? entityAreas[entity] === cameraArea : cameraWords.some((word) => text.includes(word)));
-  }).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
-  const detectionRows = detectionTypes.map((type) => {
-    const choices = detectionOptions(type);
-    const current = (cameraDetections[camera.entityId] || []).find((item) => item.type_id === type.id)?.entity || "";
-    return `<label>${escapeHtml(type.label)} entity <select data-camera-detection="${escapeHtml(`${camera.entityId}::${type.id}`)}"><option value="">No ${escapeHtml(type.label)} alert</option>${choices.map((state) => `<option value="${escapeHtml(state.entity_id)}" ${state.entity_id === current ? "selected" : ""}>${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</select></label>`;
-  }).join("");
-  return `<details class="camera-appearance" data-camera-appearance="${escapeHtml(stateKey)}" ${settingsOpen ? "open" : ""}>
-        <summary aria-label="Expand camera settings"></summary>
-        <div class="camera-settings-row"><label>Show name <input type="checkbox" data-overlay-show="${escapeHtml(camera.entityId)}" ${o.show !== false ? "checked" : ""}></label>
-        <label class="overlay-position ${o.show === false ? "overlay-position-hidden" : ""}">Name position <select data-overlay-h="${escapeHtml(camera.entityId)}"><option value="left" ${o.horizontal === "left" || !o.horizontal ? "selected" : ""}>Left</option><option value="center" ${o.horizontal === "center" ? "selected" : ""}>Centre</option><option value="right" ${o.horizontal === "right" ? "selected" : ""}>Right</option></select></label>
-        <label class="overlay-position ${o.show === false ? "overlay-position-hidden" : ""}">Vertical position <select data-overlay-v="${escapeHtml(camera.entityId)}"><option value="top" ${o.vertical === "top" ? "selected" : ""}>Top</option><option value="bottom" ${o.vertical !== "top" ? "selected" : ""}>Bottom</option></select></label>
-        
-        <label>Image refresh <select data-camera-refresh="${escapeHtml(camera.entityId)}"><option value="0" ${refreshOverride === 0 ? "selected" : ""}>Use default (${cameraRefreshInterval < 1e3 ? `${cameraRefreshInterval} ms` : `${cameraRefreshInterval / 1e3}s`})</option>${[40, 100, 250, 500, 1e3, 2e3, 3e3, 5e3, 1e4, 15e3].map((value) => `<option value="${value}" ${refreshOverride === value ? "selected" : ""}>${value === 40 ? "40 ms (25 fps, maximum load)" : value === 100 ? "100 ms (10 fps)" : value === 250 ? "250 ms (4 fps)" : value === 500 ? "500 ms (2 fps)" : `${value / 1e3}s`}</option>`).join("")}</select></label><label>Image fit <select data-camera-fit="${escapeHtml(camera.entityId)}"><option value="adaptive" ${o.fit !== "contain" && o.fit !== "cover" ? "selected" : ""}>Adaptive (fill tile)</option><option value="contain" ${o.fit === "contain" ? "selected" : ""}>Contain (show whole feed)</option><option value="cover" ${o.fit === "cover" ? "selected" : ""}>Cover (fill and crop)</option></select></label>${detectionRows}</div>
-        <div class="hint">These settings apply wherever this camera is used.</div>${cameraActionOptions(camera.entityId)}</details>`;
-}
-function detectionMarkup({ detectionTypes }) {
-  return detectionTypes.map((type) => `<details class="toggle-config" data-detection-type="${escapeHtml(type.id)}"><summary>${escapeHtml(type.label)} detection style</summary><div class="row"><label>Type name <input type="text" data-detection-label value="${escapeHtml(type.label)}"></label><label>Match words <input type="text" data-detection-match value="${escapeHtml(type.match || type.label)}" placeholder="person, dog, car"></label><label>Animation <select data-detection-animation><option value="solid" ${type.animation === "solid" ? "selected" : ""}>Solid glow</option><option value="soft-pulse" ${!type.animation || type.animation === "soft-pulse" ? "selected" : ""}>Soft pulse</option><option value="beacon" ${type.animation === "beacon" ? "selected" : ""}>Beacon pulse</option><option value="corner" ${type.animation === "corner" ? "selected" : ""}>Corner indicator</option><option value="glow-badge" ${type.animation === "glow-badge" ? "selected" : ""}>Glow plus badge</option><option value="none" ${type.animation === "none" ? "selected" : ""}>None</option></select></label><label class="colour-field">Glow colour <input type="color" data-detection-color value="${escapeHtml(/^#[0-9a-f]{6}$/i.test(type.color || "") ? type.color : "#ffc107")}"></label><label class="toggle-sync"><input type="checkbox" data-detection-badge ${type.show_badge ? "checked" : ""}> Show badge</label><label>Badge text <input type="text" data-detection-badge-text value="${escapeHtml(type.badge_text || type.label)}"></label></div><button type="button" data-remove-detection-type="${escapeHtml(type.id)}">Remove type</button></details>`).join("");
-}
-function setupMarkup({ detectionTypes, cameraRefreshInterval }, savedCardLibrary, detectionEditors) {
-  return `<div class="section" id="system-setup"><h3>System Setup</h3>${savedCardLibrary}<div class="system-setup-card"><h4>Camera and detection defaults</h4><div class="row"><label>Default camera image refresh <select id="camera-refresh-default">${[100, 250, 500, 1e3, 2e3, 3e3, 5e3, 1e4, 15e3].map((value) => `<option value="${value}" ${cameraRefreshInterval === value ? "selected" : ""}>${value === 100 ? "Every 100 ms (10 fps, maximum load)" : value === 250 ? "Every 250 ms (4 fps, high load)" : value === 500 ? "Every 500 ms (2 fps)" : `Every ${value / 1e3} seconds`}</option>`).join("")}</select></label></div><div class="hint">Per-camera overrides remain inside each camera.</div><div class="detection-settings"><h4>Detection styles (${detectionTypes.length})</h4><div class="hint">Types are discovered from matching entity names.</div>${detectionEditors}<button id="add-detection-type" type="button">Add detection type</button></div></div></div>`;
-}
-
-// src/editor/menu-view.ts
-function menuEditors({
-  entities,
-  fields,
-  cardLibrary,
-  config,
-  areas,
-  entityAreas,
-  menuAreaFilters,
-  areaRegistryLoading,
-  areaRegistryError,
-  dashboardDestinations,
-  dashboardDestinationsError,
-  dashboardDestinationsLoading,
-  openMenuCards,
-  openMenuPickers
-}) {
-  const { cameras, lights, temperatures, menuProfiles } = entities;
-  const { spans, cameraHeights, iconStateEntities, cameraOrder } = fields;
-  const orderedMenuCameras = (menu) => [...menu?.cameras || []].sort((a, b) => {
-    const aIndex = cameraOrder.indexOf(a);
-    const bIndex = cameraOrder.indexOf(b);
-    return (aIndex < 0 ? Number.MAX_SAFE_INTEGER : aIndex) - (bIndex < 0 ? Number.MAX_SAFE_INTEGER : bIndex);
-  });
-  const rememberedOpenMenuId = menuProfiles.find((menu) => openMenuCards[menu.id])?.id || "";
-  const markup = menuProfiles.map((menu, index) => {
-    const isLightsMenu = /lights?/i.test(menu.label);
-    const pickerOpen = openMenuPickers[menu.id] || {};
-    const currentArea = menuAreaFilters[menu.id] || "";
-    const matchesArea = (entityId) => currentArea === "" ? true : currentArea === "__no_area__" ? !entityAreas[entityId] : entityAreas[entityId] === currentArea;
-    const menuCameras = cameras.filter((camera) => matchesArea(camera.entityId));
-    const menuLights = lights.filter((light) => matchesArea(String(light.entity_id)));
-    const menuTemperatures = temperatures.filter((sensor) => matchesArea(String(sensor.entity_id)));
-    const areaSelect = `<label class="area-filter">Area filter <select data-menu-area><option value="" ${currentArea === "" ? "selected" : ""}>All areas</option><option value="__no_area__" ${currentArea === "__no_area__" ? "selected" : ""}>No area assigned</option>${areas.map((area) => `<option value="${escapeHtml(area.area_id)}" ${currentArea === area.area_id ? "selected" : ""}>${escapeHtml(area.name)}</option>`).join("")}</select></label>`;
-    const destination = String(menu.destination || "");
-    const destinationIsListed = dashboardDestinations.some((item) => item.path === destination);
-    const destinationSelect = `<label>Dashboard/view <select data-menu-destination><option value="">Select a dashboard or view</option>${dashboardDestinations.map((item) => `<option value="${escapeHtml(item.path)}" ${item.path === destination ? "selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}<option value="__custom__" ${destination && !destinationIsListed ? "selected" : ""}>Custom path\u2026</option></select></label>`;
-    const customDestination = destination && !destinationIsListed ? `<label>Custom path <input type="text" data-menu-custom-destination value="${escapeHtml(destination)}" placeholder="/lovelace/0"></label>` : "";
-    const selectedCards = new Set(Array.isArray(menu.lovelace_card_ids) && menu.lovelace_card_ids.length ? menu.lovelace_card_ids : menu.lovelace_card_id ? [menu.lovelace_card_id] : []);
-    const lovelaceCards = cardLibrary.filter((card) => !card.missing || selectedCards.has(card.id));
-    for (const id of selectedCards) {
-      if (!lovelaceCards.some((card) => card.id === id)) {
-        lovelaceCards.push({ id, name: id, fingerprint: "", source_dashboard: "", source_view: "", source_position: 0, card_type: "unknown", missing: true });
-      }
+function bindClipTarget(value, target, hass) {
+  const visit = (node) => {
+    if (Array.isArray(node)) return node.map(visit);
+    if (!node || typeof node !== "object") return node;
+    if (node.type === "custom:echo-frigate-events-card") {
+      const services = hass?.services?.esphome || {};
+      const name = [target.actionPrefix, target.key].map((prefix) => prefix + "_play_video").find((candidate) => Object.hasOwnProperty.call(services, candidate));
+      if (!name) throw new Error(`${target.label} has no ESPHome play_video action. Choose another Echo or remove Clips.`);
+      return { ...node, play_video_action: "esphome." + name };
     }
-    const selectedCardIds = Array.from(selectedCards);
-    const cardLayouts = cardLayoutsFor(selectedCardIds, menu.lovelace_card_layouts);
-    const visualLayout = selectedCardIds.length ? `<div class="visual-layout" data-visual-layout-menu="${escapeHtml(menu.id)}"><strong>Arrange cards on the Echo</strong><p class="hint">Drag a card to move it. Use the buttons on a card to resize it. The preview uses the Echo grid and saves the layout immediately.</p><div class="visual-layout-grid">${[...selectedCardIds].sort((a, b) => (cardLayouts[a]?.order || 0) - (cardLayouts[b]?.order || 0)).map((id) => {
-      const card = lovelaceCards.find((item) => item.id === id);
-      const layout = cardLayouts[id] || { order: 1, width: 1, height: 1 };
-      return `<article class="visual-layout-item span-${layout.width} row-${layout.height}" draggable="true" data-layout-drag="${escapeHtml(id)}" title="Drag to move ${escapeHtml(card?.name || id)}"><span class="visual-layout-name">${escapeHtml(card?.name || id)}</span><span class="visual-layout-type">Card</span><span class="visual-layout-size">${layout.width} wide \xB7 ${layout.height} high</span><div class="visual-layout-actions"><button type="button" data-layout-resize="narrower" data-layout-card="${escapeHtml(id)}" aria-label="Make ${escapeHtml(card?.name || id)} narrower">\u2212</button><button type="button" data-layout-resize="wider" data-layout-card="${escapeHtml(id)}" aria-label="Make ${escapeHtml(card?.name || id)} wider">+</button><button type="button" data-layout-resize="shorter" data-layout-card="${escapeHtml(id)}" aria-label="Make ${escapeHtml(card?.name || id)} shorter">\u2212</button><button type="button" data-layout-resize="taller" data-layout-card="${escapeHtml(id)}" aria-label="Make ${escapeHtml(card?.name || id)} taller">+</button></div></article>`;
-    }).join("")}</div><div class="hint">Width: \u2212/+ \xB7 Height: \u2212/+ \xB7 Drag cards to change their order.</div></div>` : "";
-    const selectedCameraIds = orderedMenuCameras(menu);
-    const availableCameraIds = selectedCameraIds.filter((id) => cameras.some((camera) => camera.entityId === id));
-    const unavailableCameraIds = selectedCameraIds.filter((id) => !cameras.some((camera) => camera.entityId === id));
-    const cameraLayout = cameraWallLayout(
-      availableCameraIds.map((id) => ({ span: Number(spans[id]) || 1, height: Number(cameraHeights[id]) || 1 })),
-      PREVIEW_WIDTH,
-      PREVIEW_CONTENT_HEIGHT,
-      Number(menu.columns) || 0,
-      Number(config.min_tile_width || 180),
-      Boolean((menu.lights || []).length || (menu.temperatures || []).length)
-    );
-    const arrangerColumns = cameraLayout?.columns || Math.max(1, Number(menu.columns) || 3);
-    const cameraVisualLayout = selectedCameraIds.length ? `<div class="visual-layout camera-visual-layout"><strong>Arrange cameras on the Echo</strong><p class="hint">The grid uses the same available cameras, columns, order and spans as the Echo preview. Selected cameras that are unavailable are listed separately and will not occupy a tile.</p><div class="visual-layout-grid" style="grid-template-columns:repeat(${arrangerColumns},minmax(0,1fr))">${availableCameraIds.map((id, cameraIndex) => {
-      const camera = cameras.find((item) => item.entityId === id);
-      const width = Math.max(1, Math.min(arrangerColumns, Number(spans[id]) || 1));
-      const height = Math.max(1, Math.min(2, Number(cameraHeights[id]) || 1));
-      const label = camera?.label || id;
-      return `<article class="visual-layout-item span-${width} row-${height}" draggable="true" data-camera-layout="${escapeHtml(id)}" title="Drag to move ${escapeHtml(label)}"><span class="visual-layout-name">${escapeHtml(label)}</span><span class="visual-layout-type">Camera</span><span class="visual-layout-size">${width} wide \xB7 ${height} high</span><div class="visual-layout-actions"><button type="button" data-camera-move="up" data-camera-id="${escapeHtml(id)}" aria-label="Move ${escapeHtml(label)} earlier" ${cameraIndex === 0 ? "disabled" : ""}>\u2191</button><button type="button" data-camera-move="down" data-camera-id="${escapeHtml(id)}" aria-label="Move ${escapeHtml(label)} later" ${cameraIndex === availableCameraIds.length - 1 ? "disabled" : ""}>\u2193</button><button type="button" data-camera-size="narrower" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} narrower">\u2212</button><button type="button" data-camera-size="wider" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} wider">+</button><button type="button" data-camera-size="shorter" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} shorter">\u2212</button><button type="button" data-camera-size="taller" data-camera-id="${escapeHtml(id)}" aria-label="Make ${escapeHtml(label)} taller">+</button></div></article>`;
-    }).join("")}</div>${unavailableCameraIds.length ? `<div class="visual-layout-unavailable"><strong>Unavailable cameras</strong><ul>${unavailableCameraIds.map((id) => `<li><span>${escapeHtml(id)}</span><small>Not available in Home Assistant; excluded from preview and Echo layout.</small></li>`).join("")}</ul></div>` : ""}</div>` : "";
-    const nativeIds = [...menu.lights || [], ...menu.temperatures || []];
-    const nativeVisualLayout = nativeIds.length ? `<div class="visual-layout native-visual-layout"><strong>Arrange controls on the Echo</strong><p class="hint">Use the same width, height and order controls for lights and temperature readings.</p><div class="visual-layout-grid">${nativeIds.map((id, itemIndex) => {
-      const layout = menu.item_layouts?.[id] || {};
-      const width = Math.max(1, Math.min(Number(menu.columns) || 3, Number(layout.width) || 1));
-      const height = Math.max(1, Math.min(2, Number(layout.height) || 1));
-      const item = lights.find((light) => light.entity_id === id) || temperatures.find((sensor) => sensor.entity_id === id);
-      const itemType = lights.some((light) => light.entity_id === id) ? "Light" : "Temperature";
-      const itemLabel = item?.attributes?.friendly_name || id;
-      return `<article class="visual-layout-item span-${width} row-${height}"><span class="visual-layout-name">${escapeHtml(itemLabel)}</span><span class="visual-layout-type">${itemType}</span><span class="visual-layout-size">${width} wide \xB7 ${height} high</span><div class="visual-layout-actions"><button type="button" data-native-move="up" data-native-id="${escapeHtml(id)}" ${itemIndex === 0 ? "disabled" : ""}>\u2191</button><button type="button" data-native-move="down" data-native-id="${escapeHtml(id)}" ${itemIndex === nativeIds.length - 1 ? "disabled" : ""}>\u2193</button><button type="button" data-native-size="narrower" data-native-id="${escapeHtml(id)}">\u2212</button><button type="button" data-native-size="wider" data-native-id="${escapeHtml(id)}">+</button><button type="button" data-native-size="shorter" data-native-id="${escapeHtml(id)}">\u2212</button><button type="button" data-native-size="taller" data-native-id="${escapeHtml(id)}">+</button></div></article>`;
-    }).join("")}</div></div>` : "";
-    const canvasEntities = [
-      ...(menu.lights || []).map((id) => ({ id: `light:${id}`, kind: "Light", label: lights.find((item) => item.entity_id === id)?.attributes?.friendly_name || id, image: "", width: Number(menu.item_layouts?.[id]?.width) || 1, height: Number(menu.item_layouts?.[id]?.height) || 1 })),
-      ...(menu.temperatures || []).map((id) => ({ id: `sensor:${id}`, kind: "Temperature", label: temperatures.find((item) => item.entity_id === id)?.attributes?.friendly_name || id, image: "", width: Number(menu.item_layouts?.[id]?.width) || 1, height: Number(menu.item_layouts?.[id]?.height) || 1 })),
-      ...availableCameraIds.map((id) => ({ id: `camera:${id}`, kind: "Camera", label: cameras.find((camera) => camera.entityId === id)?.label || id, image: cameras.find((camera) => camera.entityId === id)?.pictureUrl || "", width: Math.max(1, Math.min(arrangerColumns, Number(spans[id]) || 1)), height: tileRowSpan(cameraHeights[id]) })),
-      ...(menu.lovelace_card_ids || []).map((id) => ({ id: `card:${id}`, kind: "Card", label: lovelaceCards.find((card) => card.id === id)?.name || id, image: "", width: Number(menu.lovelace_card_layouts?.[id]?.width) || 1, height: Number(menu.lovelace_card_layouts?.[id]?.height) || 1 }))
-    ];
-    const canvasIds = new Set(canvasEntities.map((item) => item.id));
-    const canvasOrder = [...(menu.canvas_order || []).filter((id) => canvasIds.has(id)), ...canvasEntities.map((item) => item.id).filter((id) => !(menu.canvas_order || []).includes(id))];
-    const unifiedCanvas = canvasEntities.length ? `<div class="visual-layout unified-canvas" data-unified-canvas="${escapeHtml(menu.id)}"><strong>Menu canvas</strong><p class="hint">Drag any camera, saved card, light, or temperature item to reorder it. Every item uses the same resize controls and the preview follows this canvas.</p><div class="visual-layout-grid" style="grid-template-columns:repeat(${arrangerColumns},minmax(0,1fr))">${canvasOrder.map((id) => {
-      const item = canvasEntities.find((entry) => entry.id === id);
-      const layout = menu.canvas_layouts?.[id] || item;
-      return `<article class="visual-layout-item unified-canvas-item span-${Math.max(1, Math.min(arrangerColumns, Number(layout.width) || 1))} row-${Math.max(1, Math.min(3, Number(layout.height) || 1))}" draggable="true" data-canvas-item="${escapeHtml(id)}" title="Drag to move ${escapeHtml(item.label)}">${item.image ? `<img src="${escapeHtml(item.image)}" alt="" aria-hidden="true">` : ""}<span class="visual-layout-name">${escapeHtml(item.label)}</span><span class="visual-layout-type">${escapeHtml(item.kind)}</span><span class="visual-layout-size">${Math.max(1, Number(layout.width) || 1)} wide \xB7 ${Math.max(1, Number(layout.height) || 1)} high</span><div class="visual-layout-actions"><button type="button" data-canvas-size="narrower" data-canvas-id="${escapeHtml(id)}">\u2212</button><button type="button" data-canvas-size="wider" data-canvas-id="${escapeHtml(id)}">+</button><button type="button" data-canvas-size="shorter" data-canvas-id="${escapeHtml(id)}">\u2212</button><button type="button" data-canvas-size="taller" data-canvas-id="${escapeHtml(id)}">+</button></div></article>`;
-    }).join("")}</div></div>` : "";
-    const cardPicker = menu.action === "navigate" ? "" : `<details class="content-picker card-content-picker" data-menu-picker="cards" ${pickerOpen.cards ?? false ? "open" : ""}><summary>Cards \xB7 ${selectedCards.size} selected</summary><div class="card-picker"><div class="hint">Choose saved cards to add as tiles in this menu. Standalone menu buttons are managed separately from saved cards.</div>${lovelaceCards.map((card) => {
-      const selected = selectedCards.has(card.id);
-      return `<div class="custom-card-choice" data-card-layout="${escapeHtml(card.id)}"><label class="camera"><input type="checkbox" data-menu-lovelace-card value="${escapeHtml(card.id)}" ${selected ? "checked" : ""}>${escapeHtml(card.name)}${card.missing ? " (missing from holder)" : ""}</label></div>`;
-    }).join("") || `<div class="hint">No cards are available. Open the Custom Card Holder and Sync card library.</div>`}</div><div class="hint">Arrange cards with the other menu tiles in the canvas below.</div></details>`;
-    const menuOpen = rememberedOpenMenuId === menu.id;
-    return `<details class="menu-config" data-menu-card="${escapeHtml(menu.id)}" ${menuOpen ? "open" : ""}>
-      <summary>Menu ${index + 1}: ${escapeHtml(menu.label)}<span class="menu-summary"> \xB7 ${menu.action === "navigate" ? "Navigation" : tileCountLabel((menu.cameras || []).length + (menu.lights || []).length + (menu.temperatures || []).length + selectedCardIds.length)} \xB7 Order ${index + 1}</span></summary>
-      <section class="menu-editor-group menu-settings-panel"><header class="menu-editor-heading"><div><h3>Menu settings</h3><p>Set up the button that opens this Dash page.</p></div></header><div class="row"><label>Menu name <input type="text" data-menu-label value="${escapeHtml(menu.label)}"></label><label class="icon-field">Icon (optional)<span class="icon-control"><span class="icon-preview" data-icon-preview>${menu.icon ? `<ha-icon icon="${escapeHtml(menu.icon)}"></ha-icon>` : "No icon"}</span><input type="text" data-menu-icon value="${escapeHtml(menu.icon)}" placeholder="Leave blank for no icon"><details class="icon-picker"><summary>Choose icon</summary><label>Icon follows state (optional)<input type="text" list="menu-icon-state-entities-${escapeHtml(menu.id)}" data-menu-icon-entity value="${escapeHtml(menu.icon_entity || "")}" placeholder="Search by name or entity ID">${iconStateOptions(`menu-icon-state-entities-${menu.id}`, iconStateEntities)}</label><input type="search" data-icon-search placeholder="Search all Material Design icons"><div class="icon-options">${MENU_ICON_CHOICES.map(([value, label]) => iconChoiceMarkup(value, label)).join("")}</div><div class="icon-search-status hint"></div></details></span></label></div>
-      <div class="row"><label>Action <select data-menu-action><option value="view" ${menu.action === "navigate" ? "" : "selected"}>Show this menu</option><option value="navigate" ${menu.action === "navigate" ? "selected" : ""}>Navigate to Dashboard</option></select></label>${menu.action === "navigate" ? `${destinationSelect}${customDestination}` : ""}</div>
-      <div class="row"><label>Menu order <select data-menu-order>${menuProfiles.map((_, position) => `<option value="${position + 1}" ${position === index ? "selected" : ""}>${position + 1}</option>`).join("")}</select></label><label class="menu-default-choice"><input type="checkbox" data-menu-default ${config.default_menu_id && config.default_menu_id === menu.id || !config.default_menu_id && index === 0 ? "checked" : ""}> Default landing menu</label></div><div class="hint">The default landing menu opens first on the Echo. Choosing it here clears the previous default.</div>${menu.action === "navigate" ? `<div class="hint">Choose any available Home Assistant dashboard or view. Custom paths are limited to this Home Assistant instance and open in the current session without changing the Echo assignment.</div>${dashboardDestinationsLoading ? `<div class="hint">Loading dashboards and views\u2026</div>` : ""}${dashboardDestinationsError ? `<div class="hint">Could not load the dashboard list: ${escapeHtml(dashboardDestinationsError)}</div>` : ""}` : ""}
-       <button type="button" data-remove-menu ${menuProfiles.length <= 1 ? "disabled" : ""}>Remove menu</button></section>${menu.action === "navigate" ? "" : `<section class="menu-editor-group dash-contents-panel"><header class="menu-editor-heading"><div><h3>Dash contents</h3><p>Choose the cards and Home Assistant items that appear on this menu.</p></div></header>${cardPicker}<div class="menu-entity-content"><header class="menu-editor-heading entity-content-heading"><div><h4>Home Assistant entities</h4><p>Choose cameras, lights, and temperature sensors. The area filter below applies only to these entities, never to saved cards.</p></div></header><div class="row">${areaSelect.replace("Area filter", "Entity area filter")}</div>${areaRegistryError ? `<div class="hint">Area filters are unavailable: ${escapeHtml(areaRegistryError)}</div>` : areaRegistryLoading ? `<div class="hint">Loading Home Assistant areas\u2026</div>` : `<div class="hint">Filter the entity lists by Home Assistant area, then choose what to show.</div>`}
-       <details class="content-picker" data-menu-picker="cameras" ${pickerOpen.cameras ?? false ? "open" : ""}><summary>Cameras \xB7 ${(menu.cameras || []).length} selected</summary>${menuCameras.length ? menuCameras.map((camera) => `<div class="camera-choice"><label class="camera"><input type="checkbox" data-menu-camera value="${escapeHtml(camera.entityId)}" ${(menu.cameras || []).includes(camera.entityId) ? "checked" : ""}>${escapeHtml(camera.label)}</label>${cameraAppearance(fields, camera, menu.id)}</div>`).join("") : `<div class="hint">No cameras are available in this area.</div>`}</details>
-      <details class="content-picker" data-menu-picker="lights" ${pickerOpen.lights ?? false ? "open" : ""}><summary>Choose lights \xB7 ${(menu.lights || []).length} selected</summary>${menuLights.length ? menuLights.map((light) => {
-      const selected = (menu.lights || []).includes(light.entity_id);
-      const order = selected ? (menu.lights || []).indexOf(light.entity_id) + 1 : 0;
-      return `<div class="camera-choice"><label class="camera"><input type="checkbox" data-menu-light value="${escapeHtml(light.entity_id)}" ${selected ? "checked" : ""}>${escapeHtml(light.attributes?.friendly_name || light.entity_id)}</label>${selected ? `<label class="light-order">Order <select data-light-order data-light-id="${escapeHtml(light.entity_id)}">${(menu.lights || []).map((_, index2) => `<option value="${index2 + 1}" ${order === index2 + 1 ? "selected" : ""}>${index2 + 1}</option>`).join("")}</select></label>` : ""}</div>`;
-    }).join("") : `<div class="hint">No lights are available in this area.</div>`}</details>
-      <details class="content-picker" data-menu-picker="temperatures" ${pickerOpen.temperatures ?? false ? "open" : ""}><summary>Temperature sensors \xB7 ${(menu.temperatures || []).length} selected</summary>${menuTemperatures.length ? menuTemperatures.map((sensor) => `<label class="camera"><input type="checkbox" data-menu-temperature value="${escapeHtml(sensor.entity_id)}" ${(menu.temperatures || []).includes(sensor.entity_id) ? "checked" : ""}>${escapeHtml(sensor.attributes?.friendly_name || sensor.entity_id)}</label>`).join("") : `<div class="hint">No temperature sensors are available in this area.</div>`}</details></div></section>`}
-      ${unifiedCanvas}${cameraVisualLayout}${nativeVisualLayout}${visualLayout}
-    </details>`;
-  }).join("");
-  return { markup, orderedMenuCameras };
-}
-function menuStructure(menuProfiles, selectedMenuId) {
-  return `<aside class="menu-workspace-list"><div class="panel-heading"><div><span class="eyebrow">STRUCTURE</span><h4>Dashboard menus <em>${menuProfiles.length}</em></h4></div></div><p class="hint">Choose a menu to edit its content.</p><ol>${menuProfiles.map((menu, index) => {
-    const selected = menu.id === selectedMenuId;
-    const style = selected ? "background:#e8faff!important;color:#20243a!important;border:1px solid #13cde5!important;box-shadow:inset 3px 0 #13cde5!important" : "background:#fff!important;color:#20243a!important;border:1px solid #d8e1ef!important;box-shadow:none!important";
-    return `<li><button type="button" data-menu-focus="${escapeHtml(menu.id)}" class="${selected ? "selected" : ""}" style="${style}" ${selected ? 'aria-current="true"' : ""}><span class="menu-number">${index + 1}</span><span class="menu-list-copy"><strong>${escapeHtml(menu.label)}</strong><small>${menu.action === "navigate" ? "Navigation" : tileCountLabel((menu.cameras?.length || 0) + (menu.lights?.length || 0) + (menu.temperatures?.length || 0) + (menu.lovelace_card_ids?.length || 0))}</small></span></button></li>`;
-  }).join("")}</ol><button type="button" id="add-menu" class="secondary-action" style="background:#fff!important;color:#075bb0!important;border:1px dashed #13cde5!important">\uFF0B Add menu</button></aside>`;
-}
-function menuContentMarkup(menuProfiles, menuWorkspaceList, menuEditors2) {
-  return `<div class="section" id="dashboard-content"><h3>Menus &amp; Content (${menuProfiles.length})</h3><div class="hint">Choose a menu from the list, then edit its content in the panel beside it.</div><div class="menus-workspace">${menuWorkspaceList}<div class="menu-workspace-editor">${menuEditors2}</div></div></div>`;
-}
-function arrangeMenuPanels(root, selectedMenu, cameras, _hass, menuPreviewMarkup) {
-  const menuSection = root.querySelector("#dashboard-content");
-  menuSection?.querySelectorAll(".menus-workspace > .menu-workspace-list").forEach((node) => node.remove());
-  const previewWorkspace = menuSection?.querySelector(".menus-workspace");
-  if (previewWorkspace) {
-    const previewPanels = Array.from(previewWorkspace.querySelectorAll(":scope > .menu-preview-panel"));
-    previewPanels.slice(1).forEach((panel) => panel.remove());
-    if (!previewPanels[0]) previewWorkspace.insertAdjacentHTML("beforeend", `<aside class="menu-preview-panel"><div class="panel-heading"><div><span class="eyebrow">PREVIEW</span><h4>Menu layout</h4></div></div><p class="hint">A scaled Show 8 preview using the draft menu layout.</p><div data-menu-preview>${menuPreviewMarkup(selectedMenu)}</div><div class="preview-note">The Echo uses the selected device and its available entities when this Dash is applied.</div></aside>`);
-    extendPreviewColumnOptions(previewWorkspace);
-  }
-  const combinedPreviewPanel = menuSection?.querySelector(".menu-preview-panel");
-  const combinedPreview = combinedPreviewPanel?.querySelector("[data-menu-preview]");
-  if (combinedPreviewPanel && combinedPreview) {
-    root.querySelectorAll("[data-menu-card] > .visual-layout").forEach((layout) => {
-      layout.dataset.menuOwner = layout.closest("[data-menu-card]")?.dataset.menuCard || "";
-      layout.hidden = layout.dataset.menuOwner !== (selectedMenu?.id || "");
-      combinedPreviewPanel.insertBefore(layout, combinedPreview);
-    });
-    root.querySelectorAll(".camera-visual-layout [data-camera-layout]").forEach((tile) => {
-      const actions = tile.querySelector(".visual-layout-actions");
-      const id = tile.dataset.cameraLayout || "";
-      const imageUrl = String(cameras.find((camera) => camera.entityId === id)?.pictureUrl || _hass?.states?.[id]?.attributes?.entity_picture || "");
-      if (imageUrl && !tile.querySelector(".camera-arranger-image")) {
-        tile.style.position = "relative";
-        const image = document.createElement("img");
-        image.className = "camera-arranger-image";
-        image.src = imageUrl;
-        image.alt = "";
-        image.setAttribute("aria-hidden", "true");
-        image.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.3;pointer-events:none;z-index:0";
-        tile.prepend(image);
-        Array.from(tile.children).forEach((child) => {
-          if (child !== image) {
-            child.style.position = "relative";
-            child.style.zIndex = "1";
-          }
-        });
-      }
-      if (actions && id && !actions.querySelector("[data-camera-settings]")) actions.insertAdjacentHTML("beforeend", `<button type="button" class="camera-settings-cog" data-camera-settings="${escapeHtml(id)}" aria-label="Open camera settings">\u2699</button>`);
-    });
-  }
-  const menuDefaultsPanel = menuSection?.querySelector(".menu-secondary-settings");
-  const previewPanel = menuSection?.querySelector(".menu-preview-panel");
-  if (menuDefaultsPanel && previewPanel) previewPanel.after(menuDefaultsPanel);
-  return { menuSection, previewPanel };
-}
-function markSelectedMenu(menuSection, selectedMenu, selectedMenuId, menuProfiles) {
-  menuSection?.querySelectorAll("[data-menu-card]").forEach((card) => {
-    card.hidden = card.dataset.menuCard !== selectedMenuId;
-  });
-  const menuEditor = menuSection?.querySelector(".menu-workspace-editor");
-  menuEditor?.insertAdjacentHTML("afterbegin", `<div class="selected-menu-heading" data-selected-menu-heading><div><span class="eyebrow">EDITING MENU</span><h4>${escapeHtml(selectedMenu?.label || "Choose a menu")}</h4><p>Configure the button and the content it shows on the Echo.</p></div><span class="editing-badge">Editing</span></div>`);
-  const selectedMenuCard = menuEditor?.querySelector(`[data-menu-card="${CSS.escape(selectedMenuId)}"]`);
-  const menuHeading = menuSection?.querySelector("h3");
-  if (menuHeading) menuHeading.textContent = `Menus & Content (${menuProfiles.length})`;
-  return selectedMenuCard;
+    return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, visit(item)]));
+  };
+  return visit(value);
 }
 
 // src/editor/card-holder.ts
@@ -4357,7 +4389,7 @@ function bindTargetAndStandard(root, targets2, editor) {
       await editor.hass?.callService?.("switch", idle ? "turn_on" : "turn_off", { entity_id: target.idle });
       await applyEchoPresentationControls(root, target, editor);
       if (target.attachMode === "service") {
-        const backendDeploy = Boolean(editor.hass?.services?.echo_dash_builder?.deploy_dashcast);
+        const backendDeploy = dashCastReady(editor.hass);
         if (backendDeploy) {
           await editor.hass?.callService?.("echo_dash_builder", "deploy_dashcast", { device: target.actionPrefix, dashboard_path: `/${dashboard.url_path}`, mode, dashboard_entity: target.dashboard });
         } else {
@@ -4456,6 +4488,15 @@ var dashSettings = (config) => ({
   dashcast_enabled: Boolean(config.dashcast_enabled)
 });
 
+// src/editor/device-resolution.ts
+function targetClipResolution(target) {
+  const value = `${target?.key || ""} ${target?.label || ""}`.toLowerCase();
+  return /show\s*5|echo\s*5/.test(value) ? "show5" : "show8";
+}
+function targetClipResolutionLabel(target) {
+  return targetClipResolution(target) === "show5" ? "960 \xD7 480" : "1280 \xD7 800";
+}
+
 // src/editor/apply.ts
 function deploymentErrorMessage(error) {
   if (typeof error === "string") return error;
@@ -4521,7 +4562,7 @@ function bindManagedApply(root, context, editor) {
       const configuredMenus = getMenuProfiles(currentConfig, cameras, lights, temperatures);
       const invalidNavigation = configuredMenus.find((menu) => menu.action === "navigate" && !localDashboardPath(menu.destination));
       if (invalidNavigation) throw new Error(`Menu \u201C${invalidNavigation.label}\u201D needs a valid Home Assistant destination path, such as /lovelace/0.`);
-      const lovelaceCards = await resolveLovelaceCards((message) => editor.callWS(message), currentConfig, configuredMenus);
+      const lovelaceCards = bindClipTarget(await resolveLovelaceCards((message) => editor.callWS(message), currentConfig, configuredMenus), target, editor.hass);
       await editor.persistBuilderConfig(currentConfig);
       editor.config = { ...currentConfig, echo_managed: false };
       const existing = await editor.callWS({ type: "lovelace/dashboards/list" });
@@ -4553,7 +4594,10 @@ function bindManagedApply(root, context, editor) {
         title = suffix === 2 ? baseTitle : `${baseTitle} ${suffix - 1}`;
         created = await editor.callWS({ type: "lovelace/dashboards/create", url_path: urlPath, title, show_in_sidebar: false, require_admin: false });
       }
-      const menus = configuredMenus;
+      const menus = configuredMenus.map((menu) => ({
+        ...menu,
+        frigate_override: { ...menu.frigate_override, resolution: targetClipResolution(target) }
+      }));
       const strategyConfig = {
         type: "custom:echo-show",
         title,
@@ -4566,6 +4610,7 @@ function bindManagedApply(root, context, editor) {
         included_lights: currentConfig.included_lights,
         menu: currentConfig.menu,
         lovelace_cards: lovelaceCards,
+        frigate_defaults: { ...currentConfig.frigate_defaults, resolution: targetClipResolution(target) },
         kiosk_mode: kioskModeSetting(currentConfig.kiosk_mode, "enabled"),
         camera_overlays: currentConfig.camera_overlays,
         camera_spans: currentConfig.camera_spans,
@@ -4592,7 +4637,7 @@ function bindManagedApply(root, context, editor) {
       await editor.hass.callService("select", "select_option", { entity_id: target.dashboard, option: mode });
       await editor.hass.callService("switch", idle ? "turn_on" : "turn_off", { entity_id: target.idle });
       await applyEchoPresentationControls(root, target, editor);
-      const backendDeploy = Boolean(editor.hass.services?.echo_dash_builder?.deploy_dashcast);
+      const backendDeploy = dashCastReady(editor.hass);
       if (backendDeploy) {
         await editor.hass.callService("echo_dash_builder", "deploy_dashcast", { device: target.actionPrefix, dashboard_path: `/${urlPath}`, mode, dashboard_entity: target.dashboard });
       }
@@ -4781,6 +4826,172 @@ function bindDashboardMaintenance(root, editor) {
       button.disabled = false;
     }
   });
+}
+
+// src/editor/event-settings.ts
+var defaults = {
+  enabled: true,
+  frigate_client_id: "frigate",
+  cameras: [],
+  labels: [],
+  event_count: 20,
+  history_hours: 0,
+  columns: 4,
+  refresh_seconds: 30,
+  duration: 180,
+  resolution: "720p",
+  acceleration: "auto",
+  show_boxes: true,
+  show_confidence: true,
+  show_camera: true,
+  show_time: true
+};
+function bindEventSettings(root, config, hass, read, emit) {
+  const setup = root.querySelector("#system-setup");
+  if (!setup) return;
+  const status = Object.values(hass?.states || {}).find((state) => state.attributes?.frigate_sources && "credential_configured" in state.attributes);
+  const sources = status?.attributes?.frigate_sources || {};
+  const panel = document.createElement("section");
+  panel.className = "system-setup-card";
+  panel.innerHTML = `<h4>Frigate Events</h4>
+    <p class="hint">Set defaults for Echo Frigate Events cards. Save Draft, then apply each Dash to update its Echo. Standalone cards keep their own settings.</p>
+    <div class="row"><label>Settings for <select></select></label></div>
+    <div class="event-fields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:14px;align-items:end"></div>
+    <p class="hint">Leave cameras or detections empty for all. History of 0 includes all available events. Screen fit preserves proportions. GPU requires NVIDIA export support. Playback settings use the native integration.</p>`;
+  setup.querySelector(".saved-card-library")?.before(panel);
+  if (!panel.parentElement) setup.append(panel);
+  const scope = panel.querySelector("select");
+  scope.add(new Option("All Dashes", ""));
+  for (const menu of config.menus || []) scope.add(new Option("This Dash \xB7 " + menu.label, menu.id));
+  const fields = panel.querySelector(".event-fields");
+  function render() {
+    const current = read();
+    const menu = current.menus?.find((m) => m.id === scope.value);
+    const values = { ...defaults, ...current.frigate_defaults, ...menu?.frigate_override };
+    fields.replaceChildren();
+    function save(key, value) {
+      const now = read();
+      if (!menu) emit({ frigate_defaults: { ...now.frigate_defaults, [key]: value } });
+      else emit({ menus: now.menus?.map((m) => m.id === menu.id ? { ...m, frigate_override: { ...m.frigate_override, [key]: value } } : m) });
+    }
+    function field(title, control) {
+      const label = document.createElement("label");
+      label.style.cssText = "display:grid;gap:5px;min-width:0";
+      control.style.minWidth = "0";
+      label.append(title, control);
+      fields.append(label);
+    }
+    function choose(title, key, choices) {
+      const select = document.createElement("select");
+      for (const [id, text] of Object.entries(choices)) select.add(new Option(text, id));
+      select.value = String(values[key]);
+      select.onchange = () => {
+        save(key, select.value);
+        if (key === "frigate_client_id") {
+          save("cameras", []);
+          save("labels", []);
+          render();
+        }
+      };
+      field(title, select);
+    }
+    function number(title, key, min, max) {
+      const input = document.createElement("input");
+      input.type = "number";
+      input.min = String(min);
+      input.max = String(max);
+      input.value = String(values[key]);
+      input.onchange = () => {
+        const n = Math.min(max, Math.max(min, Math.round(input.valueAsNumber || min)));
+        input.value = String(n);
+        save(key, n);
+      };
+      field(title, input);
+    }
+    function toggle(title, key) {
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = Boolean(values[key]);
+      input.onchange = () => save(key, input.checked);
+      const label = document.createElement("label");
+      label.style.cssText = "display:flex;gap:8px;align-items:center;min-height:40px";
+      label.append(input, title);
+      fields.append(label);
+    }
+    toggle("Enable Frigate Events", "enabled");
+    const ids = /* @__PURE__ */ new Set([...Object.keys(sources), values.frigate_client_id]);
+    if (Object.keys(sources).length) choose("Frigate instance", "frigate_client_id", Object.fromEntries([...ids].map((id) => [id, id])));
+    else {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.value = values.frigate_client_id;
+      input.onchange = () => {
+        if (/^[\w-]+$/.test(input.value)) save("frigate_client_id", input.value);
+        else input.value = values.frigate_client_id;
+      };
+      field("Frigate instance ID", input);
+    }
+    for (const key of ["cameras", "labels"]) {
+      const options = sources[values.frigate_client_id]?.[key] || [];
+      const title = key === "cameras" ? "Cameras" : "Detection types";
+      if (!options.length) {
+        const input = document.createElement("input");
+        input.type = "text";
+        input.placeholder = "All \xB7 comma-separated names";
+        input.value = values[key].join(", ");
+        input.onchange = () => save(key, input.value.split(",").map((s) => s.trim()).filter(Boolean));
+        field(title, input);
+        continue;
+      }
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      details.append(summary);
+      const selected = new Set(values[key]);
+      const refresh = () => {
+        summary.textContent = title + " \xB7 " + (selected.size || "All");
+      };
+      refresh();
+      for (const name of /* @__PURE__ */ new Set([...options, ...selected])) {
+        const label = document.createElement("label");
+        label.style.display = "block";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = selected.has(name);
+        input.onchange = () => {
+          if (input.checked) selected.add(name);
+          else selected.delete(name);
+          save(key, [...selected]);
+          refresh();
+        };
+        label.append(input, " " + name);
+        details.append(label);
+      }
+      fields.append(details);
+    }
+    number("Event limit", "event_count", 1, 100);
+    number("History (hours)", "history_hours", 0, 8760);
+    number("Gallery columns", "columns", 1, 6);
+    number("Refresh (seconds)", "refresh_seconds", 10, 3600);
+    number("Maximum clip (seconds)", "duration", 3, 180);
+    choose("Playback resolution", "resolution", { "480p": "480p", "720p": "720p", show5: "Show 5 \xB7 960 \xD7 480", show8: "Show 8 \xB7 1280 \xD7 800" });
+    choose("Hardware acceleration", "acceleration", { auto: "Auto", gpu: "GPU (NVIDIA)", cpu: "CPU" });
+    toggle("Bounding boxes", "show_boxes");
+    toggle("Detection confidence", "show_confidence");
+    toggle("Camera name", "show_camera");
+    toggle("Timestamp", "show_time");
+    if (menu) {
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.textContent = "Use global defaults";
+      reset.onclick = () => {
+        emit({ menus: read().menus?.map((m) => m.id === menu.id ? { ...m, frigate_override: void 0 } : m) });
+        render();
+      };
+      fields.append(reset);
+    }
+  }
+  scope.onchange = render;
+  render();
 }
 
 // src/editor/discovery.ts
@@ -5214,11 +5425,11 @@ function bindHeaderCanvas(root, header, menuProfiles, { getCurrentConfig, getHas
 function mountHeaderDefaults(root, config, { emit }) {
   const systemSetup = root.querySelector("#system-setup");
   if (systemSetup && !systemSetup.querySelector("[data-menu-bar-active-color]")) {
-    const defaults = document.createElement("div");
-    defaults.className = "system-setup-card menu-bar-defaults";
-    defaults.innerHTML = `<h4>Menu bar defaults</h4><div class="row"><label>Active menu button colour <input type="color" data-menu-bar-active-color value="${escapeHtml(/^#[0-9a-f]{6}$/i.test(config.menu_bar_active_color || "") ? config.menu_bar_active_color : "#03a9f4")}"></label></div><p class="hint">Used when the current menu is highlighted in the menu bar. Individual item styling is available from each menu-bar item\u2019s cog.</p>`;
-    systemSetup.insertBefore(defaults, systemSetup.firstElementChild?.nextElementSibling || null);
-    defaults.querySelector("[data-menu-bar-active-color]")?.addEventListener("change", (event) => {
+    const defaults2 = document.createElement("div");
+    defaults2.className = "system-setup-card menu-bar-defaults";
+    defaults2.innerHTML = `<h4>Menu bar defaults</h4><div class="row"><label>Active menu button colour <input type="color" data-menu-bar-active-color value="${escapeHtml(/^#[0-9a-f]{6}$/i.test(config.menu_bar_active_color || "") ? config.menu_bar_active_color : "#03a9f4")}"></label></div><p class="hint">Used when the current menu is highlighted in the menu bar. Individual item styling is available from each menu-bar item\u2019s cog.</p>`;
+    systemSetup.insertBefore(defaults2, systemSetup.firstElementChild?.nextElementSibling || null);
+    defaults2.querySelector("[data-menu-bar-active-color]")?.addEventListener("change", (event) => {
       emit({ menu_bar_active_color: event.target.value }, true);
     });
   }
@@ -5300,7 +5511,7 @@ function bindToggleControls(root, { emit }, readMenuToggles) {
 
 // src/editor/deployment-view.ts
 function deploymentReadiness(targets2, hass, config, profileId, menuProfiles) {
-  const backendDashcastAvailable = Boolean(hass?.services?.echo_dash_builder?.deploy_dashcast);
+  const backendDashcastAvailable = dashCastReady(hass);
   const selectedTarget = String(config.echo_target || "");
   const selectedProfileId = String(profileId || config.active_profile_id || "");
   const cardLibrary = Array.isArray(config.card_library) ? config.card_library : [];
@@ -5353,7 +5564,9 @@ function deploymentReadiness(targets2, hass, config, profileId, menuProfiles) {
     selectedIdle,
     backendDashcastAvailable,
     missingAttachActions,
-    presentationControlMarkup
+    presentationControlMarkup,
+    clipResolution: targetClipResolution(activeTarget),
+    clipResolutionLabel: targetClipResolutionLabel(activeTarget)
   };
 }
 function managedListMarkup(managedDashboards, managedDashboardsError, targets2) {
@@ -5375,7 +5588,8 @@ function deploymentMarkup(view, managedDashboardList, staleCameraRefs, deploymen
     selectedIdle,
     backendDashcastAvailable,
     missingAttachActions,
-    presentationControlMarkup
+    presentationControlMarkup,
+    clipResolutionLabel
   } = view;
   return `<div class="section" id="echo-deployment"><h3>Deployment</h3><div class="save-explainer">Save Dash stores this named Dash in the library. Apply Dash to Echo saves it, creates or replaces the selected Echo dashboard, and attaches it to that device.</div><div class="hint">Your setups are saved in this builder and previewed here. Applying one creates its Echo dashboard; the previous dashboard made here for that Echo is removed after the new one is attached. The builder stays available for editing and preview.</div>
         <div class="deployment-layout"><div class="deployment-settings-panel"><h4>Device &amp; presentation</h4>
@@ -5384,8 +5598,9 @@ function deploymentMarkup(view, managedDashboardList, staleCameraRefs, deploymen
     return `<option value="${target.key}" ${target.key === selectedTarget ? "selected" : ""}>${escapeHtml(target.label)}${ready ? "" : " \u2014 setup needed"}</option>`;
   }).join("")}` : `<option value="">No TECHO5 devices discovered</option>`}</select></div>
         <div class="row"><label>Presentation</label><div class="fixed-setting" role="status">Streamed <span class="hint">(required for EchoShowDashBuilder)</span></div></div>
+        <div class="row"><label>Frigate event video size</label><div class="fixed-setting" role="status">${escapeHtml(clipResolutionLabel)} <span class="hint">(based on the selected Echo)</span></div></div>
         <div class="row"><input id="echo-idle" type="checkbox" ${selectedIdle ? "checked" : ""}><label for="echo-idle">Dashboard when idle</label></div>${presentationControlMarkup}
-        <div class="row"><label for="kiosk-mode">Kiosk on this Echo</label><select id="kiosk-mode"><option value="enabled" ${selectedKioskMode === "enabled" ? "selected" : ""}>Enabled</option><option value="disabled" ${selectedKioskMode === "disabled" ? "selected" : ""}>Disabled</option><option value="inherit" ${selectedKioskMode === "inherit" ? "selected" : ""}>Inherit</option></select></div><div class="hint">This setting is used only when applying this Dash to an Echo. It never changes the builder dashboard.</div></div><div class="dashcast-settings"><h4>DashCast connection</h4><div class="hint">DashCast server settings are managed centrally in <strong>Settings \u2192 Devices &amp; services \u2192 Echo Dash Builder</strong>. The server address and encrypted key are never edited or displayed in this Dash.</div>${backendDashcastAvailable ? `<div class="dashcast-backend-status" role="status">Central server profile available. Choose <strong>Streamed</strong> and save this Dash to use it.</div>` : `<div class="dashcast-backend-status" role="status">Central management is not loaded yet. Install or reload the Echo Dash Builder integration in Home Assistant, then reload this builder.</div>`}</div><div class="deployment-publish-panel"><h4>Readiness &amp; publish</h4><ul class="deployment-readiness">${readinessItems.map((item) => `<li class="${item.ok ? "ready" : "needs-attention"}">${item.ok ? "\u2713" : "!"} ${escapeHtml(item.label)}</li>`).join("")}</ul>
+        <div class="row"><label for="kiosk-mode">Kiosk on this Echo</label><select id="kiosk-mode"><option value="enabled" ${selectedKioskMode === "enabled" ? "selected" : ""}>Enabled</option><option value="disabled" ${selectedKioskMode === "disabled" ? "selected" : ""}>Disabled</option><option value="inherit" ${selectedKioskMode === "inherit" ? "selected" : ""}>Inherit</option></select></div><div class="hint">This setting is used only when applying this Dash to an Echo. It never changes the builder dashboard.</div></div><div class="dashcast-settings"><h4>DashCast connection</h4><div class="hint">DashCast server settings are managed centrally in <strong>Settings \u2192 Devices &amp; services \u2192 Echo Dash Builder</strong>. The server address and encrypted key are never edited or displayed in this Dash.</div>${backendDashcastAvailable ? `<div class="dashcast-backend-status" role="status">Central server profile available. Choose <strong>Streamed</strong> and save this Dash to use it.</div>` : `<div class="dashcast-backend-status" role="status">DashCast is optional. Apply uses the Echo\u2019s direct controls when DashCast is off.</div>`}</div><div class="deployment-publish-panel"><h4>Readiness &amp; publish</h4><ul class="deployment-readiness">${readinessItems.map((item) => `<li class="${item.ok ? "ready" : "needs-attention"}">${item.ok ? "\u2713" : "!"} ${escapeHtml(item.label)}</li>`).join("")}</ul>
         <div class="row deployment-actions"><button id="save-profile" type="button" ${selectedProfileId ? "" : "disabled"}>Save Dash</button><button id="echo-create-dashboard" type="button" ${dependencyIssues.length ? 'aria-describedby="deployment-troubleshooting-title"' : ""} ${canApplyDash ? "" : "disabled"}>Apply Dash to Echo</button><div class="action-feedback hint" aria-live="polite"><span id="save-profile-status"></span><span id="echo-create-status"></span></div></div>
         <div class="save-explainer">Save Dash updates the selected Dash in the library. Apply Dash to Echo saves that Dash, then creates or replaces the selected Echo dashboard.</div></div><div class="deployment-history-panel deployment-history-inline"><div><strong>Deployment history</strong><div class="hint">Applying a new setup replaces the previous builder dashboard for that same Echo.</div></div>${managedDashboardList}<div id="managed-delete-status" class="hint" aria-live="polite"></div></div></div>
         ${dependencyIssues.length || staleCameraRefs.length || missingAttachActions.length || deploymentError ? `<section class="deployment-troubleshooting" aria-labelledby="deployment-troubleshooting-title"><h4 id="deployment-troubleshooting-title">Troubleshooting</h4>${deploymentError ? `<div class="troubleshooting-item" role="alert"><strong>Apply failed</strong><p>${escapeHtml(deploymentError)}</p></div>` : ""}${dependencyIssues.length ? `<div class="troubleshooting-item"><strong>Apply is blocked because this Dash uses missing cards</strong><ul>${dependencyIssues.map((issue) => `<li>${escapeHtml(issue)}</li>`).join("")}</ul><p>Restore the listed cards in the Custom Card Holder, or replace their references in Menus &amp; Content. Then sync the card library.</p></div>` : ""}${staleCameraRefs.length ? `<p>These saved camera references are no longer registered in Home Assistant. They are excluded from the Echo layout, but their saved menu and camera settings remain until you remove them.</p><ul>${staleCameraRefs.map((entity) => `<li><code>${escapeHtml(entity)}</code></li>`).join("")}</ul><button type="button" id="remove-stale-cameras">Remove unavailable cameras</button><span id="stale-camera-status" class="hint" aria-live="polite"></span>` : ""}${missingAttachActions.length ? `<div class="troubleshooting-item"><strong>This Echo is discovered but not ready to attach</strong><p>Home Assistant is missing these live controls for this device:</p><ul>${missingAttachActions.map((action) => `<li><code>${escapeHtml(action)}</code></li>`).join("")}</ul><p>Update or reload this Echo\u2019s ESPHome firmware/integration so the listed control is exposed, confirm the device is online, then reload this builder. Apply will enable when all required controls are available.</p></div>` : ""}</section>` : ""}
@@ -5608,6 +5823,7 @@ function readCurrentConfig(root, config) {
     };
     return {
       id,
+      ...existing?.frigate_override ? { frigate_override: existing.frigate_override } : {},
       label: card.querySelector("[data-menu-label]")?.value.trim() || `Menu ${index + 1}`,
       icon: card.querySelector("[data-menu-icon]")?.value.trim() || "",
       icon_entity: card.querySelector("[data-menu-icon-entity]")?.value.trim() || "",
@@ -5777,6 +5993,7 @@ function readMenuProfiles(root, shadowRoot, config, menuProfiles) {
     };
     return {
       id,
+      ...existing?.frigate_override ? { frigate_override: existing.frigate_override } : {},
       label: card.querySelector("[data-menu-label]")?.value.trim() || `Menu ${index + 1}`,
       icon: card.querySelector("[data-menu-icon]")?.value.trim() || "",
       icon_placement: card.querySelector("[data-menu-icon-placement]")?.value === "center" ? "center" : card.querySelector("[data-menu-icon-placement]")?.value === "right" ? "right" : "left",
@@ -6218,7 +6435,7 @@ var precedenceCss = `
          from the shared palette tokens. */
       input[type=color]{display:none!important;pointer-events:none!important}
       /* One button contract across every Builder page. Only semantic variants and compact icon controls may differ. */
-      button:not(.section-nav-toggle):not(.section-nav button):not(.menu-bar-preview button):not(.header-grid button):not(.echo-preview-tiles button):not(.primary-action):not(.danger-action):not(.camera-settings-cog):not([data-camera-move]):not([data-camera-size]):not([data-native-move]):not([data-native-size]):not(.preview-tile-actions button):not(.preview-camera-overlay-actions button){min-height:40px!important;padding:9px 14px!important;border:1px solid var(--ui-accent)!important;border-radius:8px!important;background:var(--ui-accent)!important;color:#fff!important;font:inherit!important;font-size:.82rem!important;font-weight:700!important;line-height:1.15!important;box-shadow:none!important}button:not(.section-nav-toggle):not(.section-nav button):not(.menu-bar-preview button):not(.header-grid button):not(.echo-preview-tiles button):not(.primary-action):not(.danger-action):not(:disabled):not(.camera-settings-cog):not([data-camera-move]):not([data-camera-size]):not([data-native-move]):not([data-native-size]):not(.preview-tile-actions button):not(.preview-camera-overlay-actions button):hover{background:var(--ui-accent-strong)!important;border-color:var(--ui-accent-strong)!important;color:#fff!important}.primary-action,#header-save-profile{min-width:140px!important;min-height:40px!important;padding:9px 14px!important;border-radius:8px!important;font-size:.82rem!important;font-weight:700!important;line-height:1.15!important}.menu-bar-preview-tools>[data-preview-save-draft],.preview-layout-settings>[data-preview-save-draft],.preview-layout-settings>.preview-reset-layout{width:auto!important;min-width:140px!important;justify-self:end}.danger-action,[data-remove-menu-bar-item]{min-height:40px!important;padding:9px 14px!important;border-radius:8px!important;font-size:.82rem!important;font-weight:700!important;line-height:1.15!important}
+      button:not([data-menu-focus]):not(.section-nav-toggle):not(.section-nav button):not(.menu-bar-preview button):not(.header-grid button):not(.echo-preview-tiles button):not(.primary-action):not(.danger-action):not(.camera-settings-cog):not([data-camera-move]):not([data-camera-size]):not([data-native-move]):not([data-native-size]):not(.preview-tile-actions button):not(.preview-camera-overlay-actions button){min-height:40px!important;padding:9px 14px!important;border:1px solid var(--ui-accent)!important;border-radius:8px!important;background:var(--ui-accent)!important;color:#fff!important;font:inherit!important;font-size:.82rem!important;font-weight:700!important;line-height:1.15!important;box-shadow:none!important}button:not([data-menu-focus]):not(.section-nav-toggle):not(.section-nav button):not(.menu-bar-preview button):not(.header-grid button):not(.echo-preview-tiles button):not(.primary-action):not(.danger-action):not(:disabled):not(.camera-settings-cog):not([data-camera-move]):not([data-camera-size]):not([data-native-move]):not([data-native-size]):not(.preview-tile-actions button):not(.preview-camera-overlay-actions button):hover{background:var(--ui-accent-strong)!important;border-color:var(--ui-accent-strong)!important;color:#fff!important}.primary-action,#header-save-profile{min-width:140px!important;min-height:40px!important;padding:9px 14px!important;border-radius:8px!important;font-size:.82rem!important;font-weight:700!important;line-height:1.15!important}.menu-bar-preview-tools>[data-preview-save-draft],.preview-layout-settings>[data-preview-save-draft],.preview-layout-settings>.preview-reset-layout{width:auto!important;min-width:140px!important;justify-self:end}.danger-action,[data-remove-menu-bar-item]{min-height:40px!important;padding:9px 14px!important;border-radius:8px!important;font-size:.82rem!important;font-weight:700!important;line-height:1.15!important}
       #setup-library #add-profile,#setup-library #copy-profile,#setup-library #remove-profile{color:#fff!important;-webkit-text-fill-color:#fff!important;background:var(--ui-accent)!important;border-color:var(--ui-accent)!important}
       #setup-library button:disabled{color:#fff!important;-webkit-text-fill-color:#fff!important;background:var(--ui-accent)!important;border-color:var(--ui-accent)!important;opacity:1!important}
       /* Final contrast corrections for workspace menu rows and deployment preview actions. */
@@ -6651,6 +6868,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       deploymentError: this.deploymentError,
       standardDashboards: this.standardDashboards
     });
+    bindEventSettings(root, this.config, this._hass, () => this.getCurrentConfig(), (patch) => this.emit(patch, false));
     const headerControls = {
       getCurrentConfig: () => this.getCurrentConfig(),
       getHass: () => this._hass,
@@ -6713,9 +6931,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
         owner.rememberSelectedMenu();
         root.querySelectorAll("[data-menu-focus]").forEach((item) => {
           const selected = item.dataset.menuFocus === id;
-          item.classList.toggle("selected", selected);
-          if (selected) item.setAttribute("aria-current", "true");
-          else item.removeAttribute("aria-current");
+          setMenuSelectionState(item, selected);
         });
         root.querySelectorAll("[data-menu-card]").forEach((other) => {
           if (other !== card && other.open) other.open = false;
@@ -6969,6 +7185,337 @@ _EchoShowEditor.openMenuCards = {};
 _EchoShowEditor.openCameraSettings = {};
 var EchoShowEditor = _EchoShowEditor;
 if (!customElements.get("echo-show-editor")) customElements.define("echo-show-editor", EchoShowEditor);
+
+// src/echo-frigate-events-card.js
+var EchoFrigateEventsCard = class extends HTMLElement {
+  static getStubConfig() {
+    return { title: "Clips", frigate_client_id: "frigate", event_count: 20, columns: 4 };
+  }
+  static getConfigForm() {
+    return { schema: [
+      { name: "title", selector: { text: {} } },
+      { name: "frigate_client_id", label: "Frigate client ID", selector: { text: {} } },
+      ...["cameras", "labels", "zones"].map((name) => ({ name, selector: { select: { options: [], custom_value: true, multiple: true } } })),
+      { name: "event_count", selector: { number: { min: 1, max: 100, mode: "box" } } },
+      { name: "columns", selector: { number: { min: 1, max: 8, mode: "box" } } },
+      { name: "play_video_action", label: "Standalone Echo action (Apply Dash selects this automatically)", selector: { text: {} } }
+    ] };
+  }
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._events = [];
+    this._generation = 0;
+    this._busy = false;
+    this._started = false;
+  }
+  setConfig(config) {
+    if (!config || !/^[a-zA-Z0-9_-]+$/.test(config.frigate_client_id || "frigate"))
+      throw new Error("Invalid frigate_client_id");
+    if (config.play_video_action && !/^esphome\.[a-z0-9_]+_play_video$/.test(config.play_video_action || ""))
+      throw new Error("Set play_video_action to the Echo play_video action");
+    if (config.cameras && !Array.isArray(config.cameras)) throw new Error("cameras must be a list");
+    for (const field of ["labels", "zones", "cameras"]) {
+      if (config[field] && (!Array.isArray(config[field]) || config[field].some((x) => typeof x !== "string")))
+        throw new Error(field + " must be a list of names");
+    }
+    this.config = { ...config };
+    if (this.isConnected) this._schedule();
+    this._generation++;
+    this._events = [];
+    this._fingerprint = "";
+    this._render();
+    if (this._hass) this._load();
+  }
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._started && this.config) {
+      this._started = true;
+      this._load();
+    }
+  }
+  connectedCallback() {
+    this._schedule();
+    if (this._hass && this.config) this._load();
+  }
+  _schedule() {
+    clearInterval(this._timer);
+    this._timer = setInterval(
+      () => {
+        if (!document.hidden && this._hass) this._load();
+      },
+      Math.max(10, Math.min(3600, Number(this.config?.refresh_seconds) || 30)) * 1e3
+    );
+  }
+  disconnectedCallback() {
+    this._clearObservers();
+    clearInterval(this._timer);
+    clearInterval(this._elapsed);
+    clearTimeout(this._dismiss);
+    this._generation++;
+    this._fingerprint = "";
+  }
+  getCardSize() {
+    return 4;
+  }
+  async _load() {
+    if (!this.config || !this._hass || this._loading || this._busy) return;
+    if (this.config.enabled === false) return;
+    this._loading = true;
+    const gen = this._generation, c = this.config;
+    try {
+      const result = await this._hass.callWS({
+        type: "frigate/events/get",
+        has_clip: true,
+        instance_id: c.frigate_client_id || "frigate",
+        ...c.history_hours > 0 ? { after: Math.floor(Date.now() / 1e3 - c.history_hours * 3600) } : {},
+        ...c.cameras?.length ? { cameras: c.cameras } : {},
+        ...c.labels?.length ? { labels: c.labels } : {},
+        ...c.zones?.length ? { zones: c.zones } : {},
+        limit: Math.max(1, Math.min(100, Number(c.event_count) || 20))
+      });
+      const events = (typeof result === "string" ? JSON.parse(result) : result).filter((e) => e && typeof e.camera === "string" && Number.isFinite(e.start_time)).sort((a, b) => b.start_time - a.start_time);
+      if (gen !== this._generation || this._busy) return;
+      const fingerprint = JSON.stringify(events.map((e) => [e.id, e.camera, e.label, e.start_time, e.end_time, e.has_snapshot, e.data?.snapshot_frame_time]));
+      if (fingerprint !== this._fingerprint) {
+        this._events = events;
+        this._fingerprint = fingerprint;
+        this._render();
+      }
+      this._status(events.length ? "" : "No events found");
+    } catch (e) {
+      if (gen === this._generation && !this._busy) this._status("Unable to load Frigate events: " + (e.message || String(e)), true);
+    } finally {
+      this._loading = false;
+      if (gen !== this._generation && this.isConnected) this._load();
+    }
+  }
+  _status(message, error = false) {
+    const el = this.shadowRoot.querySelector(".status");
+    if (el) {
+      el.textContent = message;
+      el.classList.toggle("error", error);
+    }
+  }
+  _notice(message, kind, seconds) {
+    const box = this.shadowRoot.querySelector(".notice");
+    if (!box || !this.isConnected) return;
+    clearTimeout(this._dismiss);
+    box.dataset.kind = kind;
+    box.querySelector("strong").textContent = message;
+    box.querySelector("time").textContent = seconds == null ? "" : seconds + "s";
+    box.hidden = false;
+    if (box.showPopover && !box.matches(":popover-open")) box.showPopover();
+    if (kind !== "waiting") this._dismiss = setTimeout(() => {
+      box.hidden = true;
+      box.hidePopover?.();
+    }, kind === "error" ? 12e3 : 4500);
+  }
+  async _play(event, button) {
+    if (this._busy) return;
+    if (!this.config.play_video_action) {
+      this._notice("Apply this Dash to an Echo or set its playback action.", "error");
+      return;
+    }
+    this._busy = true;
+    const camera = event.camera.replaceAll("_", " ").replace(/\b\w/g, (x) => x.toUpperCase());
+    const started = Date.now();
+    const generation = this._generation;
+    this._notice("Preparing " + camera + " clip", "waiting", 0);
+    button?.setAttribute("aria-busy", "true");
+    this._elapsed = setInterval(() => {
+      const timer = this.shadowRoot.querySelector?.(".notice time");
+      if (timer) timer.textContent = Math.floor((Date.now() - started) / 1e3) + "s";
+    }, 1e3);
+    try {
+      const now = Math.floor(Date.now() / 1e3);
+      const start = Math.max(0, Math.floor(event.start_time) - 2);
+      const requestedEnd = Number.isFinite(event.end_time) && event.end_time > 0 ? Math.ceil(event.end_time) + 3 : start + 30;
+      const end = Math.min(requestedEnd, now - 1, start + 180);
+      if (end <= start) throw new Error("Recording is not available yet");
+      const data = {
+        instance_id: this.config.frigate_client_id || "frigate",
+        camera: event.camera,
+        start,
+        end,
+        play_action: this.config.play_video_action,
+        title: (event.camera + " \xB7 " + (event.label || "Event")).slice(0, 100)
+      };
+      const service = this.config.script || "frigate_play_on_echo";
+      if (!this.config.script && this._hass.services?.echo_dash_builder?.play_frigate_event) {
+        await this._hass.callService("echo_dash_builder", "play_frigate_event", {
+          instance_id: data.instance_id,
+          event_id: event.id,
+          play_action: data.play_action,
+          ...Object.fromEntries(["duration", "resolution", "acceleration"].filter((k) => this.config[k] != null).map((k) => [k, this.config[k]]))
+        });
+      } else if (this.config.script) {
+        await this._hass.callService("script", service, data);
+      } else if (this._hass.services?.script?.[service]) {
+        const reply = await this._hass.callWS({
+          type: "call_service",
+          domain: "script",
+          service,
+          service_data: { ...data, feedback: true },
+          return_response: true
+        });
+        const code = Number(reply?.response?.status);
+        if (code === 429) throw new Error("Another clip is being prepared. Try again shortly.");
+        if (code && code !== 200) throw new Error("Could not prepare this recording. Try another event.");
+      } else {
+        throw new Error("Enable Frigate playback in Echo Dash Builder settings.");
+      }
+      if (generation === this._generation) this._notice(camera + " sent to Echo", "sent");
+    } catch (e) {
+      const reason = String(e?.message || e);
+      const detail = /^(Another clip|Could not prepare|Recording is not|Enable Frigate|Frigate |This event|Select a configured|Selected Echo|The recording|Clip exceeds|Check the HA)/.test(reason) ? reason : "Playback failed. Try again.";
+      if (generation === this._generation) this._notice(camera + " \u2014 " + detail, "error");
+    } finally {
+      clearInterval(this._elapsed);
+      button?.removeAttribute("aria-busy");
+      this._busy = false;
+    }
+  }
+  _annotate(img, event, thumb) {
+    const d = event.data || {}, box = d.box, region = d.region;
+    const score = d.score ?? d.top_score;
+    if (!box || box.length !== 4 || !box.every(Number.isFinite)) return;
+    const [x, y, w, h] = box;
+    const aspect = region?.[3] / region?.[2];
+    if (!(aspect > 0 && Number.isFinite(aspect) && d.snapshot_area > 0 && w > 0 && h > 0)) return;
+    const W = Math.round(Math.sqrt(d.snapshot_area * aspect / (w * h))), H = Math.round(W / aspect);
+    const size = Math.max(300, Math.floor(Math.max(Math.round(w * W), Math.round(h * H)) * 1.1 / 4) * 4);
+    const off = (pos, length, dim) => Math.max(0, Math.min(dim - size, Math.floor((pos + length / 2) * dim - size / 2)));
+    const width = Math.min(W, size), height = Math.min(H, size);
+    const shape = document.createElement("span");
+    shape.className = "bounds";
+    const tag = document.createElement("span");
+    tag.className = "tag";
+    tag.textContent = [event.label, this.config.show_confidence !== false && Number.isFinite(score) ? Math.round(score * 100) + "%" : "", Math.round(d.snapshot_area)].filter(Boolean).join(" ");
+    thumb.append(shape, tag);
+    shape.hidden = this.config.show_boxes === false;
+    const resize = () => {
+      const scale = Math.min(thumb.clientWidth / width, thumb.clientHeight / height);
+      const left = (thumb.clientWidth - width * scale) / 2 + (x * W - off(x, w, W)) * scale;
+      const top = (thumb.clientHeight - height * scale) / 2 + (y * H - off(y, h, H)) * scale;
+      Object.assign(shape.style, { left: left + "px", top: top + "px", width: w * W * scale + "px", height: h * H * scale + "px" });
+      tag.style.top = Math.max(0, top - tag.offsetHeight) + "px";
+      tag.style.left = Math.max(0, Math.min(left, thumb.clientWidth - tag.offsetWidth)) + "px";
+    };
+    if (window.ResizeObserver) {
+      this._observers || (this._observers = []);
+      const observer = new ResizeObserver(resize);
+      observer.observe(thumb);
+      this._observers.push(observer);
+    }
+    resize();
+  }
+  _clearObservers() {
+    this._observers?.forEach((o) => o.disconnect());
+    this._observers = [];
+  }
+  _render() {
+    this._clearObservers();
+    const root = this.shadowRoot;
+    root.innerHTML = `<style>
+      :host{display:block} ha-card{padding:0 14px 14px;display:block}
+      .head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+      .title{font-size:20px;font-weight:500;color:var(--primary-text-color)}
+      .refresh{min-height:44px;padding:0 10px;border:0;background:transparent;color:var(--primary-color);cursor:pointer;font-size:14px}
+      .grid{display:grid;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));gap:8px}
+      button.event{padding:0;border:0;border-radius:10px;overflow:hidden;background:var(--secondary-background-color,#eee);color:var(--primary-text-color,#222);text-align:left;cursor:pointer;min-width:0;display:flex;flex-direction:column;align-items:stretch;font-family:inherit}
+      button.event:focus-visible{outline:2px solid var(--primary-color)}
+      .thumb{position:relative;aspect-ratio:16/9;background:#20252c;display:grid;place-items:center;color:#fff}
+      img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+      .play{position:absolute;right:6px;top:6px;border-radius:50%;background:#0009;color:white;width:30px;height:30px;display:grid;place-items:center;z-index:1}
+      .caption{padding:9px 10px;overflow:hidden}
+      .name,.meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .name{font-weight:600;font-size:15px;text-transform:capitalize}.meta{white-space:normal;overflow-wrap:anywhere;font-size:13px;line-height:1.45;color:var(--secondary-text-color,#666);margin-top:3px}
+      .notice{position:fixed;inset:auto 0 24px;margin:auto;z-index:9999;width:max-content;max-width:calc(100vw - 36px);box-sizing:border-box;padding:15px 20px;border:1px solid #ffffff40;border-radius:12px;background:#102330;color:white;box-shadow:0 4px 20px #0005;font:500 18px/1.3 system-ui;pointer-events:none;overflow-wrap:anywhere}
+      .notice:not([hidden]){display:flex;align-items:center;gap:14px}
+      .notice strong{font-weight:600}
+      .notice time{white-space:nowrap;flex:none;color:#89e6ff;font-variant-numeric:tabular-nums}
+      .notice time:empty{display:none}
+      .notice[data-kind=error]{background:#812622}
+      .notice[data-kind=waiting]::before,button[aria-busy] .play::before{content:"";width:18px;height:18px;flex:none;border:3px solid #ffffff50;border-top-color:#89e6ff;border-radius:50%;animation:spin 1s linear infinite}
+      button[aria-busy] .play{font-size:0;width:46px;height:46px}
+      button[aria-busy]{outline:3px solid #009fc5}
+      @keyframes spin{to{transform:rotate(360deg)}}
+      @media(prefers-reduced-motion:reduce){.notice::before,button[aria-busy] .play::before{animation:none!important}}
+      .status{font-size:13px;color:var(--secondary-text-color);margin-top:8px}.status:empty{display:none}.error{color:var(--error-color,#c33)}
+      @media(max-width:480px){.notice{padding:13px;font-size:16px;gap:9px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+      .thumb{overflow:hidden}
+      .bounds,.tag{position:absolute;pointer-events:none;box-sizing:border-box}
+      .bounds{border:2px solid #39d9ff;box-shadow:0 0 0 1px #002436}
+      .tag{background:#072d40;color:#fff;font:600 11px/1.4 system-ui;padding:0 4px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+      .stamp{position:absolute;bottom:0;left:0;right:0;background:linear-gradient(transparent,rgba(0,0,0,.87));color:white;padding:17px 7px 5px;display:flex;align-items:end;gap:5px;font-size:12px;line-height:1.2;font-variant-numeric:tabular-nums;pointer-events:none}
+      .stamp b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-transform:capitalize}
+      .stamp time{white-space:nowrap}
+      button.event{min-height:44px}
+    </style><ha-card><div class="head"><span class="title"></span><button class="refresh" type="button">Refresh</button></div><div class="grid"></div><div class="status" role="status"></div></ha-card><div class="notice" popover="manual" hidden><strong role="status"></strong><time aria-hidden="true"></time></div>`;
+    root.querySelector(".title").textContent = this.config?.title || "Frigate Events";
+    if (this.config?.enabled === false) {
+      root.querySelector(".refresh").remove();
+      root.querySelector(".status").textContent = "Frigate Events is off in System Setup.";
+      return;
+    }
+    root.querySelector(".refresh").onclick = () => this._load();
+    const grid = root.querySelector(".grid");
+    grid.style.setProperty("--cols", String(Math.max(1, Math.min(8, Math.floor(Number(this.config?.columns) || 4)))));
+    for (const e of this._events) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "event";
+      const thumb = document.createElement("div");
+      thumb.className = "thumb";
+      const play = document.createElement("span");
+      play.className = "play";
+      play.textContent = "\u25B6";
+      thumb.append(play);
+      const caption = document.createElement("span");
+      caption.className = "stamp";
+      const name = document.createElement("b");
+      name.textContent = e.camera.replaceAll("_", " ");
+      const date = new Date(e.start_time * 1e3);
+      const time = document.createElement("time");
+      time.textContent = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+      if (this.config.show_camera !== false) caption.append(name);
+      if (this.config.show_time !== false) caption.append(time);
+      if (caption.childElementCount) thumb.append(caption);
+      button.append(thumb);
+      button.title = [name.textContent, e.label, date.toLocaleString()].join(" \xB7 ");
+      button.onclick = () => this._play(e, button);
+      button.setAttribute("aria-label", "Play " + name.textContent + " " + (e.label || "Event") + " " + date.toLocaleString() + " on Echo");
+      grid.append(button);
+      if (e.id && this._hass) {
+        const instance = encodeURIComponent(this.config.frigate_client_id || "frigate");
+        const id = encodeURIComponent(e.id);
+        const img = document.createElement("img");
+        img.alt = "";
+        img.loading = "lazy";
+        const load = async (snapshot) => {
+          const path = snapshot ? "/api/frigate/" + instance + "/snapshot/" + id : "/api/frigate/" + instance + "/notifications/" + id + "/thumbnail.jpg";
+          try {
+            const r = await this._hass.callWS({ type: "auth/sign_path", path, expires: 3600 });
+            if (!r?.path) throw new Error();
+            img.onload = () => {
+              if (!snapshot && img.isConnected) this._annotate(img, e, thumb);
+            };
+            img.onerror = () => snapshot ? load(false) : img.remove();
+            img.src = r.path + (snapshot ? (r.path.includes("?") ? "&" : "?") + "bbox=" + (this.config.show_boxes === false || this.config.show_confidence === false ? 0 : 1) + "&crop=1&height=360&timestamp=0" : "");
+            thumb.prepend(img);
+          } catch {
+            if (snapshot) load(false);
+          }
+        };
+        load(e.has_snapshot !== false && !(e.data?.box && e.data?.region && e.data?.snapshot_area));
+      }
+    }
+  }
+};
+if (!customElements.get("echo-frigate-events-card")) customElements.define("echo-frigate-events-card", EchoFrigateEventsCard);
+window.customCards = window.customCards || [];
+if (!window.customCards.some((c) => c.type === "echo-frigate-events-card")) window.customCards.push({ type: "echo-frigate-events-card", name: "Echo Frigate Events", description: "Play Frigate events on a TECHO5 Echo" });
 
 // src/index.ts
 registerEchoDashboardStrategy();

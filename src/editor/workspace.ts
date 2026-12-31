@@ -6,6 +6,8 @@ import { escapeHtml } from "./fields";
 import { MAX_CONTENT_GRID_ROWS } from "../grid-size";
 import { setMenuSelectionState } from "./menu-view";
 
+const BUILDER_VERSION = "0.2.22";
+
 interface WorkspaceContext {
   [key: string]: any;
 }
@@ -33,7 +35,7 @@ export function workspaceMarkup(context: WorkspaceContext): string {
 
 export function insertAppHeader(root: ShadowRoot, context: WorkspaceContext): void {
   const { owner, savedProfiles, selectedProfileId } = context;
-    root.querySelector(".section-nav")?.insertAdjacentHTML("beforebegin", `<header class="builder-app-header"><div class="brand-mark" aria-hidden="true"><span></span><span></span></div><div class="brand-copy"><strong>Echo Dash Builder</strong></div><div class="header-spacer"></div><span class="header-dash-name">${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "Choose a Dash")}</span><button type="button" id="header-save-profile" ${selectedProfileId ? "" : "disabled"}>Save Draft</button><button type="button" data-section-target="menus">Edit menus</button><button type="button" data-section-target="deployment" class="primary-action">Review deployment <span aria-hidden="true">↗</span></button></header>`);
+    root.querySelector(".section-nav")?.insertAdjacentHTML("beforebegin", `<header class="builder-app-header"><div class="brand-mark" aria-hidden="true"><span></span><span></span></div><div class="brand-copy"><strong>Echo Dash Builder</strong><small>v${BUILDER_VERSION}</small></div><div class="header-spacer"></div><span class="header-dash-name">${escapeHtml(savedProfiles.find((profile) => profile.id === selectedProfileId)?.name || "Choose a Dash")}</span><button type="button" id="header-save-profile" ${selectedProfileId ? "" : "disabled"}>Save Draft</button><button type="button" data-section-target="menus">Edit menus</button><button type="button" data-section-target="deployment" class="primary-action">Review deployment <span aria-hidden="true">↗</span></button></header>`);
 
 }
 
