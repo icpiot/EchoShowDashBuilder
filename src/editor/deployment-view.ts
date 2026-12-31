@@ -36,8 +36,8 @@ export function deploymentReadiness(
   ];
   const activeTarget: any = targets.find((target) => target.key === selectedTarget);
   const missingAttachActions = activeTarget ? [
-    ...(activeTarget.hasServices === false && !activeTarget.canAttach ? [`esphome.${activeTarget.key}_dashboard_path`, `esphome.${activeTarget.key}_dashboard_show`] : []),
-    ...(backendDashcastAvailable && activeTarget.hasServerService === false ? [`esphome.${activeTarget.key}_dashboard_server`] : []),
+    ...(activeTarget.hasServices === false && !activeTarget.canAttach ? [`esphome.${activeTarget.actionPrefix || activeTarget.key}_dashboard_path`, `esphome.${activeTarget.actionPrefix || activeTarget.key}_dashboard_show`] : []),
+    ...(backendDashcastAvailable && activeTarget.hasServerService === false ? [`esphome.${activeTarget.actionPrefix || activeTarget.key}_dashboard_server`] : []),
   ] : [];
   const targetReady = Boolean(activeTarget?.canAttach && (!backendDashcastAvailable || activeTarget.hasServerService !== false));
   const canApplyDash = targetReady && Boolean(selectedProfileId) && dependencyIssues.length === 0;

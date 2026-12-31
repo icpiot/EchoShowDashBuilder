@@ -76,7 +76,7 @@ export async function listDestinations(
 
 export async function listAreas(
   callWS: CallWS,
-  complete: Complete<{ areas: Array<{ area_id: string; name: string }>; entityAreas: Record<string, string> }>,
+  complete: Complete<{ areas: Array<{ area_id: string; name: string }>; entityAreas: Record<string, string>; echoPrefixes: Record<string, string> }>,
 ) {
   let result: Parameters<typeof complete>[0];
   try {
@@ -89,24 +89,32 @@ export async function listAreas(
       .filter((area: any) => area?.area_id)
       .map((area: any) => ({ area_id: String(area.area_id), name: String(area.name || area.area_id) }))
       .sort((a, b) => a.name.localeCompare(b.name));
+    const deviceNames = new Map<string, string>();
+    const echoPrefixes: Record<string, string> = {};
     const deviceAreas = new Map<string, string>();
     for (const device of Array.isArray(devices) ? devices : []) {
+      // ESPHome registers actions under the original device name, even after a HA rename.
+      if (device?.id && device.name) deviceNames.set(device.id, device.name);
       if (device?.id && device?.area_id) deviceAreas.set(String(device.id), String(device.area_id));
     }
     const entityAreas: Record<string, string> = {};
     for (const entity of Array.isArray(entities) ? entities : []) {
       if (!entity?.entity_id) continue;
+      const name = deviceNames.get(entity.device_id);
+      if (name && entity.entity_id.endsWith("_dashboard_to_show")) {
+        echoPrefixes[entity.entity_id] = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+      }
       const areaId = entity.area_id || (entity.device_id ? deviceAreas.get(String(entity.device_id)) : "");
       if (areaId) entityAreas[String(entity.entity_id)] = String(areaId);
     }
-    result = { ok: true, value: { areas: areasByName, entityAreas } };
+    result = { ok: true, value: { areas: areasByName, entityAreas, echoPrefixes } };
   } catch (error) {
     result = { ok: false, error };
   }
   complete(result);
 }
 
-export function targets(hass?: Hass): EchoTarget[] {
+export function targets(hass?: Hass, echoPrefixes: Record<string, string> = {}): EchoTarget[] {
   const states = hass?.states || {};
   const esphomeServices = hass?.services?.esphome || {};
   const dashboardEntities = Object.keys(states).filter((entity) => entity.startsWith("select.") && entity.endsWith("_dashboard_to_show"));
@@ -120,7 +128,8 @@ export function targets(hass?: Hass): EchoTarget[] {
       .filter((name) => name.endsWith("_dashboard_path"))
       .map((name) => name.slice(0, -"_dashboard_path".length))
       .filter((prefix) => key.endsWith(`_${prefix}`) && hasPathAndShow(prefix));
-    const actionPrefix = hasPathAndShow(key) ? key : aliases.length === 1 ? aliases[0] : key;
+    const registered = echoPrefixes[dashboardToShow];
+    const actionPrefix = registered || (hasPathAndShow(key) ? key : aliases.length === 1 ? aliases[0] : key);
     const hasServices = hasPathAndShow(actionPrefix);
     const hasServerService = hasServices && Boolean(esphomeServices[`${actionPrefix}_dashboard_server`]);
     const hasDashboardEntities = Boolean(states[dashboard] && states[dashboardToShow] && Array.isArray(states[dashboardToShow]?.attributes?.options));

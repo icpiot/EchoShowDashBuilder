@@ -72,6 +72,7 @@ class EchoShowEditor extends HTMLElement {
   private dashboardDestinationsError = "";
   private areas: Array<{ area_id: string; name: string }> = [];
   private entityAreas: Record<string, string> = {};
+  private echoPrefixes: Record<string, string> = {};
   private areaRegistryLoaded = false;
   private areaRegistryLoading = false;
   private areaRegistryError = "";
@@ -211,6 +212,7 @@ class EchoShowEditor extends HTMLElement {
       if (result.ok) {
         this.areas = result.value.areas;
         this.entityAreas = result.value.entityAreas;
+        this.echoPrefixes = result.value.echoPrefixes;
         this.areaRegistryLoaded = true;
         this.areaRegistryError = "";
       } else {
@@ -221,7 +223,7 @@ class EchoShowEditor extends HTMLElement {
     });
   }
   private targets(): EchoTarget[] {
-    return targets(this._hass);
+    return targets(this._hass, this.echoPrefixes);
   }
   private render() {
     const owner = this;

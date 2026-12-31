@@ -15,7 +15,7 @@ export const precedenceCss = `
       #quick-start>.overview-hero{display:none!important}
       /* Final palette closure for legacy deployment preview fallbacks. */
       .deployment-device-screen{background:linear-gradient(135deg,#b8cbf6,#0876d1 55%,#b8ecf7)!important}
-      #echo-deployment #echo-create-dashboard:disabled{background:#edf1f7!important}
+      #echo-deployment #echo-create-dashboard:disabled{background:#edf1f7!important;color:var(--deployment-warning)!important;-webkit-text-fill-color:currentColor!important;opacity:1!important}
       .dash-apply-context strong{color:#062653!important}
       /* Menu-bar stat removal uses the same compact action contract as every
          other section button; destructive meaning comes from the label and

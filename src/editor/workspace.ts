@@ -6,7 +6,7 @@ import { escapeHtml } from "./fields";
 import { MAX_CONTENT_GRID_ROWS } from "../grid-size";
 import { setMenuSelectionState } from "./menu-view";
 
-const BUILDER_VERSION = "0.2.24";
+const BUILDER_VERSION = "0.2.25";
 
 interface WorkspaceContext {
   [key: string]: any;

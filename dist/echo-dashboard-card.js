@@ -3313,7 +3313,7 @@ function markSelectedMenu(menuSection, selectedMenu, selectedMenuId, menuProfile
 }
 
 // src/editor/workspace.ts
-var BUILDER_VERSION = "0.2.24";
+var BUILDER_VERSION = "0.2.25";
 function workspaceMarkup(context) {
   const {
     builderPath,
@@ -4856,23 +4856,30 @@ async function listAreas(callWS, complete) {
       callWS({ type: "config/device_registry/list" })
     ]);
     const areasByName = (Array.isArray(areas) ? areas : []).filter((area) => area?.area_id).map((area) => ({ area_id: String(area.area_id), name: String(area.name || area.area_id) })).sort((a, b) => a.name.localeCompare(b.name));
+    const deviceNames = /* @__PURE__ */ new Map();
+    const echoPrefixes = {};
     const deviceAreas = /* @__PURE__ */ new Map();
     for (const device of Array.isArray(devices) ? devices : []) {
+      if (device?.id && device.name) deviceNames.set(device.id, device.name);
       if (device?.id && device?.area_id) deviceAreas.set(String(device.id), String(device.area_id));
     }
     const entityAreas = {};
     for (const entity of Array.isArray(entities) ? entities : []) {
       if (!entity?.entity_id) continue;
+      const name = deviceNames.get(entity.device_id);
+      if (name && entity.entity_id.endsWith("_dashboard_to_show")) {
+        echoPrefixes[entity.entity_id] = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+      }
       const areaId = entity.area_id || (entity.device_id ? deviceAreas.get(String(entity.device_id)) : "");
       if (areaId) entityAreas[String(entity.entity_id)] = String(areaId);
     }
-    result = { ok: true, value: { areas: areasByName, entityAreas } };
+    result = { ok: true, value: { areas: areasByName, entityAreas, echoPrefixes } };
   } catch (error) {
     result = { ok: false, error };
   }
   complete(result);
 }
-function targets(hass) {
+function targets(hass, echoPrefixes = {}) {
   const states = hass?.states || {};
   const esphomeServices = hass?.services?.esphome || {};
   const dashboardEntities = Object.keys(states).filter((entity) => entity.startsWith("select.") && entity.endsWith("_dashboard_to_show"));
@@ -4883,7 +4890,8 @@ function targets(hass) {
     const friendly = String(states[dashboardToShow]?.attributes?.friendly_name || key.replace(/_/g, " "));
     const hasPathAndShow = (prefix) => Boolean(esphomeServices[`${prefix}_dashboard_path`] && esphomeServices[`${prefix}_dashboard_show`]);
     const aliases = Object.keys(esphomeServices).filter((name) => name.endsWith("_dashboard_path")).map((name) => name.slice(0, -"_dashboard_path".length)).filter((prefix) => key.endsWith(`_${prefix}`) && hasPathAndShow(prefix));
-    const actionPrefix = hasPathAndShow(key) ? key : aliases.length === 1 ? aliases[0] : key;
+    const registered = echoPrefixes[dashboardToShow];
+    const actionPrefix = registered || (hasPathAndShow(key) ? key : aliases.length === 1 ? aliases[0] : key);
     const hasServices = hasPathAndShow(actionPrefix);
     const hasServerService = hasServices && Boolean(esphomeServices[`${actionPrefix}_dashboard_server`]);
     const hasDashboardEntities = Boolean(states[dashboard] && states[dashboardToShow] && Array.isArray(states[dashboardToShow]?.attributes?.options));
@@ -5330,8 +5338,8 @@ function deploymentReadiness(targets2, hass, config, profileId, menuProfiles) {
   ];
   const activeTarget = targets2.find((target) => target.key === selectedTarget);
   const missingAttachActions = activeTarget ? [
-    ...activeTarget.hasServices === false && !activeTarget.canAttach ? [`esphome.${activeTarget.key}_dashboard_path`, `esphome.${activeTarget.key}_dashboard_show`] : [],
-    ...backendDashcastAvailable && activeTarget.hasServerService === false ? [`esphome.${activeTarget.key}_dashboard_server`] : []
+    ...activeTarget.hasServices === false && !activeTarget.canAttach ? [`esphome.${activeTarget.actionPrefix || activeTarget.key}_dashboard_path`, `esphome.${activeTarget.actionPrefix || activeTarget.key}_dashboard_show`] : [],
+    ...backendDashcastAvailable && activeTarget.hasServerService === false ? [`esphome.${activeTarget.actionPrefix || activeTarget.key}_dashboard_server`] : []
   ] : [];
   const targetReady = Boolean(activeTarget?.canAttach && (!backendDashcastAvailable || activeTarget.hasServerService !== false));
   const canApplyDash = targetReady && Boolean(selectedProfileId) && dependencyIssues.length === 0;
@@ -5906,7 +5914,7 @@ var foundationCss = `
       .save-explainer{padding:9px 10px;border-left:3px solid var(--primary-color,#03a9f4);background:color-mix(in srgb,var(--primary-color,#03a9f4) 7%,transparent);font-size:.92em;line-height:1.4}.menu-summary{opacity:.75;font-weight:400;font-size:.9em;margin-left:8px}.visual-layout{margin:10px 0;padding:12px;border:1px solid var(--builder-line);border-radius:8px;background:color-mix(in srgb,var(--primary-color,#0876d1) 5%,transparent)}.visual-layout p{margin:4px 0 10px}.visual-layout-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:58px;gap:6px;min-height:64px;padding:6px;border:1px dashed var(--builder-line);background:var(--card-background-color,var(--primary-background-color));border-radius:6px}.visual-layout-item{grid-column:span 1;grid-row:span 1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px;padding:5px;border:2px solid var(--primary-color,#03a9f4);border-radius:6px;background:color-mix(in srgb,var(--primary-color,#03a9f4) 15%,transparent);cursor:grab;user-select:none;min-width:0}.visual-layout-item.span-2{grid-column:span 2}.visual-layout-item.span-3{grid-column:span 3}.visual-layout-item.span-4{grid-column:span 4}.visual-layout-item.span-5{grid-column:span 5}.visual-layout-item.span-6{grid-column:span 6}.visual-layout-item.row-2{grid-row:span 2}.visual-layout-item.row-3{grid-row:span 3}.visual-layout-item:active{cursor:grabbing}.visual-layout-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}.visual-layout-type{font-size:.66em;opacity:.72;text-transform:uppercase;letter-spacing:.04em}.visual-layout-size{font-size:.75em;opacity:.75}.visual-layout-actions{display:flex;gap:3px}.visual-layout-actions button{min-width:22px;height:22px;padding:0;line-height:1}.visual-layout-actions button:nth-child(3){margin-left:5px}.visual-layout-unavailable{margin-top:8px;padding:8px;border:1px solid color-mix(in srgb,#d97706 45%,var(--builder-line));border-radius:6px;background:color-mix(in srgb,#d97706 7%,transparent)}.visual-layout-unavailable ul{margin:5px 0 0;padding-left:18px}.visual-layout-unavailable li{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:.78em}.visual-layout-unavailable small{opacity:.72}@media(max-width:600px){.section-nav{margin:0 -4px}.section-nav a{font-size:.8em}.row>label{flex-basis:100%}.visual-layout-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
       .menus-workspace{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}.menu-workspace-list,.menu-secondary-settings,.deployment-history-panel{padding:12px;border:1px solid var(--builder-line);border-radius:10px;background:var(--card-background-color,var(--primary-background-color))}.menu-workspace-list{position:sticky;top:8px}.menu-workspace-list h4{margin:0 0 4px}.menu-workspace-list ol{list-style:none;margin:10px 0;padding:0}.menu-workspace-list li+li{border-top:1px solid var(--builder-line)}.menu-workspace-list button[data-menu-focus]{display:flex;gap:8px;width:100%;padding:9px 4px;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}.menu-workspace-list button[data-menu-focus] span{opacity:.65;min-width:18px}.menu-workspace-list button[data-menu-focus]:hover{color:var(--primary-color,#03a9f4)}.menu-workspace-editor{min-width:0}.menu-secondary-settings{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:12px}.menu-secondary-settings strong{flex-basis:100%}.menu-secondary-settings label{display:flex;align-items:center;gap:8px}.deployment-history-panel{display:grid;gap:10px}@media(max-width:700px){.menus-workspace{grid-template-columns:1fr}.menu-workspace-list{position:static}}
       .menu-workspace-list button[data-menu-focus].selected{background:color-mix(in srgb,var(--primary-color,#03a9f4) 14%,transparent);color:var(--primary-color,#03a9f4);font-weight:700;border-left:3px solid var(--primary-color,#03a9f4);padding-left:7px}.menu-workspace-list button[data-menu-focus].selected span{opacity:1}.deployment-panel{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;padding:12px;border:1px solid var(--builder-line);border-radius:10px;background:var(--card-background-color,var(--primary-background-color))}#echo-deployment>.row{padding:10px;border:1px solid var(--builder-line);border-radius:8px;background:color-mix(in srgb,var(--primary-color,#03a9f4) 3%,transparent)}#echo-deployment>.save-explainer{margin:8px 0}
-      .menu-secondary-settings{display:block;margin-top:14px}.menu-secondary-settings>summary{cursor:pointer;font-weight:700}.menu-secondary-settings .menu-toggles{margin-top:12px}.deployment-layout{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;margin:16px 0}.deployment-settings-panel,.deployment-publish-panel,.dashcast-settings{padding:14px;border:1px solid var(--builder-line);border-radius:10px;background:var(--card-background-color,var(--primary-background-color));min-width:0;box-sizing:border-box}.deployment-layout h4{margin:0 0 8px;line-height:1.2}.deployment-readiness{list-style:none;margin:0 0 14px;padding:0}.deployment-readiness li{padding:8px 0;border-bottom:1px solid var(--builder-line)}.deployment-readiness .ready{color:#075bb0}.deployment-readiness .needs-attention{color:#8a5500}
+      .menu-secondary-settings{display:block;margin-top:14px}.menu-secondary-settings>summary{cursor:pointer;font-weight:700}.menu-secondary-settings .menu-toggles{margin-top:12px}.deployment-layout{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;margin:16px 0}.deployment-settings-panel,.deployment-publish-panel,.dashcast-settings{padding:14px;border:1px solid var(--builder-line);border-radius:10px;background:var(--card-background-color,var(--primary-background-color));min-width:0;box-sizing:border-box}.deployment-layout h4{margin:0 0 8px;line-height:1.2}.deployment-readiness{list-style:none;margin:0 0 14px;padding:0}.deployment-readiness li{padding:8px 0;border-bottom:1px solid var(--builder-line)}.deployment-readiness .ready{color:#075bb0}#echo-deployment{--deployment-warning:#8a5500}.deployment-readiness .needs-attention{color:var(--deployment-warning)}
       :host{--builder-line:#e1e5f2;--builder-accent:#0876d1;--builder-accent-strong:#075bb0;--builder-cyan:#13cde5;--builder-navy:#062653;--builder-ink:#20243a;--builder-muted:#66708c;--builder-surface:#fff;--builder-soft:#e8faff;--builder-button-text:#006b9e;--builder-focus:#13cde5;display:block;padding:0 0 32px;background:linear-gradient(135deg,#fafbff 0%,#f3f5fc 68%,var(--builder-soft) 100%);color:var(--builder-ink);font-family:Inter,"Segoe UI",Arial,sans-serif;min-height:100vh}
       /* Shared Builder defaults: component styles should override these only for layout or state. */
       button{font:inherit;color:var(--builder-button-text);background:var(--builder-surface);border:1px solid var(--builder-line);cursor:pointer}button:hover{border-color:var(--builder-focus)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--builder-focus);outline-offset:2px}.eyebrow,.panel-heading .eyebrow{color:var(--builder-button-text)}.primary-action{color:#fff;background:var(--builder-accent);border-color:var(--builder-accent)}.primary-action:hover{background:var(--builder-accent-strong);border-color:var(--builder-accent-strong)}.hint{color:var(--builder-muted)}
@@ -6121,7 +6129,7 @@ var precedenceCss = `
       #quick-start>.overview-hero{display:none!important}
       /* Final palette closure for legacy deployment preview fallbacks. */
       .deployment-device-screen{background:linear-gradient(135deg,#b8cbf6,#0876d1 55%,#b8ecf7)!important}
-      #echo-deployment #echo-create-dashboard:disabled{background:#edf1f7!important}
+      #echo-deployment #echo-create-dashboard:disabled{background:#edf1f7!important;color:var(--deployment-warning)!important;-webkit-text-fill-color:currentColor!important;opacity:1!important}
       .dash-apply-context strong{color:#062653!important}
       /* Menu-bar stat removal uses the same compact action contract as every
          other section button; destructive meaning comes from the label and
@@ -6379,6 +6387,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     this.dashboardDestinationsError = "";
     this.areas = [];
     this.entityAreas = {};
+    this.echoPrefixes = {};
     this.areaRegistryLoaded = false;
     this.areaRegistryLoading = false;
     this.areaRegistryError = "";
@@ -6523,6 +6532,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       if (result.ok) {
         this.areas = result.value.areas;
         this.entityAreas = result.value.entityAreas;
+        this.echoPrefixes = result.value.echoPrefixes;
         this.areaRegistryLoaded = true;
         this.areaRegistryError = "";
       } else {
@@ -6533,7 +6543,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     });
   }
   targets() {
-    return targets(this._hass);
+    return targets(this._hass, this.echoPrefixes);
   }
   render() {
     const owner = this;

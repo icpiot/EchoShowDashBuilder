@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>body{margin:0;font:14px Arial}</style>
+<output id="result" data-status="pending"></output>
+<script type="module">
+import "../dist/echo-dashboard-card.js";
+const result = document.querySelector("output");
+try {
+  const devices = [
+    ["show_5_1", "Al Show 5", "al_show_5"],
+    ["al_office_echo_8", "Al Office Echo 8", "al_office_echo_8"],
+    ["spare_room_whiteshow8_1", "WhiteShow8_1", "whiteshow8_1"]
+  ];
+  const states={}, esphome={}, entities=[], registry=[];
+  for(const [key,name,prefix] of devices){
+    const device_id="device-"+prefix;
+    registry.push({id:device_id,name,name_by_user:key});
+    for(const suffix of ["dashboard","dashboard_to_show"]){
+      const id="select."+key+"_"+suffix;
+      entities.push({entity_id:id,device_id});
+      states[id]={entity_id:id,state:"Streamed",attributes:{options:["Streamed"],friendly_name:key}};
+    }
+    for(const action of ["path","show","server"]) esphome[prefix+"_dashboard_"+action]={};
+  }
+  const menus=[{id:"home",label:"Home",action:"view"}];
+  const editor=document.createElement("echo-show-editor");
+  document.body.append(editor);
+  editor.setConfig({builder_standalone:true,menus,echo_target:"show_5_1",active_profile_id:"one",
+    saved_profiles:[{id:"one",name:"Test",menus,settings:{menus,echo_target:"show_5_1"}}]});
+  editor.hass={states,services:{esphome,echo_dash_builder:{deploy_dashcast:{}}},
+    callWS:async ({type})=>type==="config/device_registry/list"?registry:type==="config/entity_registry/list"?entities:[]};
+  const settle = async()=>{for(let i=0;i<30;i++) await Promise.resolve()};
+  await settle();
+  const root=editor.shadowRoot;
+  const find=s=>root.querySelector(s);
+  find('.section-nav [data-section-target="deployment"]').click();
+  await settle();
+
+  for(const [key,,prefix] of devices){
+    const select=find("#echo-target");
+    select.value=key;
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    const target=editor.targets().find(t=>t.key===key);
+    if(target.actionPrefix!==prefix || !target.hasServerService || find("#echo-target").value!==key || find("#echo-create-dashboard").disabled) throw Error("Failed "+key+" "+target.actionPrefix);
+  }
+  delete esphome[devices.at(-1)[2]+"_dashboard_server"];
+  editor.render();
+  await settle();
+  const apply=find('#echo-create-dashboard');
+  const warning=find('.deployment-readiness .needs-attention');
+  if(!apply.disabled || !apply.getBoundingClientRect().width || !warning ||
+     getComputedStyle(apply).color !== getComputedStyle(warning).color ||
+     getComputedStyle(apply).webkitTextFillColor !== 'rgb(138, 85, 0)') throw Error('Blocked Apply must match the readiness warning: '+getComputedStyle(apply).webkitTextFillColor);
+
+  result.dataset.status='passed';
+  result.textContent='All three registry targets and blocked Apply contrast passed';
+} catch(e){result.dataset.status='failed';result.textContent=e.message}
+</script>

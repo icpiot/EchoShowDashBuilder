@@ -16,7 +16,7 @@ assert.ok(chrome, "Set CHROME_PATH to a Chrome or Chromium executable");
 
 const profile = await mkdtemp(join(tmpdir(), "echo-browser-smoke-"));
 try {
-  for (const page of ["browser-smoke.html", "camera-dialog.html"]) {
+  for (const page of ["browser-smoke.html", "camera-dialog.html", "deployment-warning.html"]) {
   const { stdout } = await promisify(execFile)(chrome, [
     "--headless",
     "--no-first-run",
