@@ -69,14 +69,6 @@ function cameraWallLayout(cameras, width, height, requestedColumns = 0, minimumW
 }
 
 // src/dashboard-strategy.ts
-function applyEventSettings(card, options) {
-  if (Array.isArray(card)) return card.map((child) => applyEventSettings(child, options));
-  if (!card || typeof card !== "object") return card;
-  if (card.type === "custom:echo-frigate-events-card") {
-    return { ...card, ...options, type: card.type, play_video_action: card.play_video_action };
-  }
-  return Object.fromEntries(Object.entries(card).map(([key, value]) => [key, applyEventSettings(value, options)]));
-}
 function resolveCameraAction(target, hass) {
   if (!target) return void 0;
   const services = hass.services?.esphome || {};
@@ -216,8 +208,7 @@ function generateEchoDashboard(config, hass) {
       const selectedIds = menu.lovelace_card_ids?.length ? menu.lovelace_card_ids : menu.lovelace_card_id ? [menu.lovelace_card_id] : [];
       const cardOrder = (id) => Math.max(1, Number(menu.lovelace_card_layouts?.[id]?.order) || selectedIds.indexOf(id) + 1);
       for (const id of [...selectedIds].sort((a, b) => cardOrder(a) - cardOrder(b))) {
-        const original = config.lovelace_cards?.[id];
-        const card = original && (config.frigate_defaults || menu.frigate_override) ? applyEventSettings(original, { ...config.frigate_defaults, ...menu.frigate_override }) : original;
+        const card = config.lovelace_cards?.[id];
         if (!card) {
           content.push({ type: "custom:echo-menu-message", message: "A selected Lovelace Card is no longer available in the Custom Card Holder." });
           continue;
@@ -877,9 +868,9 @@ var EchoCameraTile = class extends HTMLElement {
     const label = document.createElement("span");
     const horizontal = overlay.horizontal === "center" || overlay.horizontal === "right" ? overlay.horizontal : "left";
     label.className = `label ${overlay.vertical === "top" ? "top" : "bottom"} ${horizontal}`;
-    label.hidden = overlay.show === false;
     label.textContent = image.alt;
-    tile.append(image, badge, label);
+    tile.append(image, badge);
+    if (overlay.show !== false) tile.append(label);
     tile.addEventListener("click", () => {
       if (!tile.classList.contains("offline")) this.openNativeFeed(camera);
     });
@@ -2092,6 +2083,96 @@ function getIconStateEntities(states) {
 }
 var iconStateOptions = (listId, iconStateEntities) => `<datalist id="${escapeHtml(listId)}">${iconStateEntities.map((state) => `<option value="${escapeHtml(String(state.entity_id))}">${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</datalist>`;
 
+// src/editor/camera-fields.ts
+function cameraFields(config, cameras, hass, entityAreas) {
+  const overlays = config.camera_overlays || {};
+  const spans = config.camera_spans || {};
+  const cameraRefreshIntervals = config.camera_refresh_intervals || {};
+  const cameraHeights = config.camera_heights || {};
+  const detectionTypes = Array.isArray(config.detection_types) && config.detection_types.length ? config.detection_types : [
+    { id: "person", label: "Person", match: "person", animation: "soft-pulse", color: "#ffc107", show_badge: false, badge_text: "Person" },
+    { id: "dog", label: "Dog", match: "dog", animation: "soft-pulse", color: "#0876d1", show_badge: true, badge_text: "Dog" }
+  ];
+  const cameraDetections = { ...config.camera_detections || {} };
+  for (const [camera, entity] of Object.entries(config.camera_person_entities || {})) {
+    if (!cameraDetections[camera]?.length && entity) cameraDetections[camera] = [{ id: "person", type_id: "person", entity }];
+  }
+  const iconStateEntities = getIconStateEntities(hass?.states);
+  const cameraRefreshInterval = Math.max(100, Number(config.camera_refresh_interval || config.refresh_interval || 3e3));
+  const configuredOrder = Array.isArray(config.camera_order) ? config.camera_order : [];
+  const cameraOrder = [...configuredOrder.filter((entity) => cameras.some((camera) => camera.entityId === entity)), ...cameras.filter((camera) => !configuredOrder.includes(camera.entityId)).map((camera) => camera.entityId)];
+  const orderedCameras = [...cameras].sort((a, b) => cameraOrder.indexOf(a.entityId) - cameraOrder.indexOf(b.entityId));
+  const actionLibrary = Array.isArray(config.action_library) ? config.action_library.map((action, index) => ({ id: String(action.id || `action-${index + 1}`), label: String(action.label || `Action ${index + 1}`), service: String(action.service || ""), target_entity: String(action.target_entity || ""), icon: String(action.icon || ""), enabled: action.enabled !== false })) : [];
+  const cameraActionOptions = (entity) => {
+    const assigned = Array.isArray(config.camera_actions?.[entity]) ? config.camera_actions[entity] : [];
+    return `<div class="camera-actions" data-camera-actions="${escapeHtml(entity)}"><strong>Camera actions</strong><p class="hint">Reusable TECHO5 buttons assigned to this camera. Order is per camera.</p>${assigned.map((id, index) => {
+      const action = actionLibrary.find((item) => item.id === id);
+      return `<div class="camera-action-row"><select data-camera-action-select><option value="">No action</option>${actionLibrary.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === id ? "selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}</select><button type="button" title="Move up" aria-label="Move action up" data-camera-action-move="up" data-camera-action-index="${index}">\u2191</button><button type="button" title="Move down" aria-label="Move action down" data-camera-action-move="down" data-camera-action-index="${index}">\u2193</button><button type="button" title="Remove action" aria-label="Remove action" data-camera-action-remove data-camera-action-index="${index}">\xD7</button>${action ? `<small>${escapeHtml(action.service)}${action.target_entity ? `:${escapeHtml(action.target_entity)}` : ""}</small>` : ""}</div>`;
+    }).join("") || `<span class="hint">No buttons assigned.</span>`}<button type="button" data-camera-action-add="${escapeHtml(entity)}">Add action</button></div>`;
+  };
+  return {
+    overlays,
+    spans,
+    cameraRefreshIntervals,
+    cameraHeights,
+    detectionTypes,
+    cameraDetections,
+    iconStateEntities,
+    cameraRefreshInterval,
+    cameraOrder,
+    actionLibrary,
+    cameraActionOptions,
+    hass,
+    entityAreas
+  };
+}
+function cameraAppearance(fields, camera) {
+  const {
+    overlays,
+    spans,
+    cameraRefreshIntervals,
+    cameraHeights,
+    detectionTypes,
+    cameraDetections,
+    cameraRefreshInterval,
+    cameraOrder,
+    cameraActionOptions,
+    hass,
+    entityAreas
+  } = fields;
+  const o = overlays[camera.entityId] || {};
+  const span = Math.max(1, Math.min(3, Number(spans[camera.entityId]) || 1));
+  const height = tileRowSpan(cameraHeights[camera.entityId]);
+  const refreshOverride = Number(cameraRefreshIntervals[camera.entityId]) || 0;
+  const position = cameraOrder.indexOf(camera.entityId) + 1;
+  const cameraArea = entityAreas[camera.entityId] || "";
+  const cameraWords = `${camera.entityId} ${camera.label}`.toLowerCase().replace(/[_-]+/g, " ").split(/\s+/).filter((word) => word.length > 2 && !["camera"].includes(word));
+  const detectionOptions = (type) => Object.values(hass?.states || {}).filter((state) => {
+    const entity = String(state.entity_id || "");
+    const text = `${entity} ${state.attributes?.friendly_name || ""}`.toLowerCase().replace(/[_-]+/g, " ");
+    const typeWords = String(type.match || type.label || "").toLowerCase().replace(/[_-]+/g, " ").split(/\s+/).filter(Boolean);
+    const supportedSignal = entity.startsWith("binary_sensor.") || entity.startsWith("sensor.") && /(active\s+)?count|occupancy/i.test(text);
+    return supportedSignal && typeWords.some((word) => text.includes(word)) && (cameraArea ? entityAreas[entity] === cameraArea : cameraWords.some((word) => text.includes(word)));
+  }).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
+  const detectionRows = detectionTypes.map((type) => {
+    const choices = detectionOptions(type);
+    const current = (cameraDetections[camera.entityId] || []).find((item) => item.type_id === type.id)?.entity || "";
+    return `<label>${escapeHtml(type.label)} entity <select data-camera-detection="${escapeHtml(`${camera.entityId}::${type.id}`)}"><option value="">No ${escapeHtml(type.label)} alert</option>${choices.map((state) => `<option value="${escapeHtml(state.entity_id)}" ${state.entity_id === current ? "selected" : ""}>${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</select></label>`;
+  }).join("");
+  return `<div class="camera-appearance">
+        <div class="camera-settings-row"><label>Show name <input type="checkbox" data-overlay-show="${escapeHtml(camera.entityId)}" ${o.show !== false ? "checked" : ""}></label>
+        <label class="overlay-position ${o.show === false ? "overlay-position-hidden" : ""}">Name position <select data-overlay-h="${escapeHtml(camera.entityId)}"><option value="left" ${o.horizontal === "left" || !o.horizontal ? "selected" : ""}>Left</option><option value="center" ${o.horizontal === "center" ? "selected" : ""}>Centre</option><option value="right" ${o.horizontal === "right" ? "selected" : ""}>Right</option></select></label>
+        <label class="overlay-position ${o.show === false ? "overlay-position-hidden" : ""}">Vertical position <select data-overlay-v="${escapeHtml(camera.entityId)}"><option value="top" ${o.vertical === "top" ? "selected" : ""}>Top</option><option value="bottom" ${o.vertical !== "top" ? "selected" : ""}>Bottom</option></select></label>
+        <label>Image refresh <select data-camera-refresh="${escapeHtml(camera.entityId)}"><option value="0" ${refreshOverride === 0 ? "selected" : ""}>Use default (${cameraRefreshInterval < 1e3 ? `${cameraRefreshInterval} ms` : `${cameraRefreshInterval / 1e3}s`})</option>${[40, 100, 250, 500, 1e3, 2e3, 3e3, 5e3, 1e4, 15e3].map((value) => `<option value="${value}" ${refreshOverride === value ? "selected" : ""}>${value === 40 ? "40 ms (25 fps, maximum load)" : value === 100 ? "100 ms (10 fps)" : value === 250 ? "250 ms (4 fps)" : value === 500 ? "500 ms (2 fps)" : `${value / 1e3}s`}</option>`).join("")}</select></label><label>Image fit <select data-camera-fit="${escapeHtml(camera.entityId)}"><option value="adaptive" ${o.fit !== "contain" && o.fit !== "cover" ? "selected" : ""}>Adaptive (fill tile)</option><option value="contain" ${o.fit === "contain" ? "selected" : ""}>Contain (show whole feed)</option><option value="cover" ${o.fit === "cover" ? "selected" : ""}>Cover (fill and crop)</option></select></label>${detectionRows}</div>
+        <div class="hint">These settings apply wherever this camera is used.</div>${cameraActionOptions(camera.entityId)}</div>`;
+}
+function detectionMarkup({ detectionTypes }) {
+  return detectionTypes.map((type) => `<details class="toggle-config" data-detection-type="${escapeHtml(type.id)}"><summary>${escapeHtml(type.label)} detection style</summary><div class="row"><label>Type name <input type="text" data-detection-label value="${escapeHtml(type.label)}"></label><label>Match words <input type="text" data-detection-match value="${escapeHtml(type.match || type.label)}" placeholder="person, dog, car"></label><label>Animation <select data-detection-animation><option value="solid" ${type.animation === "solid" ? "selected" : ""}>Solid glow</option><option value="soft-pulse" ${!type.animation || type.animation === "soft-pulse" ? "selected" : ""}>Soft pulse</option><option value="beacon" ${type.animation === "beacon" ? "selected" : ""}>Beacon pulse</option><option value="corner" ${type.animation === "corner" ? "selected" : ""}>Corner indicator</option><option value="glow-badge" ${type.animation === "glow-badge" ? "selected" : ""}>Glow plus badge</option><option value="none" ${type.animation === "none" ? "selected" : ""}>None</option></select></label><label class="colour-field">Glow colour <input type="color" data-detection-color value="${escapeHtml(/^#[0-9a-f]{6}$/i.test(type.color || "") ? type.color : "#ffc107")}"></label><label class="toggle-sync"><input type="checkbox" data-detection-badge ${type.show_badge ? "checked" : ""}> Show badge</label><label>Badge text <input type="text" data-detection-badge-text value="${escapeHtml(type.badge_text || type.label)}"></label></div><button type="button" data-remove-detection-type="${escapeHtml(type.id)}">Remove type</button></details>`).join("");
+}
+function setupMarkup({ detectionTypes, cameraRefreshInterval }, savedCardLibrary, detectionEditors) {
+  return `<div class="section" id="system-setup"><h3>System Setup</h3>${savedCardLibrary}<div class="system-setup-card"><h4>Camera and detection defaults</h4><div class="row"><label>Default camera image refresh <select id="camera-refresh-default">${[100, 250, 500, 1e3, 2e3, 3e3, 5e3, 1e4, 15e3].map((value) => `<option value="${value}" ${cameraRefreshInterval === value ? "selected" : ""}>${value === 100 ? "Every 100 ms (10 fps, maximum load)" : value === 250 ? "Every 250 ms (4 fps, high load)" : value === 500 ? "Every 500 ms (2 fps)" : `Every ${value / 1e3} seconds`}</option>`).join("")}</select></label></div><div class="hint">Per-camera overrides remain inside each camera.</div><div class="detection-settings"><h4>Detection styles (${detectionTypes.length})</h4><div class="hint">Types are discovered from matching entity names.</div>${detectionEditors}<button id="add-detection-type" type="button">Add detection type</button></div></div></div>`;
+}
+
 // src/editor/menu-model.ts
 var tileHeightOptions = (height) => Array.from({ length: MAX_CONTENT_GRID_ROWS }, (_, index) => {
   const rows = index + 1;
@@ -2236,6 +2317,134 @@ function getMenuProfiles(config, cameras, lights, temperatures = []) {
   }));
 }
 
+// src/editor/camera-actions.ts
+function bindStaleCameras(root, state, staleCameraRefs, openBuilderDialog) {
+  root.querySelector("#remove-stale-cameras")?.addEventListener("click", async () => {
+    if (!staleCameraRefs.length) return;
+    const confirmed = await openBuilderDialog({ title: "Remove unavailable cameras?", message: `This removes ${staleCameraRefs.length} unavailable camera reference${staleCameraRefs.length === 1 ? "" : "s"} from every menu and deletes their saved camera settings. Existing Echo dashboards are not changed until you apply the Dash again.`, kind: "confirm", confirmLabel: "Remove cameras" });
+    if (confirmed !== true) return;
+    const remove = new Set(staleCameraRefs);
+    const nextMenus = (state.config.menus || []).map((menu) => ({ ...menu, cameras: (menu.cameras || []).filter((entity) => !remove.has(entity)) }));
+    const strip = (value) => Object.fromEntries(Object.entries(value || {}).filter(([key]) => !remove.has(key)));
+    state.emit({ menus: nextMenus, camera_order: (state.config.camera_order || []).filter((entity) => !remove.has(entity)), camera_overlays: strip(state.config.camera_overlays), camera_spans: strip(state.config.camera_spans), camera_heights: strip(state.config.camera_heights), camera_refresh_intervals: strip(state.config.camera_refresh_intervals), camera_detections: strip(state.config.camera_detections), camera_person_entities: strip(state.config.camera_person_entities) }, true);
+  });
+}
+function bindCameraActions(root, state) {
+  const readActionLibrary = () => state.getCurrentConfig().action_library || [];
+  root.querySelector("#add-camera-action")?.addEventListener("click", () => {
+    const next = readActionLibrary();
+    let index = next.length + 1;
+    while (next.some((action) => action.id === `action-${index}`)) index += 1;
+    next.push({ id: `action-${index}`, label: `Button ${index}`, service: "", target_entity: "", enabled: true });
+    state.emit({ action_library: next }, true);
+  });
+  root.querySelectorAll("[data-action-remove]").forEach((button) => button.addEventListener("click", () => {
+    const id = button.dataset.actionRemove || "";
+    const next = readActionLibrary().filter((action) => action.id !== id);
+    const assignments = { ...state.config.camera_actions || {} };
+    Object.keys(assignments).forEach((camera) => {
+      assignments[camera] = assignments[camera].filter((actionId) => actionId !== id);
+    });
+    state.emit({ action_library: next, camera_actions: assignments }, true);
+  }));
+  root.querySelectorAll("[data-action-label], [data-action-service], [data-action-target], [data-action-icon]").forEach((input) => input.addEventListener("change", () => state.emit({ action_library: state.getCurrentConfig().action_library }, false)));
+  root.querySelectorAll("[data-camera-action-add]").forEach((button) => button.addEventListener("click", () => {
+    const camera = button.dataset.cameraActionAdd || "";
+    const assignments = { ...state.config.camera_actions || {} };
+    const current = [...assignments[camera] || []];
+    const available = readActionLibrary().find((action) => !current.includes(action.id));
+    if (!available) return;
+    current.push(available.id);
+    assignments[camera] = current;
+    state.emit({ camera_actions: assignments }, true);
+  }));
+  root.querySelectorAll("[data-camera-action-select]").forEach((select) => select.addEventListener("change", () => state.emit({ camera_actions: state.getCurrentConfig().camera_actions }, false)));
+  root.querySelectorAll("[data-camera-action-move]").forEach((button) => button.addEventListener("click", () => {
+    const row = button.closest("[data-camera-actions]");
+    if (!row) return;
+    const entity = row.dataset.cameraActions;
+    const index = Number(button.dataset.cameraActionIndex);
+    if (!entity || !Number.isInteger(index)) return;
+    const config = state.getCurrentConfig();
+    const list = [...config.camera_actions?.[entity] || []];
+    const next = button.dataset.cameraActionMove === "up" ? index - 1 : index + 1;
+    if (index < 0 || index >= list.length || next < 0 || next >= list.length) return;
+    [list[index], list[next]] = [list[next], list[index]];
+    state.emit({ camera_actions: { ...config.camera_actions || {}, [entity]: list } }, false);
+  }));
+  root.querySelectorAll("[data-camera-action-remove]").forEach((button) => button.addEventListener("click", () => {
+    const row = button.closest("[data-camera-actions]");
+    if (!row) return;
+    const entity = row.dataset.cameraActions;
+    const index = Number(button.dataset.cameraActionIndex);
+    if (!entity || !Number.isInteger(index)) return;
+    const config = state.getCurrentConfig();
+    const list = [...config.camera_actions?.[entity] || []];
+    list.splice(index, 1);
+    state.emit({ camera_actions: { ...config.camera_actions || {}, [entity]: list } }, false);
+  }));
+}
+function bindOverlay(root, state, cameras) {
+  const updateOverlay = (entity) => {
+    const currentConfig = state.getCurrentConfig();
+    const next = { ...currentConfig.camera_overlays || {} };
+    const previous = { ...next[entity] || {} };
+    const show = root.querySelector(`[data-overlay-show="${entity}"]`)?.checked !== false;
+    next[entity] = { ...previous, show, horizontal: root.querySelector(`[data-overlay-h="${entity}"]`)?.value || previous.horizontal || "left", vertical: root.querySelector(`[data-overlay-v="${entity}"]`)?.value || previous.vertical || "bottom", fit: root.querySelector(`[data-camera-fit="${entity}"]`)?.value || previous.fit || "adaptive" };
+    root.querySelectorAll(`[data-overlay-h="${entity}"], [data-overlay-v="${entity}"]`).forEach((select) => select.closest(".overlay-position")?.classList.toggle("overlay-position-hidden", !show));
+    state.emit({ camera_overlays: next }, false);
+    const previewTile = root.querySelector(`[data-camera-tile="${CSS.escape(entity)}"]`);
+    if (previewTile) {
+      let label = previewTile.querySelector("b");
+      if (show && !label) {
+        label = document.createElement("b");
+        label.textContent = cameras.find((camera) => camera.entityId === entity)?.label || entity;
+        previewTile.prepend(label);
+      }
+      if (label) label.hidden = !show;
+    }
+    const liveCanvas = root.querySelector("[data-menu-preview] echo-menu-canvas");
+    if (liveCanvas?.config && liveCanvas.setConfig) {
+      const nextItems = (liveCanvas.config.items || []).map((item) => item.kind === "camera" && item.camera?.entity === entity ? { ...item, camera: { ...item.camera, name_overlay: next[entity] } } : item);
+      liveCanvas.setConfig({ ...liveCanvas.config, items: nextItems });
+      liveCanvas.hass = state.getHass();
+    }
+  };
+  root.querySelectorAll("[data-overlay-show]").forEach((input) => input.addEventListener("change", () => updateOverlay(input.dataset.overlayShow || "")));
+  root.querySelectorAll("[data-overlay-h], [data-overlay-v], [data-camera-fit]").forEach((input) => input.addEventListener("change", () => updateOverlay(input.dataset.overlayH || input.dataset.overlayV || input.dataset.cameraFit || "")));
+}
+function bindDetectionChanges(root, state, cameraOrder) {
+  root.querySelectorAll("[data-camera-refresh]").forEach((input) => input.addEventListener("change", () => {
+    const next = { ...state.config.camera_refresh_intervals || {} };
+    const entity = input.dataset.cameraRefresh || "";
+    if (Number(input.value) > 0) next[entity] = Number(input.value);
+    else delete next[entity];
+    state.emit({ camera_refresh_intervals: next }, false);
+  }));
+  root.querySelector("#camera-refresh-default")?.addEventListener("change", (event) => {
+    state.emit({ camera_refresh_interval: Math.max(100, Number(event.target.value)) }, false);
+  });
+  const updateDetections = () => {
+    const current = state.getCurrentConfig();
+    state.emit({ detection_types: current.detection_types, camera_detections: current.camera_detections }, false);
+  };
+  root.querySelectorAll("[data-detection-label], [data-detection-match], [data-detection-animation], [data-detection-color], [data-detection-badge], [data-detection-badge-text], [data-camera-detection]").forEach((input) => input.addEventListener("change", updateDetections));
+  root.querySelector("#add-detection-type")?.addEventListener("click", () => {
+    const next = state.getCurrentConfig().detection_types || [];
+    let index = next.length + 1;
+    while (next.some((type) => type.id === `detection-${index}`)) index += 1;
+    state.emit({ detection_types: [...next, { id: `detection-${index}`, label: `Detection ${index}`, match: "", animation: "soft-pulse", color: "#03a9f4", show_badge: true, badge_text: `Detection ${index}` }] }, true);
+  });
+  root.querySelectorAll("[data-remove-detection-type]").forEach((button) => button.addEventListener("click", () => {
+    const id = button.dataset.removeDetectionType || "";
+    state.emit({ detection_types: (state.getCurrentConfig().detection_types || []).filter((type) => type.id !== id) }, true);
+  }));
+  root.querySelectorAll("[data-order]").forEach((input) => input.addEventListener("change", () => {
+    const entity = input.dataset.order || "";
+    state.emit({ camera_order: moveCameraToPosition(cameraOrder, entity, Number(input.value) - 1) });
+  }));
+}
+
 // src/editor/preview-dialogs.ts
 function bindPreviewDialogs(root, runtimeHost, state) {
   const { cameras, runtimeCameras, mountRuntimePreview, openBuilderDialog } = state;
@@ -2300,10 +2509,11 @@ function bindPreviewDialogs(root, runtimeHost, state) {
       const action = String(detail.action || "");
       if (!entity) return;
       if (action === "settings") {
-        const exact = `${state.selectedMenuId}::${entity}`;
-        const details = root.querySelector(`details[data-camera-appearance="${CSS.escape(exact)}"]`) || root.querySelector(`details[data-camera-appearance$="::${CSS.escape(entity)}"]`);
-        if (details) {
-          const camera = cameras.find((item) => item.entityId === entity);
+        const camera = cameras.find((item) => item.entityId === entity);
+        if (camera) {
+          const fields = cameraFields(state.config, [...cameras], state.getHass(), state.entityAreas);
+          const details = document.createElement("div");
+          details.innerHTML = cameraAppearance(fields, camera);
           const settingsRow = details.querySelector(".camera-settings-row");
           if (settingsRow && !settingsRow.querySelector("[data-camera-tile-width]")) {
             const widthLabel = document.createElement("label");
@@ -2413,8 +2623,6 @@ function bindPreviewDialogs(root, runtimeHost, state) {
             makeOffset("y");
           }
           root.querySelector(".camera-settings-modal")?.remove();
-          const placeholder = document.createComment("camera-settings-placeholder");
-          details.parentNode?.insertBefore(placeholder, details);
           const modal = document.createElement("div");
           modal.className = "camera-settings-modal";
           modal.setAttribute("role", "dialog");
@@ -2426,15 +2634,23 @@ function bindPreviewDialogs(root, runtimeHost, state) {
           dialog.append(heading, details);
           modal.append(dialog);
           root.append(modal);
-          details.hidden = false;
-          details.open = true;
-          const close = () => {
-            placeholder.parentNode?.insertBefore(details, placeholder.nextSibling);
-            placeholder.remove();
-            modal.remove();
+          const actions = {
+            get config() {
+              return state.config;
+            },
+            getCurrentConfig: state.getCurrentConfig,
+            getHass: state.getHass,
+            emit: (patch, render = true) => state.emit(patch, render)
           };
+          bindCameraActions(details, actions);
+          bindDetectionChanges(details, actions, fields.cameraOrder);
+          bindOverlay(root, actions, cameras);
+          const close = () => modal.remove();
           heading.querySelector(".camera-settings-close")?.addEventListener("click", close);
-          heading.querySelector("[data-camera-settings-save]")?.addEventListener("click", close);
+          heading.querySelector("[data-camera-settings-save]")?.addEventListener("click", () => {
+            close();
+            root.querySelector("#save-profile")?.click();
+          });
           heading.querySelector("[data-remove-camera-from-menu]")?.addEventListener("click", async () => {
             if (await openBuilderDialog({ title: `Remove \u201C${entity}\u201D from this menu?`, message: "This removes the camera tile from the selected menu. It does not delete the Home Assistant camera.", kind: "confirm", confirmLabel: "Remove camera" }) !== true) return;
             const menus = state.getCurrentConfig().menus.map((menu) => menu.id === state.selectedMenuId ? { ...menu, cameras: (menu.cameras || []).filter((value) => value !== entity), canvas_order: (menu.canvas_order || []).filter((value) => value !== `camera:${entity}`), canvas_layouts: Object.fromEntries(Object.entries(menu.canvas_layouts || {}).filter(([key]) => key !== `camera:${entity}`)) } : menu);
@@ -2759,6 +2975,8 @@ function createLivePreview(context) {
       cameras,
       runtimeCameras,
       mountRuntimePreview,
+      getHass: () => owner._hass,
+      entityAreas: owner.entityAreas,
       get config() {
         return owner.config;
       },
@@ -2905,101 +3123,6 @@ function bindPreviewSizing(root, context) {
   }, true));
 }
 
-// src/editor/camera-fields.ts
-function cameraFields(config, cameras, hass, entityAreas, openCameraSettings) {
-  const overlays = config.camera_overlays || {};
-  const spans = config.camera_spans || {};
-  const cameraRefreshIntervals = config.camera_refresh_intervals || {};
-  const cameraHeights = config.camera_heights || {};
-  const detectionTypes = Array.isArray(config.detection_types) && config.detection_types.length ? config.detection_types : [
-    { id: "person", label: "Person", match: "person", animation: "soft-pulse", color: "#ffc107", show_badge: false, badge_text: "Person" },
-    { id: "dog", label: "Dog", match: "dog", animation: "soft-pulse", color: "#0876d1", show_badge: true, badge_text: "Dog" }
-  ];
-  const cameraDetections = { ...config.camera_detections || {} };
-  for (const [camera, entity] of Object.entries(config.camera_person_entities || {})) {
-    if (!cameraDetections[camera]?.length && entity) cameraDetections[camera] = [{ id: "person", type_id: "person", entity }];
-  }
-  const iconStateEntities = getIconStateEntities(hass?.states);
-  const cameraRefreshInterval = Math.max(100, Number(config.camera_refresh_interval || config.refresh_interval || 3e3));
-  const configuredOrder = Array.isArray(config.camera_order) ? config.camera_order : [];
-  const cameraOrder = [...configuredOrder.filter((entity) => cameras.some((camera) => camera.entityId === entity)), ...cameras.filter((camera) => !configuredOrder.includes(camera.entityId)).map((camera) => camera.entityId)];
-  const orderedCameras = [...cameras].sort((a, b) => cameraOrder.indexOf(a.entityId) - cameraOrder.indexOf(b.entityId));
-  const actionLibrary = Array.isArray(config.action_library) ? config.action_library.map((action, index) => ({ id: String(action.id || `action-${index + 1}`), label: String(action.label || `Action ${index + 1}`), service: String(action.service || ""), target_entity: String(action.target_entity || ""), icon: String(action.icon || ""), enabled: action.enabled !== false })) : [];
-  const cameraActionOptions = (entity) => {
-    const assigned = Array.isArray(config.camera_actions?.[entity]) ? config.camera_actions[entity] : [];
-    return `<div class="camera-actions" data-camera-actions="${escapeHtml(entity)}"><strong>Camera actions</strong><p class="hint">Reusable TECHO5 buttons assigned to this camera. Order is per camera.</p>${assigned.map((id, index) => {
-      const action = actionLibrary.find((item) => item.id === id);
-      return `<div class="camera-action-row"><select data-camera-action-select><option value="">No action</option>${actionLibrary.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === id ? "selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}</select><button type="button" title="Move up" aria-label="Move action up" data-camera-action-move="up" data-camera-action-index="${index}">\u2191</button><button type="button" title="Move down" aria-label="Move action down" data-camera-action-move="down" data-camera-action-index="${index}">\u2193</button><button type="button" title="Remove action" aria-label="Remove action" data-camera-action-remove data-camera-action-index="${index}">\xD7</button>${action ? `<small>${escapeHtml(action.service)}${action.target_entity ? `:${escapeHtml(action.target_entity)}` : ""}</small>` : ""}</div>`;
-    }).join("") || `<span class="hint">No buttons assigned.</span>`}<button type="button" data-camera-action-add="${escapeHtml(entity)}">Add action</button></div>`;
-  };
-  return {
-    overlays,
-    spans,
-    cameraRefreshIntervals,
-    cameraHeights,
-    detectionTypes,
-    cameraDetections,
-    iconStateEntities,
-    cameraRefreshInterval,
-    cameraOrder,
-    actionLibrary,
-    cameraActionOptions,
-    hass,
-    entityAreas,
-    openCameraSettings
-  };
-}
-function cameraAppearance(fields, camera, menuId) {
-  const {
-    overlays,
-    spans,
-    cameraRefreshIntervals,
-    cameraHeights,
-    detectionTypes,
-    cameraDetections,
-    cameraRefreshInterval,
-    cameraOrder,
-    cameraActionOptions,
-    hass,
-    entityAreas,
-    openCameraSettings
-  } = fields;
-  const o = overlays[camera.entityId] || {};
-  const span = Math.max(1, Math.min(3, Number(spans[camera.entityId]) || 1));
-  const height = tileRowSpan(cameraHeights[camera.entityId]);
-  const refreshOverride = Number(cameraRefreshIntervals[camera.entityId]) || 0;
-  const position = cameraOrder.indexOf(camera.entityId) + 1;
-  const stateKey = `${menuId}::${camera.entityId}`;
-  const cameraArea = entityAreas[camera.entityId] || "";
-  const cameraWords = `${camera.entityId} ${camera.label}`.toLowerCase().replace(/[_-]+/g, " ").split(/\s+/).filter((word) => word.length > 2 && !["camera"].includes(word));
-  const detectionOptions = (type) => Object.values(hass?.states || {}).filter((state) => {
-    const entity = String(state.entity_id || "");
-    const text = `${entity} ${state.attributes?.friendly_name || ""}`.toLowerCase().replace(/[_-]+/g, " ");
-    const typeWords = String(type.match || type.label || "").toLowerCase().replace(/[_-]+/g, " ").split(/\s+/).filter(Boolean);
-    const supportedSignal = entity.startsWith("binary_sensor.") || entity.startsWith("sensor.") && /(active\s+)?count|occupancy/i.test(text);
-    return supportedSignal && typeWords.some((word) => text.includes(word)) && (cameraArea ? entityAreas[entity] === cameraArea : cameraWords.some((word) => text.includes(word)));
-  }).sort((a, b) => String(a.attributes?.friendly_name || a.entity_id).localeCompare(String(b.attributes?.friendly_name || b.entity_id)));
-  const detectionRows = detectionTypes.map((type) => {
-    const choices = detectionOptions(type);
-    const current = (cameraDetections[camera.entityId] || []).find((item) => item.type_id === type.id)?.entity || "";
-    return `<label>${escapeHtml(type.label)} entity <select data-camera-detection="${escapeHtml(`${camera.entityId}::${type.id}`)}"><option value="">No ${escapeHtml(type.label)} alert</option>${choices.map((state) => `<option value="${escapeHtml(state.entity_id)}" ${state.entity_id === current ? "selected" : ""}>${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</select></label>`;
-  }).join("");
-  return `<details class="camera-appearance" data-camera-appearance="${escapeHtml(stateKey)}" hidden>
-        <summary aria-label="Expand camera settings"></summary>
-        <div class="camera-settings-row"><label>Show name <input type="checkbox" data-overlay-show="${escapeHtml(camera.entityId)}" ${o.show !== false ? "checked" : ""}></label>
-        <label class="overlay-position ${o.show === false ? "overlay-position-hidden" : ""}">Name position <select data-overlay-h="${escapeHtml(camera.entityId)}"><option value="left" ${o.horizontal === "left" || !o.horizontal ? "selected" : ""}>Left</option><option value="center" ${o.horizontal === "center" ? "selected" : ""}>Centre</option><option value="right" ${o.horizontal === "right" ? "selected" : ""}>Right</option></select></label>
-        <label class="overlay-position ${o.show === false ? "overlay-position-hidden" : ""}">Vertical position <select data-overlay-v="${escapeHtml(camera.entityId)}"><option value="top" ${o.vertical === "top" ? "selected" : ""}>Top</option><option value="bottom" ${o.vertical !== "top" ? "selected" : ""}>Bottom</option></select></label>
-        
-        <label>Image refresh <select data-camera-refresh="${escapeHtml(camera.entityId)}"><option value="0" ${refreshOverride === 0 ? "selected" : ""}>Use default (${cameraRefreshInterval < 1e3 ? `${cameraRefreshInterval} ms` : `${cameraRefreshInterval / 1e3}s`})</option>${[40, 100, 250, 500, 1e3, 2e3, 3e3, 5e3, 1e4, 15e3].map((value) => `<option value="${value}" ${refreshOverride === value ? "selected" : ""}>${value === 40 ? "40 ms (25 fps, maximum load)" : value === 100 ? "100 ms (10 fps)" : value === 250 ? "250 ms (4 fps)" : value === 500 ? "500 ms (2 fps)" : `${value / 1e3}s`}</option>`).join("")}</select></label><label>Image fit <select data-camera-fit="${escapeHtml(camera.entityId)}"><option value="adaptive" ${o.fit !== "contain" && o.fit !== "cover" ? "selected" : ""}>Adaptive (fill tile)</option><option value="contain" ${o.fit === "contain" ? "selected" : ""}>Contain (show whole feed)</option><option value="cover" ${o.fit === "cover" ? "selected" : ""}>Cover (fill and crop)</option></select></label>${detectionRows}</div>
-        <div class="hint">These settings apply wherever this camera is used.</div>${cameraActionOptions(camera.entityId)}</details>`;
-}
-function detectionMarkup({ detectionTypes }) {
-  return detectionTypes.map((type) => `<details class="toggle-config" data-detection-type="${escapeHtml(type.id)}"><summary>${escapeHtml(type.label)} detection style</summary><div class="row"><label>Type name <input type="text" data-detection-label value="${escapeHtml(type.label)}"></label><label>Match words <input type="text" data-detection-match value="${escapeHtml(type.match || type.label)}" placeholder="person, dog, car"></label><label>Animation <select data-detection-animation><option value="solid" ${type.animation === "solid" ? "selected" : ""}>Solid glow</option><option value="soft-pulse" ${!type.animation || type.animation === "soft-pulse" ? "selected" : ""}>Soft pulse</option><option value="beacon" ${type.animation === "beacon" ? "selected" : ""}>Beacon pulse</option><option value="corner" ${type.animation === "corner" ? "selected" : ""}>Corner indicator</option><option value="glow-badge" ${type.animation === "glow-badge" ? "selected" : ""}>Glow plus badge</option><option value="none" ${type.animation === "none" ? "selected" : ""}>None</option></select></label><label class="colour-field">Glow colour <input type="color" data-detection-color value="${escapeHtml(/^#[0-9a-f]{6}$/i.test(type.color || "") ? type.color : "#ffc107")}"></label><label class="toggle-sync"><input type="checkbox" data-detection-badge ${type.show_badge ? "checked" : ""}> Show badge</label><label>Badge text <input type="text" data-detection-badge-text value="${escapeHtml(type.badge_text || type.label)}"></label></div><button type="button" data-remove-detection-type="${escapeHtml(type.id)}">Remove type</button></details>`).join("");
-}
-function setupMarkup({ detectionTypes, cameraRefreshInterval }, savedCardLibrary, detectionEditors) {
-  return `<div class="section" id="system-setup"><h3>System Setup</h3>${savedCardLibrary}<div class="system-setup-card"><h4>Camera and detection defaults</h4><div class="row"><label>Default camera image refresh <select id="camera-refresh-default">${[100, 250, 500, 1e3, 2e3, 3e3, 5e3, 1e4, 15e3].map((value) => `<option value="${value}" ${cameraRefreshInterval === value ? "selected" : ""}>${value === 100 ? "Every 100 ms (10 fps, maximum load)" : value === 250 ? "Every 250 ms (4 fps, high load)" : value === 500 ? "Every 500 ms (2 fps)" : `Every ${value / 1e3} seconds`}</option>`).join("")}</select></label></div><div class="hint">Per-camera overrides remain inside each camera.</div><div class="detection-settings"><h4>Detection styles (${detectionTypes.length})</h4><div class="hint">Types are discovered from matching entity names.</div>${detectionEditors}<button id="add-detection-type" type="button">Add detection type</button></div></div></div>`;
-}
-
 // src/editor/menu-view.ts
 function menuEditors({
   entities,
@@ -3105,7 +3228,7 @@ function menuEditors({
       <div class="row"><label>Action <select data-menu-action><option value="view" ${menu.action === "navigate" ? "" : "selected"}>Show this menu</option><option value="navigate" ${menu.action === "navigate" ? "selected" : ""}>Navigate to Dashboard</option></select></label>${menu.action === "navigate" ? `${destinationSelect}${customDestination}` : ""}</div>
       <div class="row"><label>Menu order <select data-menu-order>${menuProfiles.map((_, position) => `<option value="${position + 1}" ${position === index ? "selected" : ""}>${position + 1}</option>`).join("")}</select></label><label class="menu-default-choice"><input type="checkbox" data-menu-default ${config.default_menu_id && config.default_menu_id === menu.id || !config.default_menu_id && index === 0 ? "checked" : ""}> Default landing menu</label></div><div class="hint">The default landing menu opens first on the Echo. Choosing it here clears the previous default.</div>${menu.action === "navigate" ? `<div class="hint">Choose any available Home Assistant dashboard or view. Custom paths are limited to this Home Assistant instance and open in the current session without changing the Echo assignment.</div>${dashboardDestinationsLoading ? `<div class="hint">Loading dashboards and views\u2026</div>` : ""}${dashboardDestinationsError ? `<div class="hint">Could not load the dashboard list: ${escapeHtml(dashboardDestinationsError)}</div>` : ""}` : ""}
        <button type="button" data-remove-menu ${menuProfiles.length <= 1 ? "disabled" : ""}>Remove menu</button></section>${menu.action === "navigate" ? "" : `<section class="menu-editor-group dash-contents-panel"><header class="menu-editor-heading"><div><h3>Dash contents</h3><p>Choose the cards and Home Assistant items that appear on this menu.</p></div></header>${cardPicker}<div class="menu-entity-content"><header class="menu-editor-heading entity-content-heading"><div><h4>Home Assistant entities</h4><p>Choose cameras, lights, and temperature sensors. The area filter below applies only to these entities, never to saved cards.</p></div></header><div class="row">${areaSelect.replace("Area filter", "Entity area filter")}</div>${areaRegistryError ? `<div class="hint">Area filters are unavailable: ${escapeHtml(areaRegistryError)}</div>` : areaRegistryLoading ? `<div class="hint">Loading Home Assistant areas\u2026</div>` : `<div class="hint">Filter the entity lists by Home Assistant area, then choose what to show.</div>`}
-       <details class="content-picker" data-menu-picker="cameras" ${pickerOpen.cameras ?? false ? "open" : ""}><summary>Cameras \xB7 ${(menu.cameras || []).length} selected</summary>${menuCameras.length ? menuCameras.map((camera) => `<div class="camera-choice"><label class="camera"><input type="checkbox" data-menu-camera value="${escapeHtml(camera.entityId)}" ${(menu.cameras || []).includes(camera.entityId) ? "checked" : ""}>${escapeHtml(camera.label)}</label>${cameraAppearance(fields, camera, menu.id)}</div>`).join("") : `<div class="hint">No cameras are available in this area.</div>`}</details>
+       <details class="content-picker" data-menu-picker="cameras" ${pickerOpen.cameras ?? false ? "open" : ""}><summary>Cameras \xB7 ${(menu.cameras || []).length} selected</summary>${menuCameras.length ? menuCameras.map((camera) => `<div class="camera-choice"><label class="camera"><input type="checkbox" data-menu-camera value="${escapeHtml(camera.entityId)}" ${(menu.cameras || []).includes(camera.entityId) ? "checked" : ""}>${escapeHtml(camera.label)}</label></div>`).join("") : `<div class="hint">No cameras are available in this area.</div>`}</details>
       <details class="content-picker" data-menu-picker="lights" ${pickerOpen.lights ?? false ? "open" : ""}><summary>Choose lights \xB7 ${(menu.lights || []).length} selected</summary>${menuLights.length ? menuLights.map((light) => {
       const selected = (menu.lights || []).includes(light.entity_id);
       const order = selected ? (menu.lights || []).indexOf(light.entity_id) + 1 : 0;
@@ -3190,7 +3313,7 @@ function markSelectedMenu(menuSection, selectedMenu, selectedMenuId, menuProfile
 }
 
 // src/editor/workspace.ts
-var BUILDER_VERSION = "0.2.22";
+var BUILDER_VERSION = "0.2.23";
 function workspaceMarkup(context) {
   const {
     builderPath,
@@ -3416,134 +3539,6 @@ function bindWorkspace(root, context) {
     }
   }));
   return selectPage;
-}
-
-// src/editor/camera-actions.ts
-function bindStaleCameras(root, state, staleCameraRefs, openBuilderDialog) {
-  root.querySelector("#remove-stale-cameras")?.addEventListener("click", async () => {
-    if (!staleCameraRefs.length) return;
-    const confirmed = await openBuilderDialog({ title: "Remove unavailable cameras?", message: `This removes ${staleCameraRefs.length} unavailable camera reference${staleCameraRefs.length === 1 ? "" : "s"} from every menu and deletes their saved camera settings. Existing Echo dashboards are not changed until you apply the Dash again.`, kind: "confirm", confirmLabel: "Remove cameras" });
-    if (confirmed !== true) return;
-    const remove = new Set(staleCameraRefs);
-    const nextMenus = (state.config.menus || []).map((menu) => ({ ...menu, cameras: (menu.cameras || []).filter((entity) => !remove.has(entity)) }));
-    const strip = (value) => Object.fromEntries(Object.entries(value || {}).filter(([key]) => !remove.has(key)));
-    state.emit({ menus: nextMenus, camera_order: (state.config.camera_order || []).filter((entity) => !remove.has(entity)), camera_overlays: strip(state.config.camera_overlays), camera_spans: strip(state.config.camera_spans), camera_heights: strip(state.config.camera_heights), camera_refresh_intervals: strip(state.config.camera_refresh_intervals), camera_detections: strip(state.config.camera_detections), camera_person_entities: strip(state.config.camera_person_entities) }, true);
-  });
-}
-function bindCameraActions(root, state) {
-  const readActionLibrary = () => state.getCurrentConfig().action_library || [];
-  root.querySelector("#add-camera-action")?.addEventListener("click", () => {
-    const next = readActionLibrary();
-    let index = next.length + 1;
-    while (next.some((action) => action.id === `action-${index}`)) index += 1;
-    next.push({ id: `action-${index}`, label: `Button ${index}`, service: "", target_entity: "", enabled: true });
-    state.emit({ action_library: next }, true);
-  });
-  root.querySelectorAll("[data-action-remove]").forEach((button) => button.addEventListener("click", () => {
-    const id = button.dataset.actionRemove || "";
-    const next = readActionLibrary().filter((action) => action.id !== id);
-    const assignments = { ...state.config.camera_actions || {} };
-    Object.keys(assignments).forEach((camera) => {
-      assignments[camera] = assignments[camera].filter((actionId) => actionId !== id);
-    });
-    state.emit({ action_library: next, camera_actions: assignments }, true);
-  }));
-  root.querySelectorAll("[data-action-label], [data-action-service], [data-action-target], [data-action-icon]").forEach((input) => input.addEventListener("change", () => state.emit({ action_library: state.getCurrentConfig().action_library }, false)));
-  root.querySelectorAll("[data-camera-action-add]").forEach((button) => button.addEventListener("click", () => {
-    const camera = button.dataset.cameraActionAdd || "";
-    const assignments = { ...state.config.camera_actions || {} };
-    const current = [...assignments[camera] || []];
-    const available = readActionLibrary().find((action) => !current.includes(action.id));
-    if (!available) return;
-    current.push(available.id);
-    assignments[camera] = current;
-    state.emit({ camera_actions: assignments }, true);
-  }));
-  root.querySelectorAll("[data-camera-action-select]").forEach((select) => select.addEventListener("change", () => state.emit({ camera_actions: state.getCurrentConfig().camera_actions }, false)));
-  root.querySelectorAll("[data-camera-action-move]").forEach((button) => button.addEventListener("click", () => {
-    const row = button.closest("[data-camera-actions]");
-    if (!row) return;
-    const entity = row.dataset.cameraActions;
-    const index = Number(button.dataset.cameraActionIndex);
-    if (!entity || !Number.isInteger(index)) return;
-    const config = state.getCurrentConfig();
-    const list = [...config.camera_actions?.[entity] || []];
-    const next = button.dataset.cameraActionMove === "up" ? index - 1 : index + 1;
-    if (index < 0 || index >= list.length || next < 0 || next >= list.length) return;
-    [list[index], list[next]] = [list[next], list[index]];
-    state.emit({ camera_actions: { ...config.camera_actions || {}, [entity]: list } }, false);
-  }));
-  root.querySelectorAll("[data-camera-action-remove]").forEach((button) => button.addEventListener("click", () => {
-    const row = button.closest("[data-camera-actions]");
-    if (!row) return;
-    const entity = row.dataset.cameraActions;
-    const index = Number(button.dataset.cameraActionIndex);
-    if (!entity || !Number.isInteger(index)) return;
-    const config = state.getCurrentConfig();
-    const list = [...config.camera_actions?.[entity] || []];
-    list.splice(index, 1);
-    state.emit({ camera_actions: { ...config.camera_actions || {}, [entity]: list } }, false);
-  }));
-}
-function bindOverlay(root, state, cameras) {
-  const updateOverlay = (entity) => {
-    const currentConfig = state.getCurrentConfig();
-    const next = { ...currentConfig.camera_overlays || {} };
-    const previous = { ...next[entity] || {} };
-    const show = root.querySelector(`[data-overlay-show="${entity}"]`)?.checked !== false;
-    next[entity] = { ...previous, show, horizontal: root.querySelector(`[data-overlay-h="${entity}"]`)?.value || previous.horizontal || "left", vertical: root.querySelector(`[data-overlay-v="${entity}"]`)?.value || previous.vertical || "bottom", fit: root.querySelector(`[data-camera-fit="${entity}"]`)?.value || previous.fit || "adaptive" };
-    root.querySelectorAll(`[data-overlay-h="${entity}"], [data-overlay-v="${entity}"]`).forEach((select) => select.closest(".overlay-position")?.classList.toggle("overlay-position-hidden", !show));
-    state.emit({ camera_overlays: next }, false);
-    const previewTile = root.querySelector(`[data-camera-tile="${CSS.escape(entity)}"]`);
-    if (previewTile) {
-      let label = previewTile.querySelector("b");
-      if (show && !label) {
-        label = document.createElement("b");
-        label.textContent = cameras.find((camera) => camera.entityId === entity)?.label || entity;
-        previewTile.prepend(label);
-      }
-      if (label) label.hidden = !show;
-    }
-    const liveCanvas = root.querySelector("[data-menu-preview] echo-menu-canvas");
-    if (liveCanvas?.config && liveCanvas.setConfig) {
-      const nextItems = (liveCanvas.config.items || []).map((item) => item.kind === "camera" && item.camera?.entity === entity ? { ...item, camera: { ...item.camera, name_overlay: next[entity] } } : item);
-      liveCanvas.setConfig({ ...liveCanvas.config, items: nextItems });
-      liveCanvas.hass = state.getHass();
-    }
-  };
-  root.querySelectorAll("[data-overlay-show]").forEach((input) => input.addEventListener("change", () => updateOverlay(input.dataset.overlayShow || "")));
-  root.querySelectorAll("[data-overlay-h], [data-overlay-v]").forEach((input) => input.addEventListener("change", () => updateOverlay(input.dataset.overlayH || input.dataset.overlayV || "")));
-}
-function bindDetectionChanges(root, state, cameraOrder) {
-  root.querySelectorAll("[data-camera-refresh]").forEach((input) => input.addEventListener("change", () => {
-    const next = { ...state.config.camera_refresh_intervals || {} };
-    const entity = input.dataset.cameraRefresh || "";
-    if (Number(input.value) > 0) next[entity] = Number(input.value);
-    else delete next[entity];
-    state.emit({ camera_refresh_intervals: next }, false);
-  }));
-  root.querySelector("#camera-refresh-default")?.addEventListener("change", (event) => {
-    state.emit({ camera_refresh_interval: Math.max(100, Number(event.target.value)) }, false);
-  });
-  const updateDetections = () => {
-    const current = state.getCurrentConfig();
-    state.emit({ detection_types: current.detection_types, camera_detections: current.camera_detections }, false);
-  };
-  root.querySelectorAll("[data-detection-label], [data-detection-match], [data-detection-animation], [data-detection-color], [data-detection-badge], [data-detection-badge-text], [data-camera-detection]").forEach((input) => input.addEventListener("change", updateDetections));
-  root.querySelector("#add-detection-type")?.addEventListener("click", () => {
-    const next = state.getCurrentConfig().detection_types || [];
-    let index = next.length + 1;
-    while (next.some((type) => type.id === `detection-${index}`)) index += 1;
-    state.emit({ detection_types: [...next, { id: `detection-${index}`, label: `Detection ${index}`, match: "", animation: "soft-pulse", color: "#03a9f4", show_badge: true, badge_text: `Detection ${index}` }] }, true);
-  });
-  root.querySelectorAll("[data-remove-detection-type]").forEach((button) => button.addEventListener("click", () => {
-    const id = button.dataset.removeDetectionType || "";
-    state.emit({ detection_types: (state.getCurrentConfig().detection_types || []).filter((type) => type.id !== id) }, true);
-  }));
-  root.querySelectorAll("[data-order]").forEach((input) => input.addEventListener("change", () => {
-    const entity = input.dataset.order || "";
-    state.emit({ camera_order: moveCameraToPosition(cameraOrder, entity, Number(input.value) - 1) });
-  }));
 }
 
 // src/editor/legacy-layout.ts
@@ -3821,11 +3816,9 @@ function bindCameraLayout(root, cameraOrder, state) {
   }));
   root.querySelectorAll("[data-camera-settings]").forEach((button) => button.addEventListener("click", () => {
     const entity = button.dataset.cameraSettings || "";
-    const details = root.querySelector(`details[data-camera-appearance="${CSS.escape(`${state.selectedMenuId}::${entity}`)}"]`);
-    if (details) {
-      details.open = true;
-      details.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
+    root.querySelector("[data-menu-preview] .echo-preview-content")?.dispatchEvent(
+      new CustomEvent("echo-builder-camera-action", { detail: { action: "settings", entity } })
+    );
   }));
   root.querySelectorAll("[data-camera-resize]").forEach((handle) => {
     handle.addEventListener("pointerdown", (event) => {
@@ -4213,25 +4206,6 @@ function bindIconPickers(root, loadIcons, updateMenus, updateToggles) {
   }));
 }
 
-// src/editor/clip-target.ts
-function dashCastReady(hass) {
-  return Boolean(hass?.services?.echo_dash_builder?.deploy_dashcast) && (hass?.states?.["sensor.echo_dash_builder_status"] ?? hass?.states?.["sensor.dashcast_deployment_status"])?.attributes?.credential_configured !== false;
-}
-function bindClipTarget(value, target, hass) {
-  const visit = (node) => {
-    if (Array.isArray(node)) return node.map(visit);
-    if (!node || typeof node !== "object") return node;
-    if (node.type === "custom:echo-frigate-events-card") {
-      const services = hass?.services?.esphome || {};
-      const name = [target.actionPrefix, target.key].map((prefix) => prefix + "_play_video").find((candidate) => Object.hasOwnProperty.call(services, candidate));
-      if (!name) throw new Error(`${target.label} has no ESPHome play_video action. Choose another Echo or remove Clips.`);
-      return { ...node, play_video_action: "esphome." + name };
-    }
-    return Object.fromEntries(Object.entries(node).map(([key, item]) => [key, visit(item)]));
-  };
-  return visit(value);
-}
-
 // src/editor/card-holder.ts
 function newCardId() {
   return typeof crypto?.randomUUID === "function" ? `lovelace-${crypto.randomUUID()}` : `lovelace-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -4389,7 +4363,7 @@ function bindTargetAndStandard(root, targets2, editor) {
       await editor.hass?.callService?.("switch", idle ? "turn_on" : "turn_off", { entity_id: target.idle });
       await applyEchoPresentationControls(root, target, editor);
       if (target.attachMode === "service") {
-        const backendDeploy = dashCastReady(editor.hass);
+        const backendDeploy = Boolean(editor.hass?.services?.echo_dash_builder?.deploy_dashcast);
         if (backendDeploy) {
           await editor.hass?.callService?.("echo_dash_builder", "deploy_dashcast", { device: target.actionPrefix, dashboard_path: `/${dashboard.url_path}`, mode, dashboard_entity: target.dashboard });
         } else {
@@ -4488,15 +4462,6 @@ var dashSettings = (config) => ({
   dashcast_enabled: Boolean(config.dashcast_enabled)
 });
 
-// src/editor/device-resolution.ts
-function targetClipResolution(target) {
-  const value = `${target?.key || ""} ${target?.label || ""}`.toLowerCase();
-  return /show\s*5|echo\s*5/.test(value) ? "show5" : "show8";
-}
-function targetClipResolutionLabel(target) {
-  return targetClipResolution(target) === "show5" ? "960 \xD7 480" : "1280 \xD7 800";
-}
-
 // src/editor/apply.ts
 function deploymentErrorMessage(error) {
   if (typeof error === "string") return error;
@@ -4562,7 +4527,7 @@ function bindManagedApply(root, context, editor) {
       const configuredMenus = getMenuProfiles(currentConfig, cameras, lights, temperatures);
       const invalidNavigation = configuredMenus.find((menu) => menu.action === "navigate" && !localDashboardPath(menu.destination));
       if (invalidNavigation) throw new Error(`Menu \u201C${invalidNavigation.label}\u201D needs a valid Home Assistant destination path, such as /lovelace/0.`);
-      const lovelaceCards = bindClipTarget(await resolveLovelaceCards((message) => editor.callWS(message), currentConfig, configuredMenus), target, editor.hass);
+      const lovelaceCards = await resolveLovelaceCards((message) => editor.callWS(message), currentConfig, configuredMenus);
       await editor.persistBuilderConfig(currentConfig);
       editor.config = { ...currentConfig, echo_managed: false };
       const existing = await editor.callWS({ type: "lovelace/dashboards/list" });
@@ -4594,10 +4559,7 @@ function bindManagedApply(root, context, editor) {
         title = suffix === 2 ? baseTitle : `${baseTitle} ${suffix - 1}`;
         created = await editor.callWS({ type: "lovelace/dashboards/create", url_path: urlPath, title, show_in_sidebar: false, require_admin: false });
       }
-      const menus = configuredMenus.map((menu) => ({
-        ...menu,
-        frigate_override: { ...menu.frigate_override, resolution: targetClipResolution(target) }
-      }));
+      const menus = configuredMenus;
       const strategyConfig = {
         type: "custom:echo-show",
         title,
@@ -4610,7 +4572,6 @@ function bindManagedApply(root, context, editor) {
         included_lights: currentConfig.included_lights,
         menu: currentConfig.menu,
         lovelace_cards: lovelaceCards,
-        frigate_defaults: { ...currentConfig.frigate_defaults, resolution: targetClipResolution(target) },
         kiosk_mode: kioskModeSetting(currentConfig.kiosk_mode, "enabled"),
         camera_overlays: currentConfig.camera_overlays,
         camera_spans: currentConfig.camera_spans,
@@ -4637,7 +4598,7 @@ function bindManagedApply(root, context, editor) {
       await editor.hass.callService("select", "select_option", { entity_id: target.dashboard, option: mode });
       await editor.hass.callService("switch", idle ? "turn_on" : "turn_off", { entity_id: target.idle });
       await applyEchoPresentationControls(root, target, editor);
-      const backendDeploy = dashCastReady(editor.hass);
+      const backendDeploy = Boolean(editor.hass.services?.echo_dash_builder?.deploy_dashcast);
       if (backendDeploy) {
         await editor.hass.callService("echo_dash_builder", "deploy_dashcast", { device: target.actionPrefix, dashboard_path: `/${urlPath}`, mode, dashboard_entity: target.dashboard });
       }
@@ -4826,172 +4787,6 @@ function bindDashboardMaintenance(root, editor) {
       button.disabled = false;
     }
   });
-}
-
-// src/editor/event-settings.ts
-var defaults = {
-  enabled: true,
-  frigate_client_id: "frigate",
-  cameras: [],
-  labels: [],
-  event_count: 20,
-  history_hours: 0,
-  columns: 4,
-  refresh_seconds: 30,
-  duration: 180,
-  resolution: "720p",
-  acceleration: "auto",
-  show_boxes: true,
-  show_confidence: true,
-  show_camera: true,
-  show_time: true
-};
-function bindEventSettings(root, config, hass, read, emit) {
-  const setup = root.querySelector("#system-setup");
-  if (!setup) return;
-  const status = Object.values(hass?.states || {}).find((state) => state.attributes?.frigate_sources && "credential_configured" in state.attributes);
-  const sources = status?.attributes?.frigate_sources || {};
-  const panel = document.createElement("section");
-  panel.className = "system-setup-card";
-  panel.innerHTML = `<h4>Frigate Events</h4>
-    <p class="hint">Set defaults for Echo Frigate Events cards. Save Draft, then apply each Dash to update its Echo. Standalone cards keep their own settings.</p>
-    <div class="row"><label>Settings for <select></select></label></div>
-    <div class="event-fields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:14px;align-items:end"></div>
-    <p class="hint">Leave cameras or detections empty for all. History of 0 includes all available events. Screen fit preserves proportions. GPU requires NVIDIA export support. Playback settings use the native integration.</p>`;
-  setup.querySelector(".saved-card-library")?.before(panel);
-  if (!panel.parentElement) setup.append(panel);
-  const scope = panel.querySelector("select");
-  scope.add(new Option("All Dashes", ""));
-  for (const menu of config.menus || []) scope.add(new Option("This Dash \xB7 " + menu.label, menu.id));
-  const fields = panel.querySelector(".event-fields");
-  function render() {
-    const current = read();
-    const menu = current.menus?.find((m) => m.id === scope.value);
-    const values = { ...defaults, ...current.frigate_defaults, ...menu?.frigate_override };
-    fields.replaceChildren();
-    function save(key, value) {
-      const now = read();
-      if (!menu) emit({ frigate_defaults: { ...now.frigate_defaults, [key]: value } });
-      else emit({ menus: now.menus?.map((m) => m.id === menu.id ? { ...m, frigate_override: { ...m.frigate_override, [key]: value } } : m) });
-    }
-    function field(title, control) {
-      const label = document.createElement("label");
-      label.style.cssText = "display:grid;gap:5px;min-width:0";
-      control.style.minWidth = "0";
-      label.append(title, control);
-      fields.append(label);
-    }
-    function choose(title, key, choices) {
-      const select = document.createElement("select");
-      for (const [id, text] of Object.entries(choices)) select.add(new Option(text, id));
-      select.value = String(values[key]);
-      select.onchange = () => {
-        save(key, select.value);
-        if (key === "frigate_client_id") {
-          save("cameras", []);
-          save("labels", []);
-          render();
-        }
-      };
-      field(title, select);
-    }
-    function number(title, key, min, max) {
-      const input = document.createElement("input");
-      input.type = "number";
-      input.min = String(min);
-      input.max = String(max);
-      input.value = String(values[key]);
-      input.onchange = () => {
-        const n = Math.min(max, Math.max(min, Math.round(input.valueAsNumber || min)));
-        input.value = String(n);
-        save(key, n);
-      };
-      field(title, input);
-    }
-    function toggle(title, key) {
-      const input = document.createElement("input");
-      input.type = "checkbox";
-      input.checked = Boolean(values[key]);
-      input.onchange = () => save(key, input.checked);
-      const label = document.createElement("label");
-      label.style.cssText = "display:flex;gap:8px;align-items:center;min-height:40px";
-      label.append(input, title);
-      fields.append(label);
-    }
-    toggle("Enable Frigate Events", "enabled");
-    const ids = /* @__PURE__ */ new Set([...Object.keys(sources), values.frigate_client_id]);
-    if (Object.keys(sources).length) choose("Frigate instance", "frigate_client_id", Object.fromEntries([...ids].map((id) => [id, id])));
-    else {
-      const input = document.createElement("input");
-      input.type = "text";
-      input.value = values.frigate_client_id;
-      input.onchange = () => {
-        if (/^[\w-]+$/.test(input.value)) save("frigate_client_id", input.value);
-        else input.value = values.frigate_client_id;
-      };
-      field("Frigate instance ID", input);
-    }
-    for (const key of ["cameras", "labels"]) {
-      const options = sources[values.frigate_client_id]?.[key] || [];
-      const title = key === "cameras" ? "Cameras" : "Detection types";
-      if (!options.length) {
-        const input = document.createElement("input");
-        input.type = "text";
-        input.placeholder = "All \xB7 comma-separated names";
-        input.value = values[key].join(", ");
-        input.onchange = () => save(key, input.value.split(",").map((s) => s.trim()).filter(Boolean));
-        field(title, input);
-        continue;
-      }
-      const details = document.createElement("details");
-      const summary = document.createElement("summary");
-      details.append(summary);
-      const selected = new Set(values[key]);
-      const refresh = () => {
-        summary.textContent = title + " \xB7 " + (selected.size || "All");
-      };
-      refresh();
-      for (const name of /* @__PURE__ */ new Set([...options, ...selected])) {
-        const label = document.createElement("label");
-        label.style.display = "block";
-        const input = document.createElement("input");
-        input.type = "checkbox";
-        input.checked = selected.has(name);
-        input.onchange = () => {
-          if (input.checked) selected.add(name);
-          else selected.delete(name);
-          save(key, [...selected]);
-          refresh();
-        };
-        label.append(input, " " + name);
-        details.append(label);
-      }
-      fields.append(details);
-    }
-    number("Event limit", "event_count", 1, 100);
-    number("History (hours)", "history_hours", 0, 8760);
-    number("Gallery columns", "columns", 1, 6);
-    number("Refresh (seconds)", "refresh_seconds", 10, 3600);
-    number("Maximum clip (seconds)", "duration", 3, 180);
-    choose("Playback resolution", "resolution", { "480p": "480p", "720p": "720p", show5: "Show 5 \xB7 960 \xD7 480", show8: "Show 8 \xB7 1280 \xD7 800" });
-    choose("Hardware acceleration", "acceleration", { auto: "Auto", gpu: "GPU (NVIDIA)", cpu: "CPU" });
-    toggle("Bounding boxes", "show_boxes");
-    toggle("Detection confidence", "show_confidence");
-    toggle("Camera name", "show_camera");
-    toggle("Timestamp", "show_time");
-    if (menu) {
-      const reset = document.createElement("button");
-      reset.type = "button";
-      reset.textContent = "Use global defaults";
-      reset.onclick = () => {
-        emit({ menus: read().menus?.map((m) => m.id === menu.id ? { ...m, frigate_override: void 0 } : m) });
-        render();
-      };
-      fields.append(reset);
-    }
-  }
-  scope.onchange = render;
-  render();
 }
 
 // src/editor/discovery.ts
@@ -5425,11 +5220,11 @@ function bindHeaderCanvas(root, header, menuProfiles, { getCurrentConfig, getHas
 function mountHeaderDefaults(root, config, { emit }) {
   const systemSetup = root.querySelector("#system-setup");
   if (systemSetup && !systemSetup.querySelector("[data-menu-bar-active-color]")) {
-    const defaults2 = document.createElement("div");
-    defaults2.className = "system-setup-card menu-bar-defaults";
-    defaults2.innerHTML = `<h4>Menu bar defaults</h4><div class="row"><label>Active menu button colour <input type="color" data-menu-bar-active-color value="${escapeHtml(/^#[0-9a-f]{6}$/i.test(config.menu_bar_active_color || "") ? config.menu_bar_active_color : "#03a9f4")}"></label></div><p class="hint">Used when the current menu is highlighted in the menu bar. Individual item styling is available from each menu-bar item\u2019s cog.</p>`;
-    systemSetup.insertBefore(defaults2, systemSetup.firstElementChild?.nextElementSibling || null);
-    defaults2.querySelector("[data-menu-bar-active-color]")?.addEventListener("change", (event) => {
+    const defaults = document.createElement("div");
+    defaults.className = "system-setup-card menu-bar-defaults";
+    defaults.innerHTML = `<h4>Menu bar defaults</h4><div class="row"><label>Active menu button colour <input type="color" data-menu-bar-active-color value="${escapeHtml(/^#[0-9a-f]{6}$/i.test(config.menu_bar_active_color || "") ? config.menu_bar_active_color : "#03a9f4")}"></label></div><p class="hint">Used when the current menu is highlighted in the menu bar. Individual item styling is available from each menu-bar item\u2019s cog.</p>`;
+    systemSetup.insertBefore(defaults, systemSetup.firstElementChild?.nextElementSibling || null);
+    defaults.querySelector("[data-menu-bar-active-color]")?.addEventListener("change", (event) => {
       emit({ menu_bar_active_color: event.target.value }, true);
     });
   }
@@ -5511,7 +5306,7 @@ function bindToggleControls(root, { emit }, readMenuToggles) {
 
 // src/editor/deployment-view.ts
 function deploymentReadiness(targets2, hass, config, profileId, menuProfiles) {
-  const backendDashcastAvailable = dashCastReady(hass);
+  const backendDashcastAvailable = Boolean(hass?.services?.echo_dash_builder?.deploy_dashcast);
   const selectedTarget = String(config.echo_target || "");
   const selectedProfileId = String(profileId || config.active_profile_id || "");
   const cardLibrary = Array.isArray(config.card_library) ? config.card_library : [];
@@ -5564,9 +5359,7 @@ function deploymentReadiness(targets2, hass, config, profileId, menuProfiles) {
     selectedIdle,
     backendDashcastAvailable,
     missingAttachActions,
-    presentationControlMarkup,
-    clipResolution: targetClipResolution(activeTarget),
-    clipResolutionLabel: targetClipResolutionLabel(activeTarget)
+    presentationControlMarkup
   };
 }
 function managedListMarkup(managedDashboards, managedDashboardsError, targets2) {
@@ -5588,8 +5381,7 @@ function deploymentMarkup(view, managedDashboardList, staleCameraRefs, deploymen
     selectedIdle,
     backendDashcastAvailable,
     missingAttachActions,
-    presentationControlMarkup,
-    clipResolutionLabel
+    presentationControlMarkup
   } = view;
   return `<div class="section" id="echo-deployment"><h3>Deployment</h3><div class="save-explainer">Save Dash stores this named Dash in the library. Apply Dash to Echo saves it, creates or replaces the selected Echo dashboard, and attaches it to that device.</div><div class="hint">Your setups are saved in this builder and previewed here. Applying one creates its Echo dashboard; the previous dashboard made here for that Echo is removed after the new one is attached. The builder stays available for editing and preview.</div>
         <div class="deployment-layout"><div class="deployment-settings-panel"><h4>Device &amp; presentation</h4>
@@ -5598,9 +5390,8 @@ function deploymentMarkup(view, managedDashboardList, staleCameraRefs, deploymen
     return `<option value="${target.key}" ${target.key === selectedTarget ? "selected" : ""}>${escapeHtml(target.label)}${ready ? "" : " \u2014 setup needed"}</option>`;
   }).join("")}` : `<option value="">No TECHO5 devices discovered</option>`}</select></div>
         <div class="row"><label>Presentation</label><div class="fixed-setting" role="status">Streamed <span class="hint">(required for EchoShowDashBuilder)</span></div></div>
-        <div class="row"><label>Frigate event video size</label><div class="fixed-setting" role="status">${escapeHtml(clipResolutionLabel)} <span class="hint">(based on the selected Echo)</span></div></div>
         <div class="row"><input id="echo-idle" type="checkbox" ${selectedIdle ? "checked" : ""}><label for="echo-idle">Dashboard when idle</label></div>${presentationControlMarkup}
-        <div class="row"><label for="kiosk-mode">Kiosk on this Echo</label><select id="kiosk-mode"><option value="enabled" ${selectedKioskMode === "enabled" ? "selected" : ""}>Enabled</option><option value="disabled" ${selectedKioskMode === "disabled" ? "selected" : ""}>Disabled</option><option value="inherit" ${selectedKioskMode === "inherit" ? "selected" : ""}>Inherit</option></select></div><div class="hint">This setting is used only when applying this Dash to an Echo. It never changes the builder dashboard.</div></div><div class="dashcast-settings"><h4>DashCast connection</h4><div class="hint">DashCast server settings are managed centrally in <strong>Settings \u2192 Devices &amp; services \u2192 Echo Dash Builder</strong>. The server address and encrypted key are never edited or displayed in this Dash.</div>${backendDashcastAvailable ? `<div class="dashcast-backend-status" role="status">Central server profile available. Choose <strong>Streamed</strong> and save this Dash to use it.</div>` : `<div class="dashcast-backend-status" role="status">DashCast is optional. Apply uses the Echo\u2019s direct controls when DashCast is off.</div>`}</div><div class="deployment-publish-panel"><h4>Readiness &amp; publish</h4><ul class="deployment-readiness">${readinessItems.map((item) => `<li class="${item.ok ? "ready" : "needs-attention"}">${item.ok ? "\u2713" : "!"} ${escapeHtml(item.label)}</li>`).join("")}</ul>
+        <div class="row"><label for="kiosk-mode">Kiosk on this Echo</label><select id="kiosk-mode"><option value="enabled" ${selectedKioskMode === "enabled" ? "selected" : ""}>Enabled</option><option value="disabled" ${selectedKioskMode === "disabled" ? "selected" : ""}>Disabled</option><option value="inherit" ${selectedKioskMode === "inherit" ? "selected" : ""}>Inherit</option></select></div><div class="hint">This setting is used only when applying this Dash to an Echo. It never changes the builder dashboard.</div></div><div class="dashcast-settings"><h4>DashCast connection</h4><div class="hint">DashCast server settings are managed centrally in <strong>Settings \u2192 Devices &amp; services \u2192 Echo Dash Builder</strong>. The server address and encrypted key are never edited or displayed in this Dash.</div>${backendDashcastAvailable ? `<div class="dashcast-backend-status" role="status">Central server profile available. Choose <strong>Streamed</strong> and save this Dash to use it.</div>` : `<div class="dashcast-backend-status" role="status">Central management is not loaded yet. Install or reload the Echo Dash Builder integration in Home Assistant, then reload this builder.</div>`}</div><div class="deployment-publish-panel"><h4>Readiness &amp; publish</h4><ul class="deployment-readiness">${readinessItems.map((item) => `<li class="${item.ok ? "ready" : "needs-attention"}">${item.ok ? "\u2713" : "!"} ${escapeHtml(item.label)}</li>`).join("")}</ul>
         <div class="row deployment-actions"><button id="save-profile" type="button" ${selectedProfileId ? "" : "disabled"}>Save Dash</button><button id="echo-create-dashboard" type="button" ${dependencyIssues.length ? 'aria-describedby="deployment-troubleshooting-title"' : ""} ${canApplyDash ? "" : "disabled"}>Apply Dash to Echo</button><div class="action-feedback hint" aria-live="polite"><span id="save-profile-status"></span><span id="echo-create-status"></span></div></div>
         <div class="save-explainer">Save Dash updates the selected Dash in the library. Apply Dash to Echo saves that Dash, then creates or replaces the selected Echo dashboard.</div></div><div class="deployment-history-panel deployment-history-inline"><div><strong>Deployment history</strong><div class="hint">Applying a new setup replaces the previous builder dashboard for that same Echo.</div></div>${managedDashboardList}<div id="managed-delete-status" class="hint" aria-live="polite"></div></div></div>
         ${dependencyIssues.length || staleCameraRefs.length || missingAttachActions.length || deploymentError ? `<section class="deployment-troubleshooting" aria-labelledby="deployment-troubleshooting-title"><h4 id="deployment-troubleshooting-title">Troubleshooting</h4>${deploymentError ? `<div class="troubleshooting-item" role="alert"><strong>Apply failed</strong><p>${escapeHtml(deploymentError)}</p></div>` : ""}${dependencyIssues.length ? `<div class="troubleshooting-item"><strong>Apply is blocked because this Dash uses missing cards</strong><ul>${dependencyIssues.map((issue) => `<li>${escapeHtml(issue)}</li>`).join("")}</ul><p>Restore the listed cards in the Custom Card Holder, or replace their references in Menus &amp; Content. Then sync the card library.</p></div>` : ""}${staleCameraRefs.length ? `<p>These saved camera references are no longer registered in Home Assistant. They are excluded from the Echo layout, but their saved menu and camera settings remain until you remove them.</p><ul>${staleCameraRefs.map((entity) => `<li><code>${escapeHtml(entity)}</code></li>`).join("")}</ul><button type="button" id="remove-stale-cameras">Remove unavailable cameras</button><span id="stale-camera-status" class="hint" aria-live="polite"></span>` : ""}${missingAttachActions.length ? `<div class="troubleshooting-item"><strong>This Echo is discovered but not ready to attach</strong><p>Home Assistant is missing these live controls for this device:</p><ul>${missingAttachActions.map((action) => `<li><code>${escapeHtml(action)}</code></li>`).join("")}</ul><p>Update or reload this Echo\u2019s ESPHome firmware/integration so the listed control is exposed, confirm the device is online, then reload this builder. Apply will enable when all required controls are available.</p></div>` : ""}</section>` : ""}
@@ -5823,7 +5614,6 @@ function readCurrentConfig(root, config) {
     };
     return {
       id,
-      ...existing?.frigate_override ? { frigate_override: existing.frigate_override } : {},
       label: card.querySelector("[data-menu-label]")?.value.trim() || `Menu ${index + 1}`,
       icon: card.querySelector("[data-menu-icon]")?.value.trim() || "",
       icon_entity: card.querySelector("[data-menu-icon-entity]")?.value.trim() || "",
@@ -5859,6 +5649,7 @@ function readCurrentConfig(root, config) {
   root.querySelectorAll("[data-overlay-show]").forEach((input) => {
     const entity = input.dataset.overlayShow || "";
     cameraOverlays[entity] = {
+      ...cameraOverlays[entity],
       show: input.checked,
       horizontal: root.querySelector(`[data-overlay-h="${entity}"]`)?.value || "left",
       vertical: root.querySelector(`[data-overlay-v="${entity}"]`)?.value || "bottom",
@@ -5888,12 +5679,12 @@ function readCurrentConfig(root, config) {
     show_badge: card.querySelector("[data-detection-badge]")?.checked === true,
     badge_text: card.querySelector("[data-detection-badge-text]")?.value.trim() || ""
   }));
-  const cameraDetections = {};
+  const cameraDetections = { ...config.camera_detections || {} };
   root.querySelectorAll("[data-camera-detection]").forEach((select) => {
-    if (!select.value) return;
     const [camera, typeId] = String(select.dataset.cameraDetection || "").split("::");
     if (!camera || !typeId) return;
-    (cameraDetections[camera] || (cameraDetections[camera] = [])).push({ id: typeId, type_id: typeId, entity: select.value });
+    cameraDetections[camera] = (cameraDetections[camera] || []).filter((item) => item.type_id !== typeId);
+    if (select.value) cameraDetections[camera].push({ id: typeId, type_id: typeId, entity: select.value });
   });
   const actionLibrary = Array.from(root.querySelectorAll("[data-action-library-item]"), (card) => ({
     id: card.dataset.actionLibraryItem || "",
@@ -5993,7 +5784,6 @@ function readMenuProfiles(root, shadowRoot, config, menuProfiles) {
     };
     return {
       id,
-      ...existing?.frigate_override ? { frigate_override: existing.frigate_override } : {},
       label: card.querySelector("[data-menu-label]")?.value.trim() || `Menu ${index + 1}`,
       icon: card.querySelector("[data-menu-icon]")?.value.trim() || "",
       icon_placement: card.querySelector("[data-menu-icon-placement]")?.value === "center" ? "center" : card.querySelector("[data-menu-icon-placement]")?.value === "right" ? "right" : "left",
@@ -6109,7 +5899,7 @@ var foundationCss = `
       .camera:last-child{border-bottom:0}.camera strong{flex:1 1 180px}.camera label{display:flex;gap:6px;align-items:center}
       .camera-choice{border-bottom:1px solid var(--builder-line);padding:3px 0}.camera-choice:last-child{border-bottom:0}.camera-choice>.camera{border:0}
       .camera-appearance{margin:0 8px 10px;padding:8px 10px;border-top:1px solid var(--builder-line);background:color-mix(in srgb,var(--primary-color,#03a9f4) 4%,transparent);border-radius:6px}
-      .camera-appearance>summary{cursor:pointer;font-weight:600;min-height:30px;display:flex;align-items:center}
+
       .camera-settings-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.camera-settings-row>label{display:flex;gap:6px;align-items:center;flex:1 1 150px}.camera-settings-row select{min-width:82px}
       .custom-card-choice{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--builder-line);padding:5px 4px}.custom-card-choice:last-child{border-bottom:0}.custom-card-choice>.camera{border:0;flex:1 1 260px}.card-layout-inline{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:5px 8px;background:color-mix(in srgb,var(--primary-color,#03a9f4) 4%,transparent);border-radius:6px}.card-layout-inline[aria-disabled=true]{opacity:.5;background:transparent}.card-layout-inline>label{display:flex;gap:6px;align-items:center}
       .deployment-actions{align-items:center;min-height:42px}.deployment-actions .action-feedback{flex:1 1 300px;min-height:20px;margin:0;display:flex;align-items:center}.deployment-actions .action-feedback:empty{visibility:hidden}#managed-delete-status{display:block;margin:8px 0}
@@ -6159,7 +5949,7 @@ var foundationCss = `
       .camera-settings-row select{width:100%;min-width:0;max-width:100%;font-size:.82rem;font-weight:500;color:var(--builder-ink)}
       .camera-settings-row input[type=checkbox]{justify-self:start;margin:8px 0}
       .camera-appearance{margin:5px 0 12px;padding:12px;border:1px solid #e1e6f3;border-radius:10px;background:#f7f9fd}
-      .camera-appearance>summary{color:#353b63;font-size:.83rem}
+
       .echo-preview-tiles .wide{grid-column:span 2}
       .menu-config button:not(.visual-layout-actions button),#setup-library .row button,.menu-secondary-settings button,.deployment-history-panel button{min-height:38px;padding:8px 12px;border:1px solid #d7dcef;border-radius:8px;background:#fff;color:#0876d1;font:inherit;font-size:.82rem;font-weight:700;box-shadow:none}
       .menu-config button:not(.visual-layout-actions button):hover,#setup-library .row button:hover,.menu-secondary-settings button:hover{border-color:#0876d1;background:#e8faff}
@@ -6259,9 +6049,9 @@ var workspaceCss = `
       .visual-layout-grid{grid-auto-rows:86px}.visual-layout-name{width:100%;text-align:center;font-weight:700}.card-picker{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.card-picker>strong,.card-picker>.hint{grid-column:1/-1}.custom-card-choice{min-width:0}.content-picker{max-height:260px;overflow:auto}.content-picker>.camera{display:inline-flex;width:calc(33.333% - 8px);min-height:30px;vertical-align:top;padding:4px 6px;box-sizing:border-box}@media(max-width:700px){.visual-layout-grid{grid-auto-rows:minmax(150px,auto)!important}.visual-layout-item{min-height:140px}.visual-layout-actions{flex-wrap:wrap;justify-content:center}}
       .visual-layout-grid{grid-auto-rows:120px}.visual-layout-item{min-height:112px}.visual-layout-name{line-height:1.25;overflow:visible;text-overflow:clip}@media(max-width:700px){.visual-layout-grid{grid-auto-rows:minmax(150px,auto)!important}.visual-layout-item{min-height:140px}}
       .visual-layout-name{flex-shrink:0;line-height:1.25;overflow:visible;text-overflow:clip}.menu-settings-panel{padding-bottom:14px}.menu-settings-panel>.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:12px;margin:0 0 12px}.menu-settings-panel>.row>label{display:grid;gap:5px;align-content:start;min-width:0}.menu-settings-panel>.row input,.menu-settings-panel>.row select{width:100%;box-sizing:border-box}.menu-settings-panel .icon-control{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:7px;align-items:center}.menu-settings-panel .icon-control .icon-picker{grid-column:1/-1;width:100%;min-width:0}.menu-settings-panel .menu-default-choice{display:flex;align-items:center;gap:8px;min-height:40px}.menu-settings-panel .menu-default-choice input{width:auto}.menu-settings-panel>[data-remove-menu]{margin-top:2px;border-color:#d98a9a;color:#a23b53;background:#fff7f8;font-weight:700}.menu-settings-panel>[data-remove-menu]:hover{background:#a23b53;color:#fff}.content-picker[open]{max-height:none;overflow:visible}.camera-choice{padding:5px 0;border-bottom:1px solid var(--builder-line)}
-      .camera-settings-modal{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:18px;background:rgba(11,18,32,.48)}.camera-settings-modal[hidden]{display:none}.camera-settings-dialog{width:min(680px,calc(100vw - 32px));max-height:min(90vh,720px);overflow:auto;padding:16px;background:var(--card-background-color,#fff);border:1px solid #d7dcef;border-radius:12px;box-shadow:0 18px 50px rgba(15,25,50,.28)}.camera-settings-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.camera-settings-dialog h3{margin:0;color:var(--primary-text-color,#1d2540);font-size:1.05rem}.camera-settings-close{min-width:34px!important;width:34px;height:34px;padding:0!important;border:1px solid #d7dcef;border-radius:7px;background:#fff;color:#0876d1;font-size:1.2rem;cursor:pointer}.camera-settings-dialog .camera-appearance{margin:0!important;border:0!important;background:transparent!important;padding:0!important}.camera-settings-dialog .camera-appearance>summary{display:none}.camera-settings-dialog .camera-settings-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.camera-settings-dialog .camera-settings-row>label{display:grid;gap:5px;align-content:start}.camera-settings-dialog .camera-settings-row input,.camera-settings-dialog .camera-settings-row select{width:100%;min-width:0;box-sizing:border-box}.camera-settings-dialog .icon-control{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px;align-items:center}.camera-settings-dialog .icon-picker[open]{position:relative;top:auto;right:auto;grid-column:1/-1;width:100%;max-width:none;box-sizing:border-box;margin-top:6px;box-shadow:none}.camera-settings-dialog .icon-picker[open] .icon-options{max-height:260px;overflow:auto}
-      .content-picker>summary{width:100%;box-sizing:border-box;display:flex!important;justify-content:space-between!important}.camera-choice{display:flex;align-items:center;flex-wrap:wrap}.camera-choice>.camera{flex:1 1 auto;min-width:0}.camera-choice>.camera-appearance{display:block;width:30px;flex:0 0 30px;margin:0 0 0 8px!important;padding:0!important;border:0!important;border-radius:0!important;background:transparent!important}.camera-choice>.camera-appearance>summary{display:flex;justify-content:center;align-items:center;min-height:0;width:30px;height:28px;padding:0!important;border:0!important;background:transparent!important;color:var(--builder-muted);font-size:.78rem}.camera-choice>.camera-appearance>summary::after{content:"\u2304";margin:0;font-size:1.15em}.camera-choice>.camera-appearance[open]>summary::after{transform:rotate(180deg)}.camera-choice>.camera-appearance[open]{display:block;width:100%;flex:1 0 100%;margin:6px 0 2px!important;padding:8px 10px!important;border:1px solid #e1e6f3!important;border-radius:10px!important;background:#f7f9fd!important}.camera-choice>.camera-appearance[open]>summary{display:flex;width:30px;margin-left:auto}
-      @media(min-width:701px){.content-picker[open]:has(> .camera-choice){display:block}.content-picker[open]:has(> .camera-choice)>summary,.content-picker[open]:has(> .camera-choice)>.hint{display:block;width:100%}.content-picker[open]>.camera-choice{display:inline-block;vertical-align:top;width:calc(50% - 9px);margin-right:14px;min-width:0;box-sizing:border-box}.content-picker[open]>.camera-choice:nth-of-type(2n+1){margin-right:0}.content-picker[open]>.camera-choice>.camera-appearance[open]{margin:6px 0 2px}}
+      .camera-settings-modal{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:18px;background:rgba(11,18,32,.48)}.camera-settings-modal[hidden]{display:none}.camera-settings-dialog{width:min(680px,calc(100vw - 32px));max-height:min(90vh,720px);overflow:auto;padding:16px;background:var(--card-background-color,#fff);border:1px solid #d7dcef;border-radius:12px;box-shadow:0 18px 50px rgba(15,25,50,.28)}.camera-settings-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.camera-settings-dialog h3{margin:0;color:var(--primary-text-color,#1d2540);font-size:1.05rem}.camera-settings-close{min-width:34px!important;width:34px;height:34px;padding:0!important;border:1px solid #d7dcef;border-radius:7px;background:#fff;color:#0876d1;font-size:1.2rem;cursor:pointer}.camera-settings-dialog .camera-appearance{margin:0!important;border:0!important;background:transparent!important;padding:0!important}.camera-settings-dialog .camera-settings-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.camera-settings-dialog .camera-settings-row>label{display:grid;gap:5px;align-content:start}.camera-settings-dialog .camera-settings-row input,.camera-settings-dialog .camera-settings-row select{width:100%;min-width:0;box-sizing:border-box}.camera-settings-dialog .icon-control{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px;align-items:center}.camera-settings-dialog .icon-picker[open]{position:relative;top:auto;right:auto;grid-column:1/-1;width:100%;max-width:none;box-sizing:border-box;margin-top:6px;box-shadow:none}.camera-settings-dialog .icon-picker[open] .icon-options{max-height:260px;overflow:auto}
+      .content-picker>summary{width:100%;box-sizing:border-box;display:flex!important;justify-content:space-between!important}.camera-choice{display:flex;align-items:center;flex-wrap:wrap}.camera-choice>.camera{flex:1 1 auto;min-width:0}
+      @media(min-width:701px){.content-picker[open]:has(> .camera-choice){display:block}.content-picker[open]:has(> .camera-choice)>summary,.content-picker[open]:has(> .camera-choice)>.hint{display:block;width:100%}.content-picker[open]>.camera-choice{display:inline-block;vertical-align:top;width:calc(50% - 9px);margin-right:14px;min-width:0;box-sizing:border-box}.content-picker[open]>.camera-choice:nth-of-type(2n+1){margin-right:0}}
       @media(max-width:700px){.camera-visual-layout .visual-layout-grid,.native-visual-layout .visual-layout-grid{display:flex;flex-direction:column}.camera-visual-layout .visual-layout-item,.native-visual-layout .visual-layout-item{width:100%;min-height:105px}.camera-visual-layout .visual-layout-actions,.native-visual-layout .visual-layout-actions{flex-wrap:wrap}}
       .menu-bar-item-settings-modal{box-sizing:border-box;min-height:0}
       .menu-bar-item-settings-modal .camera-settings-dialog{width:min(620px,100%);max-height:calc(100dvh - 36px);min-height:0;padding:18px}
@@ -6289,7 +6079,7 @@ var workspaceCss = `
       .menu-bar-troubleshooting>div{flex:1 1 240px}.menu-bar-troubleshooting p{margin:2px 0 0}
       .menu-bar-preview-panel [data-preview-save-status]:not(:empty){margin:0 0 8px}
       .deployment-troubleshooting{grid-column:1/-1;padding:14px 16px;margin-top:14px;border:1px solid #e4a24b;border-radius:10px;background:#fffaf0}.deployment-troubleshooting h4{margin:0 0 6px}.deployment-troubleshooting p{margin:0 0 8px;line-height:1.45}.deployment-troubleshooting ul{margin:6px 0 12px}.deployment-troubleshooting code{font-family:ui-monospace,monospace}.deployment-troubleshooting button{margin-top:4px}
-      .section-nav{position:static!important}.sidebar-menu-panel{background:var(--card-background-color,var(--primary-background-color))}.sidebar-menu-panel .menu-number{width:26px;height:26px;background:#e8faff;color:#075bb0}.sidebar-menu-panel .menu-workspace-list button[data-menu-focus].selected{background:#e8faff;box-shadow:inset 3px 0 #13cde5}.sidebar-menu-panel .menu-workspace-list button[data-menu-focus].selected .menu-number{background:#0876d1;color:#fff}@media(min-width:701px){.section-nav,.sidebar-menu-panel{width:212px!important;box-sizing:border-box;margin-left:20px}.section-nav{float:left;display:flex;flex-direction:column;overflow:visible;position:static!important}.section-nav.collapsed,.section-nav.collapsed + .sidebar-menu-panel{width:76px!important;margin-left:20px}}@media(min-width:701px) and (max-width:900px){.section{margin-left:252px;margin-right:16px;margin-top:0;padding-top:0;transform:translateY(-500px)}.section .menu-workspace-list{position:static!important}.section-nav.collapsed~.section{margin-left:276px}.sidebar-menu-panel{float:left;clear:left}.section-nav.collapsed + .sidebar-menu-panel{margin-left:20px}}@media(max-width:700px){.sidebar-menu-panel{width:calc(100vw - 10px)!important;margin-left:0!important}.section-nav.collapsed + .sidebar-menu-panel{width:calc(100vw - 34px)!important;margin-left:12px!important}}.section-nav-toggle{border-bottom:1px solid #e6e8f3!important;border-radius:0!important;margin-bottom:6px}.content-picker[open]>.camera-choice{display:flex;align-items:center;flex-wrap:wrap}.content-picker[open]>.camera-choice>.camera-appearance[open]{display:block;flex:1 0 100%;width:100%}
+      .section-nav{position:static!important}.sidebar-menu-panel{background:var(--card-background-color,var(--primary-background-color))}.sidebar-menu-panel .menu-number{width:26px;height:26px;background:#e8faff;color:#075bb0}.sidebar-menu-panel .menu-workspace-list button[data-menu-focus].selected{background:#e8faff;box-shadow:inset 3px 0 #13cde5}.sidebar-menu-panel .menu-workspace-list button[data-menu-focus].selected .menu-number{background:#0876d1;color:#fff}@media(min-width:701px){.section-nav,.sidebar-menu-panel{width:212px!important;box-sizing:border-box;margin-left:20px}.section-nav{float:left;display:flex;flex-direction:column;overflow:visible;position:static!important}.section-nav.collapsed,.section-nav.collapsed + .sidebar-menu-panel{width:76px!important;margin-left:20px}}@media(min-width:701px) and (max-width:900px){.section{margin-left:252px;margin-right:16px;margin-top:0;padding-top:0;transform:translateY(-500px)}.section .menu-workspace-list{position:static!important}.section-nav.collapsed~.section{margin-left:276px}.sidebar-menu-panel{float:left;clear:left}.section-nav.collapsed + .sidebar-menu-panel{margin-left:20px}}@media(max-width:700px){.sidebar-menu-panel{width:calc(100vw - 10px)!important;margin-left:0!important}.section-nav.collapsed + .sidebar-menu-panel{width:calc(100vw - 34px)!important;margin-left:12px!important}}.section-nav-toggle{border-bottom:1px solid #e6e8f3!important;border-radius:0!important;margin-bottom:6px}.content-picker[open]>.camera-choice{display:flex;align-items:center;flex-wrap:wrap}
       /* Inspector palette closure: override legacy violet/green chrome in one place. */
       .builder-app-header .brand-mark span{background:linear-gradient(145deg,#13cde5,#0876d1)!important}.primary-action,#menu-controls .primary-action{background:#0876d1!important;border-color:#0876d1!important}.quick-steps li.complete:not(:last-child)::after{background:#13cde5!important}.quick-steps .complete button::before{background:#e8faff!important;color:#075bb0!important}.dash-library-tile small,.editing-badge,.included-items-panel h4 em{background:#e8faff!important;color:#075bb0!important}.dash-library-tile.current{border-color:#13cde5!important;background:#f2fcff!important;box-shadow:0 0 0 1px #13cde5!important}.dash-tile-icon,.sidebar-menu-panel .menu-number{background:#e8faff!important;color:#075bb0!important}.section-nav button.active,.sidebar-menu-panel .menu-workspace-list button[data-menu-focus].selected{background:#e8faff!important;color:#062653!important;border-color:#13cde5!important}.readiness.ready,.deployment-readiness .ready,.rail-status.ready,.hero-state.ready{background:#e8faff!important;color:#062653!important}.menu-config button:not(.visual-layout-actions button),#menu-controls button:not(.icon-options button),.saved-card-library button,#echo-deployment button,.camera-settings-close,.builder-dialog-actions button{color:#075bb0!important}.menu-config button:not(.visual-layout-actions button):hover,#menu-controls button:not(.icon-options button):hover,.saved-card-library button:hover,#echo-deployment button:hover{border-color:#13cde5!important;background:#e8faff!important}
       .eyebrow,.panel-heading .eyebrow,.editing-badge{color:#006b9e!important}.section-nav button.active,.selected-menu-heading,.section-nav button:hover,.section-nav button:focus{color:#006b9e!important;border-color:#13cde5!important}.builder-app-header button:not(.primary-action),.rail-card button,.overview-panel button,.deployment-publish-panel button,.deployment-preview-panel button{color:#006b9e!important;border-color:#8adbea!important}.readiness.ready,.rail-status.ready{background:#d8f7ff!important;color:#063b5d!important}.dash-library-tile.current{border-color:#13cde5!important;background:#e8faff!important;box-shadow:0 0 0 1px #13cde5!important}
@@ -6298,8 +6088,8 @@ var workspaceCss = `
       @media(min-width:701px) and (max-width:900px){.section-nav.collapsed~.section{margin-left:118px}}
       .camera-settings-cog{font-size:.9rem!important;line-height:1!important;padding:3px 5px!important}
       .preview-camera-overlay{position:absolute;inset:0;display:grid;grid-auto-rows:minmax(54px,1fr);align-content:stretch;gap:6px;padding:10px;pointer-events:none;z-index:20}.preview-camera-overlay-tile{position:relative;min-width:0;min-height:0;pointer-events:none}.preview-camera-overlay-actions{position:absolute;top:4px;right:4px;display:flex;flex-wrap:nowrap;gap:1px;padding:2px;border-radius:5px;background:#101820b8;pointer-events:auto}.preview-camera-overlay-actions button{min-width:18px;width:18px;height:18px;padding:0;border:1px solid #fff8;border-radius:3px;background:#101820e6;color:#fff;font-size:.62rem;line-height:1;cursor:pointer}.preview-camera-overlay-actions button:hover{background:#0b7f9e}
-      @media(min-width:701px){.content-picker[open]>.camera-choice{display:inline-flex!important;vertical-align:top;width:calc(50% - 9px);margin-right:14px;align-items:center;flex-wrap:wrap}.content-picker[open]>.camera-choice:nth-of-type(2n+1){margin-right:0}.content-picker[open]>.camera-choice>.camera{flex:1 1 auto;min-width:0}.content-picker[open]>.camera-choice>.camera-appearance{flex:0 0 30px;width:30px}.content-picker[open]>.camera-choice>.camera-appearance[open]{display:block;flex:1 0 100%;width:100%;margin:6px 0 2px!important}}
-      @media(max-width:700px){.content-picker[open]>.camera-choice{display:flex!important;width:100%;margin-right:0}.content-picker[open]>.camera-choice>.camera-appearance[open]{display:block;flex:1 0 100%;width:100%}}
+      @media(min-width:701px){.content-picker[open]>.camera-choice{display:inline-flex!important;vertical-align:top;width:calc(50% - 9px);margin-right:14px;align-items:center;flex-wrap:wrap}.content-picker[open]>.camera-choice:nth-of-type(2n+1){margin-right:0}.content-picker[open]>.camera-choice>.camera{flex:1 1 auto;min-width:0}}
+      @media(max-width:700px){.content-picker[open]>.camera-choice{display:flex!important;width:100%;margin-right:0}}
       @media(min-width:1201px){.content-picker[open]>.camera-choice{width:calc(25% - 12px);margin-right:16px}.content-picker[open]>.camera-choice:nth-of-type(2n+1){margin-right:16px}.content-picker[open]>.camera-choice:nth-of-type(4n){margin-right:0}}
       @media(min-width:701px) and (max-width:1200px){.content-picker[open]>.camera-choice{width:calc(50% - 9px);margin-right:14px}.content-picker[open]>.camera-choice:nth-of-type(2n){margin-right:0}}
       .deployment-history-panel>ul{list-style:none;margin:0;padding:0}.deployment-history-panel>ul>li{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:0!important;margin:0!important;padding:6px 0!important;border-top:1px solid #e1e5f2;line-height:1.25}.deployment-history-panel>ul>li>span{min-width:0;overflow-wrap:anywhere}.deployment-history-panel>ul>li>button{flex:0 0 auto}.deployment-history-panel>#managed-delete-status{min-height:0!important;margin:0!important;padding:2px 0!important}
@@ -6568,6 +6358,7 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
   constructor() {
     super(...arguments);
     this.handleViewportResize = () => {
+      if (this.shadowRoot?.querySelector(".camera-settings-modal")) return;
       if (this.isConnected && this.shadowRoot?.querySelector("[data-menu-card]")) this.render();
     };
     this.config = {};
@@ -6748,15 +6539,12 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       const id = card.dataset.menuCard || "";
       _EchoShowEditor.openMenuCards[id] = card.hasAttribute("open");
       _EchoShowEditor.openMenuPickers[id] = Object.fromEntries(Array.from(card.querySelectorAll("details.content-picker[data-menu-picker]"), (picker) => [picker.dataset.menuPicker || "", picker.open]));
-      card.querySelectorAll("details[data-camera-appearance]").forEach((settings) => {
-        _EchoShowEditor.openCameraSettings[settings.dataset.cameraAppearance || ""] = settings.open;
-      });
     });
     const entities = editorEntities(this._hass, this.config);
     const { cameras, lights, temperatures, menuProfiles, isTemperatureSensor, staleCameraRefs } = entities;
     const choices = headerChoices(this.config, this._hass);
     const savedProfiles = Array.isArray(this.config.saved_profiles) ? this.config.saved_profiles : [];
-    const fields = cameraFields(this.config, cameras, this._hass, this.entityAreas, _EchoShowEditor.openCameraSettings);
+    const fields = cameraFields(this.config, cameras, this._hass, this.entityAreas);
     const { spans, cameraHeights, iconStateEntities, cameraOrder, actionLibrary } = fields;
     const deployment = deploymentReadiness(this.targets(), this._hass, this.config, this.selectedProfileId, menuProfiles);
     const {
@@ -6868,7 +6656,6 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
       deploymentError: this.deploymentError,
       standardDashboards: this.standardDashboards
     });
-    bindEventSettings(root, this.config, this._hass, () => this.getCurrentConfig(), (patch) => this.emit(patch, false));
     const headerControls = {
       getCurrentConfig: () => this.getCurrentConfig(),
       getHass: () => this._hass,
@@ -7109,7 +6896,6 @@ var _EchoShowEditor = class _EchoShowEditor extends HTMLElement {
     const readMenuToggles = bindStatusControls(root, headerControls);
     bindCameraActions(root, cameraActions);
     bindToggleControls(root, headerControls, readMenuToggles);
-    bindOverlay(root, cameraActions, cameras);
     bindCameraLayout(root, cameraOrder, {
       get config() {
         return owner.config;
@@ -7182,340 +6968,8 @@ _EchoShowEditor.lastWorkspacePage = "overview";
 _EchoShowEditor.sectionNavCollapsed = false;
 _EchoShowEditor.openMenuPickers = {};
 _EchoShowEditor.openMenuCards = {};
-_EchoShowEditor.openCameraSettings = {};
 var EchoShowEditor = _EchoShowEditor;
 if (!customElements.get("echo-show-editor")) customElements.define("echo-show-editor", EchoShowEditor);
-
-// src/echo-frigate-events-card.js
-var EchoFrigateEventsCard = class extends HTMLElement {
-  static getStubConfig() {
-    return { title: "Clips", frigate_client_id: "frigate", event_count: 20, columns: 4 };
-  }
-  static getConfigForm() {
-    return { schema: [
-      { name: "title", selector: { text: {} } },
-      { name: "frigate_client_id", label: "Frigate client ID", selector: { text: {} } },
-      ...["cameras", "labels", "zones"].map((name) => ({ name, selector: { select: { options: [], custom_value: true, multiple: true } } })),
-      { name: "event_count", selector: { number: { min: 1, max: 100, mode: "box" } } },
-      { name: "columns", selector: { number: { min: 1, max: 8, mode: "box" } } },
-      { name: "play_video_action", label: "Standalone Echo action (Apply Dash selects this automatically)", selector: { text: {} } }
-    ] };
-  }
-  constructor() {
-    super();
-    this.attachShadow({ mode: "open" });
-    this._events = [];
-    this._generation = 0;
-    this._busy = false;
-    this._started = false;
-  }
-  setConfig(config) {
-    if (!config || !/^[a-zA-Z0-9_-]+$/.test(config.frigate_client_id || "frigate"))
-      throw new Error("Invalid frigate_client_id");
-    if (config.play_video_action && !/^esphome\.[a-z0-9_]+_play_video$/.test(config.play_video_action || ""))
-      throw new Error("Set play_video_action to the Echo play_video action");
-    if (config.cameras && !Array.isArray(config.cameras)) throw new Error("cameras must be a list");
-    for (const field of ["labels", "zones", "cameras"]) {
-      if (config[field] && (!Array.isArray(config[field]) || config[field].some((x) => typeof x !== "string")))
-        throw new Error(field + " must be a list of names");
-    }
-    this.config = { ...config };
-    if (this.isConnected) this._schedule();
-    this._generation++;
-    this._events = [];
-    this._fingerprint = "";
-    this._render();
-    if (this._hass) this._load();
-  }
-  set hass(hass) {
-    this._hass = hass;
-    if (!this._started && this.config) {
-      this._started = true;
-      this._load();
-    }
-  }
-  connectedCallback() {
-    this._schedule();
-    if (this._hass && this.config) this._load();
-  }
-  _schedule() {
-    clearInterval(this._timer);
-    this._timer = setInterval(
-      () => {
-        if (!document.hidden && this._hass) this._load();
-      },
-      Math.max(10, Math.min(3600, Number(this.config?.refresh_seconds) || 30)) * 1e3
-    );
-  }
-  disconnectedCallback() {
-    this._clearObservers();
-    clearInterval(this._timer);
-    clearInterval(this._elapsed);
-    clearTimeout(this._dismiss);
-    this._generation++;
-    this._fingerprint = "";
-  }
-  getCardSize() {
-    return 4;
-  }
-  async _load() {
-    if (!this.config || !this._hass || this._loading || this._busy) return;
-    if (this.config.enabled === false) return;
-    this._loading = true;
-    const gen = this._generation, c = this.config;
-    try {
-      const result = await this._hass.callWS({
-        type: "frigate/events/get",
-        has_clip: true,
-        instance_id: c.frigate_client_id || "frigate",
-        ...c.history_hours > 0 ? { after: Math.floor(Date.now() / 1e3 - c.history_hours * 3600) } : {},
-        ...c.cameras?.length ? { cameras: c.cameras } : {},
-        ...c.labels?.length ? { labels: c.labels } : {},
-        ...c.zones?.length ? { zones: c.zones } : {},
-        limit: Math.max(1, Math.min(100, Number(c.event_count) || 20))
-      });
-      const events = (typeof result === "string" ? JSON.parse(result) : result).filter((e) => e && typeof e.camera === "string" && Number.isFinite(e.start_time)).sort((a, b) => b.start_time - a.start_time);
-      if (gen !== this._generation || this._busy) return;
-      const fingerprint = JSON.stringify(events.map((e) => [e.id, e.camera, e.label, e.start_time, e.end_time, e.has_snapshot, e.data?.snapshot_frame_time]));
-      if (fingerprint !== this._fingerprint) {
-        this._events = events;
-        this._fingerprint = fingerprint;
-        this._render();
-      }
-      this._status(events.length ? "" : "No events found");
-    } catch (e) {
-      if (gen === this._generation && !this._busy) this._status("Unable to load Frigate events: " + (e.message || String(e)), true);
-    } finally {
-      this._loading = false;
-      if (gen !== this._generation && this.isConnected) this._load();
-    }
-  }
-  _status(message, error = false) {
-    const el = this.shadowRoot.querySelector(".status");
-    if (el) {
-      el.textContent = message;
-      el.classList.toggle("error", error);
-    }
-  }
-  _notice(message, kind, seconds) {
-    const box = this.shadowRoot.querySelector(".notice");
-    if (!box || !this.isConnected) return;
-    clearTimeout(this._dismiss);
-    box.dataset.kind = kind;
-    box.querySelector("strong").textContent = message;
-    box.querySelector("time").textContent = seconds == null ? "" : seconds + "s";
-    box.hidden = false;
-    if (box.showPopover && !box.matches(":popover-open")) box.showPopover();
-    if (kind !== "waiting") this._dismiss = setTimeout(() => {
-      box.hidden = true;
-      box.hidePopover?.();
-    }, kind === "error" ? 12e3 : 4500);
-  }
-  async _play(event, button) {
-    if (this._busy) return;
-    if (!this.config.play_video_action) {
-      this._notice("Apply this Dash to an Echo or set its playback action.", "error");
-      return;
-    }
-    this._busy = true;
-    const camera = event.camera.replaceAll("_", " ").replace(/\b\w/g, (x) => x.toUpperCase());
-    const started = Date.now();
-    const generation = this._generation;
-    this._notice("Preparing " + camera + " clip", "waiting", 0);
-    button?.setAttribute("aria-busy", "true");
-    this._elapsed = setInterval(() => {
-      const timer = this.shadowRoot.querySelector?.(".notice time");
-      if (timer) timer.textContent = Math.floor((Date.now() - started) / 1e3) + "s";
-    }, 1e3);
-    try {
-      const now = Math.floor(Date.now() / 1e3);
-      const start = Math.max(0, Math.floor(event.start_time) - 2);
-      const requestedEnd = Number.isFinite(event.end_time) && event.end_time > 0 ? Math.ceil(event.end_time) + 3 : start + 30;
-      const end = Math.min(requestedEnd, now - 1, start + 180);
-      if (end <= start) throw new Error("Recording is not available yet");
-      const data = {
-        instance_id: this.config.frigate_client_id || "frigate",
-        camera: event.camera,
-        start,
-        end,
-        play_action: this.config.play_video_action,
-        title: (event.camera + " \xB7 " + (event.label || "Event")).slice(0, 100)
-      };
-      const service = this.config.script || "frigate_play_on_echo";
-      if (!this.config.script && this._hass.services?.echo_dash_builder?.play_frigate_event) {
-        await this._hass.callService("echo_dash_builder", "play_frigate_event", {
-          instance_id: data.instance_id,
-          event_id: event.id,
-          play_action: data.play_action,
-          ...Object.fromEntries(["duration", "resolution", "acceleration"].filter((k) => this.config[k] != null).map((k) => [k, this.config[k]]))
-        });
-      } else if (this.config.script) {
-        await this._hass.callService("script", service, data);
-      } else if (this._hass.services?.script?.[service]) {
-        const reply = await this._hass.callWS({
-          type: "call_service",
-          domain: "script",
-          service,
-          service_data: { ...data, feedback: true },
-          return_response: true
-        });
-        const code = Number(reply?.response?.status);
-        if (code === 429) throw new Error("Another clip is being prepared. Try again shortly.");
-        if (code && code !== 200) throw new Error("Could not prepare this recording. Try another event.");
-      } else {
-        throw new Error("Enable Frigate playback in Echo Dash Builder settings.");
-      }
-      if (generation === this._generation) this._notice(camera + " sent to Echo", "sent");
-    } catch (e) {
-      const reason = String(e?.message || e);
-      const detail = /^(Another clip|Could not prepare|Recording is not|Enable Frigate|Frigate |This event|Select a configured|Selected Echo|The recording|Clip exceeds|Check the HA)/.test(reason) ? reason : "Playback failed. Try again.";
-      if (generation === this._generation) this._notice(camera + " \u2014 " + detail, "error");
-    } finally {
-      clearInterval(this._elapsed);
-      button?.removeAttribute("aria-busy");
-      this._busy = false;
-    }
-  }
-  _annotate(img, event, thumb) {
-    const d = event.data || {}, box = d.box, region = d.region;
-    const score = d.score ?? d.top_score;
-    if (!box || box.length !== 4 || !box.every(Number.isFinite)) return;
-    const [x, y, w, h] = box;
-    const aspect = region?.[3] / region?.[2];
-    if (!(aspect > 0 && Number.isFinite(aspect) && d.snapshot_area > 0 && w > 0 && h > 0)) return;
-    const W = Math.round(Math.sqrt(d.snapshot_area * aspect / (w * h))), H = Math.round(W / aspect);
-    const size = Math.max(300, Math.floor(Math.max(Math.round(w * W), Math.round(h * H)) * 1.1 / 4) * 4);
-    const off = (pos, length, dim) => Math.max(0, Math.min(dim - size, Math.floor((pos + length / 2) * dim - size / 2)));
-    const width = Math.min(W, size), height = Math.min(H, size);
-    const shape = document.createElement("span");
-    shape.className = "bounds";
-    const tag = document.createElement("span");
-    tag.className = "tag";
-    tag.textContent = [event.label, this.config.show_confidence !== false && Number.isFinite(score) ? Math.round(score * 100) + "%" : "", Math.round(d.snapshot_area)].filter(Boolean).join(" ");
-    thumb.append(shape, tag);
-    shape.hidden = this.config.show_boxes === false;
-    const resize = () => {
-      const scale = Math.min(thumb.clientWidth / width, thumb.clientHeight / height);
-      const left = (thumb.clientWidth - width * scale) / 2 + (x * W - off(x, w, W)) * scale;
-      const top = (thumb.clientHeight - height * scale) / 2 + (y * H - off(y, h, H)) * scale;
-      Object.assign(shape.style, { left: left + "px", top: top + "px", width: w * W * scale + "px", height: h * H * scale + "px" });
-      tag.style.top = Math.max(0, top - tag.offsetHeight) + "px";
-      tag.style.left = Math.max(0, Math.min(left, thumb.clientWidth - tag.offsetWidth)) + "px";
-    };
-    if (window.ResizeObserver) {
-      this._observers || (this._observers = []);
-      const observer = new ResizeObserver(resize);
-      observer.observe(thumb);
-      this._observers.push(observer);
-    }
-    resize();
-  }
-  _clearObservers() {
-    this._observers?.forEach((o) => o.disconnect());
-    this._observers = [];
-  }
-  _render() {
-    this._clearObservers();
-    const root = this.shadowRoot;
-    root.innerHTML = `<style>
-      :host{display:block} ha-card{padding:0 14px 14px;display:block}
-      .head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
-      .title{font-size:20px;font-weight:500;color:var(--primary-text-color)}
-      .refresh{min-height:44px;padding:0 10px;border:0;background:transparent;color:var(--primary-color);cursor:pointer;font-size:14px}
-      .grid{display:grid;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr));gap:8px}
-      button.event{padding:0;border:0;border-radius:10px;overflow:hidden;background:var(--secondary-background-color,#eee);color:var(--primary-text-color,#222);text-align:left;cursor:pointer;min-width:0;display:flex;flex-direction:column;align-items:stretch;font-family:inherit}
-      button.event:focus-visible{outline:2px solid var(--primary-color)}
-      .thumb{position:relative;aspect-ratio:16/9;background:#20252c;display:grid;place-items:center;color:#fff}
-      img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
-      .play{position:absolute;right:6px;top:6px;border-radius:50%;background:#0009;color:white;width:30px;height:30px;display:grid;place-items:center;z-index:1}
-      .caption{padding:9px 10px;overflow:hidden}
-      .name,.meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      .name{font-weight:600;font-size:15px;text-transform:capitalize}.meta{white-space:normal;overflow-wrap:anywhere;font-size:13px;line-height:1.45;color:var(--secondary-text-color,#666);margin-top:3px}
-      .notice{position:fixed;inset:auto 0 24px;margin:auto;z-index:9999;width:max-content;max-width:calc(100vw - 36px);box-sizing:border-box;padding:15px 20px;border:1px solid #ffffff40;border-radius:12px;background:#102330;color:white;box-shadow:0 4px 20px #0005;font:500 18px/1.3 system-ui;pointer-events:none;overflow-wrap:anywhere}
-      .notice:not([hidden]){display:flex;align-items:center;gap:14px}
-      .notice strong{font-weight:600}
-      .notice time{white-space:nowrap;flex:none;color:#89e6ff;font-variant-numeric:tabular-nums}
-      .notice time:empty{display:none}
-      .notice[data-kind=error]{background:#812622}
-      .notice[data-kind=waiting]::before,button[aria-busy] .play::before{content:"";width:18px;height:18px;flex:none;border:3px solid #ffffff50;border-top-color:#89e6ff;border-radius:50%;animation:spin 1s linear infinite}
-      button[aria-busy] .play{font-size:0;width:46px;height:46px}
-      button[aria-busy]{outline:3px solid #009fc5}
-      @keyframes spin{to{transform:rotate(360deg)}}
-      @media(prefers-reduced-motion:reduce){.notice::before,button[aria-busy] .play::before{animation:none!important}}
-      .status{font-size:13px;color:var(--secondary-text-color);margin-top:8px}.status:empty{display:none}.error{color:var(--error-color,#c33)}
-      @media(max-width:480px){.notice{padding:13px;font-size:16px;gap:9px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-      .thumb{overflow:hidden}
-      .bounds,.tag{position:absolute;pointer-events:none;box-sizing:border-box}
-      .bounds{border:2px solid #39d9ff;box-shadow:0 0 0 1px #002436}
-      .tag{background:#072d40;color:#fff;font:600 11px/1.4 system-ui;padding:0 4px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
-      .stamp{position:absolute;bottom:0;left:0;right:0;background:linear-gradient(transparent,rgba(0,0,0,.87));color:white;padding:17px 7px 5px;display:flex;align-items:end;gap:5px;font-size:12px;line-height:1.2;font-variant-numeric:tabular-nums;pointer-events:none}
-      .stamp b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-transform:capitalize}
-      .stamp time{white-space:nowrap}
-      button.event{min-height:44px}
-    </style><ha-card><div class="head"><span class="title"></span><button class="refresh" type="button">Refresh</button></div><div class="grid"></div><div class="status" role="status"></div></ha-card><div class="notice" popover="manual" hidden><strong role="status"></strong><time aria-hidden="true"></time></div>`;
-    root.querySelector(".title").textContent = this.config?.title || "Frigate Events";
-    if (this.config?.enabled === false) {
-      root.querySelector(".refresh").remove();
-      root.querySelector(".status").textContent = "Frigate Events is off in System Setup.";
-      return;
-    }
-    root.querySelector(".refresh").onclick = () => this._load();
-    const grid = root.querySelector(".grid");
-    grid.style.setProperty("--cols", String(Math.max(1, Math.min(8, Math.floor(Number(this.config?.columns) || 4)))));
-    for (const e of this._events) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "event";
-      const thumb = document.createElement("div");
-      thumb.className = "thumb";
-      const play = document.createElement("span");
-      play.className = "play";
-      play.textContent = "\u25B6";
-      thumb.append(play);
-      const caption = document.createElement("span");
-      caption.className = "stamp";
-      const name = document.createElement("b");
-      name.textContent = e.camera.replaceAll("_", " ");
-      const date = new Date(e.start_time * 1e3);
-      const time = document.createElement("time");
-      time.textContent = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-      if (this.config.show_camera !== false) caption.append(name);
-      if (this.config.show_time !== false) caption.append(time);
-      if (caption.childElementCount) thumb.append(caption);
-      button.append(thumb);
-      button.title = [name.textContent, e.label, date.toLocaleString()].join(" \xB7 ");
-      button.onclick = () => this._play(e, button);
-      button.setAttribute("aria-label", "Play " + name.textContent + " " + (e.label || "Event") + " " + date.toLocaleString() + " on Echo");
-      grid.append(button);
-      if (e.id && this._hass) {
-        const instance = encodeURIComponent(this.config.frigate_client_id || "frigate");
-        const id = encodeURIComponent(e.id);
-        const img = document.createElement("img");
-        img.alt = "";
-        img.loading = "lazy";
-        const load = async (snapshot) => {
-          const path = snapshot ? "/api/frigate/" + instance + "/snapshot/" + id : "/api/frigate/" + instance + "/notifications/" + id + "/thumbnail.jpg";
-          try {
-            const r = await this._hass.callWS({ type: "auth/sign_path", path, expires: 3600 });
-            if (!r?.path) throw new Error();
-            img.onload = () => {
-              if (!snapshot && img.isConnected) this._annotate(img, e, thumb);
-            };
-            img.onerror = () => snapshot ? load(false) : img.remove();
-            img.src = r.path + (snapshot ? (r.path.includes("?") ? "&" : "?") + "bbox=" + (this.config.show_boxes === false || this.config.show_confidence === false ? 0 : 1) + "&crop=1&height=360&timestamp=0" : "");
-            thumb.prepend(img);
-          } catch {
-            if (snapshot) load(false);
-          }
-        };
-        load(e.has_snapshot !== false && !(e.data?.box && e.data?.region && e.data?.snapshot_area));
-      }
-    }
-  }
-};
-if (!customElements.get("echo-frigate-events-card")) customElements.define("echo-frigate-events-card", EchoFrigateEventsCard);
-window.customCards = window.customCards || [];
-if (!window.customCards.some((c) => c.type === "echo-frigate-events-card")) window.customCards.push({ type: "echo-frigate-events-card", name: "Echo Frigate Events", description: "Play Frigate events on a TECHO5 Echo" });
 
 // src/index.ts
 registerEchoDashboardStrategy();

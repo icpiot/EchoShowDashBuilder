@@ -1,7 +1,7 @@
 import { createLivePreview } from "./editor/live-preview";
 import { bindPreviewDevicePreset, bindPreviewSizing } from "./editor/preview-controls";
 import { bindWorkspace, decorateOverview, insertAppHeader, workspaceMarkup } from "./editor/workspace";
-import { bindCameraActions, bindDetectionChanges, bindOverlay, bindStaleCameras } from "./editor/camera-actions";
+import { bindCameraActions, bindDetectionChanges, bindStaleCameras } from "./editor/camera-actions";
 import { bindCameraLayout, bindVisualCards } from "./editor/legacy-layout";
 import {
   bindInclusion, bindMenuBasics, bindMenuList, bindMenuOrdering, bindMenuUpdates, rememberOpenPickers,
@@ -51,13 +51,13 @@ import {
 class EchoShowEditor extends HTMLElement {
   private hostResizeObserver?: ResizeObserver;
   private readonly handleViewportResize = () => {
+    if (this.shadowRoot?.querySelector(".camera-settings-modal")) return;
     if (this.isConnected && this.shadowRoot?.querySelector("[data-menu-card]")) this.render();
   };
   private static lastWorkspacePage = "overview";
   private static sectionNavCollapsed = false;
   private static openMenuPickers: Record<string, Record<string, boolean>> = {};
   private static openMenuCards: Record<string, boolean> = {};
-  private static openCameraSettings: Record<string, boolean> = {};
   private config: any = {};
   private _hass?: Hass;
   private managedDashboards: ManagedDashboard[] = [];
@@ -232,15 +232,12 @@ class EchoShowEditor extends HTMLElement {
       const id = card.dataset.menuCard || "";
       EchoShowEditor.openMenuCards[id] = card.hasAttribute("open");
       EchoShowEditor.openMenuPickers[id] = Object.fromEntries(Array.from(card.querySelectorAll<HTMLDetailsElement>("details.content-picker[data-menu-picker]"), (picker) => [picker.dataset.menuPicker || "", picker.open]));
-      card.querySelectorAll<HTMLDetailsElement>("details[data-camera-appearance]").forEach((settings) => {
-        EchoShowEditor.openCameraSettings[settings.dataset.cameraAppearance || ""] = settings.open;
-      });
     });
     const entities = editorEntities(this._hass, this.config);
     const { cameras, lights, temperatures, menuProfiles, isTemperatureSensor, staleCameraRefs } = entities;
     const choices = headerChoices(this.config, this._hass);
     const savedProfiles: EchoSavedDashboardProfile[] = Array.isArray(this.config.saved_profiles) ? this.config.saved_profiles : [];
-    const fields = cameraFields(this.config, cameras, this._hass, this.entityAreas, EchoShowEditor.openCameraSettings);
+    const fields = cameraFields(this.config, cameras, this._hass, this.entityAreas);
     const { spans, cameraHeights, iconStateEntities, cameraOrder, actionLibrary } = fields;
     const deployment = deploymentReadiness(this.targets(), this._hass, this.config, this.selectedProfileId, menuProfiles);
     const {
@@ -449,7 +446,7 @@ class EchoShowEditor extends HTMLElement {
     const readMenuToggles = bindStatusControls(root, headerControls);
     bindCameraActions(root, cameraActions);
     bindToggleControls(root, headerControls, readMenuToggles);
-    bindOverlay(root, cameraActions, cameras);
+
     bindCameraLayout(root, cameraOrder, {
       get config() { return owner.config; },
       get selectedMenuId() { return owner.selectedMenuId; },

@@ -25,7 +25,7 @@ export function bindStaleCameras(
   });
 }
 
-export function bindCameraActions(root: ShadowRoot, state: CameraActions) {
+export function bindCameraActions(root: ShadowRoot | HTMLElement, state: CameraActions) {
   const readActionLibrary = (): EchoCameraAction[] => state.getCurrentConfig().action_library || [];
   root.querySelector<HTMLButtonElement>("#add-camera-action")?.addEventListener("click", () => {
     const next = readActionLibrary(); let index = next.length + 1; while (next.some((action) => action.id === `action-${index}`)) index += 1;
@@ -108,10 +108,10 @@ export function bindOverlay(
     }
   };
   root.querySelectorAll<HTMLInputElement>("[data-overlay-show]").forEach((input) => input.addEventListener("change", () => updateOverlay(input.dataset.overlayShow || "")));
-  root.querySelectorAll<HTMLSelectElement>("[data-overlay-h], [data-overlay-v]").forEach((input) => input.addEventListener("change", () => updateOverlay((input.dataset.overlayH || input.dataset.overlayV || ""))));
+  root.querySelectorAll<HTMLSelectElement>("[data-overlay-h], [data-overlay-v], [data-camera-fit]").forEach((input) => input.addEventListener("change", () => updateOverlay((input.dataset.overlayH || input.dataset.overlayV || input.dataset.cameraFit || ""))));
 }
 
-export function bindDetectionChanges(root: ShadowRoot, state: CameraActions, cameraOrder: string[]) {
+export function bindDetectionChanges(root: ShadowRoot | HTMLElement, state: CameraActions, cameraOrder: string[]) {
   root.querySelectorAll<HTMLSelectElement>("[data-camera-refresh]").forEach((input) => input.addEventListener("change", () => {
     const next = { ...(state.config.camera_refresh_intervals || {}) };
     const entity = input.dataset.cameraRefresh || "";

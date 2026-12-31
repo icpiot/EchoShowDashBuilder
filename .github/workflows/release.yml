@@ -19,6 +19,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: git diff --exit-code -- dist/echo-dashboard-card.js
       - run: npm run test:browser
       - run: python3 tests/refactor/test_backend.py
       - name: Create GitHub release

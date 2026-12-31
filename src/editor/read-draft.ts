@@ -54,6 +54,7 @@ export function readCurrentConfig(root: ShadowRoot | null, config: any): any {
   root.querySelectorAll<HTMLInputElement>("[data-overlay-show]").forEach((input) => {
     const entity = input.dataset.overlayShow || "";
     cameraOverlays[entity] = {
+      ...cameraOverlays[entity],
       show: input.checked,
       horizontal: root.querySelector<HTMLSelectElement>(`[data-overlay-h="${entity}"]`)?.value || "left",
       vertical: root.querySelector<HTMLSelectElement>(`[data-overlay-v="${entity}"]`)?.value || "bottom",
@@ -79,12 +80,12 @@ export function readCurrentConfig(root: ShadowRoot | null, config: any): any {
     show_badge: card.querySelector<HTMLInputElement>("[data-detection-badge]")?.checked === true,
     badge_text: card.querySelector<HTMLInputElement>("[data-detection-badge-text]")?.value.trim() || "",
   }));
-  const cameraDetections: Record<string, any[]> = {};
+  const cameraDetections: Record<string, any[]> = { ...(config.camera_detections || {}) };
   root.querySelectorAll<HTMLSelectElement>("[data-camera-detection]").forEach((select) => {
-    if (!select.value) return;
     const [camera, typeId] = String(select.dataset.cameraDetection || "").split("::");
     if (!camera || !typeId) return;
-    (cameraDetections[camera] ||= []).push({ id: typeId, type_id: typeId, entity: select.value });
+    cameraDetections[camera] = (cameraDetections[camera] || []).filter(item => item.type_id !== typeId);
+    if (select.value) cameraDetections[camera].push({ id: typeId, type_id: typeId, entity: select.value });
   });
   const actionLibrary = Array.from(root.querySelectorAll<HTMLElement>("[data-action-library-item]"), (card) => ({
     id: card.dataset.actionLibraryItem || "",

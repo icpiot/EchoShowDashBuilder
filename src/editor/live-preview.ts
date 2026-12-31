@@ -184,6 +184,7 @@ export function createLivePreview(context: LivePreviewContext) {
       }
       bindPreviewDialogs(root, runtimeHost, {
         cameras, runtimeCameras, mountRuntimePreview,
+        getHass: () => owner._hass, entityAreas: owner.entityAreas,
         get config() { return owner.config; },
         get selectedMenuId() { return owner.selectedMenuId; },
         getCurrentConfig: headerControls.getCurrentConfig, emit: headerControls.emit,

@@ -68,9 +68,9 @@ export class EchoCameraTile extends HTMLElement {
     const label = document.createElement('span');
     const horizontal = overlay.horizontal === 'center' || overlay.horizontal === 'right' ? overlay.horizontal : 'left';
     label.className = `label ${overlay.vertical === 'top' ? 'top' : 'bottom'} ${horizontal}`;
-    label.hidden = overlay.show === false;
     label.textContent = image.alt;
-    tile.append(image, badge, label);
+    tile.append(image, badge);
+    if (overlay.show !== false) tile.append(label);
     tile.addEventListener('click', () => {
       if (!tile.classList.contains('offline')) this.openNativeFeed(camera);
     });

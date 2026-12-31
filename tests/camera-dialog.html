@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>body{margin:0;font:14px Arial}</style>
+<output id="result" data-status="pending"></output>
+<script type="module">
+import "../dist/echo-dashboard-card.js";
+const result = document.querySelector("output");
+try {
+  const id = "camera.kitchen_bottom";
+  const menus = ["Cameras", "Home"].map(label => ({id:label.toLowerCase(),label,action:"view",cameras:[id]}));
+  const mode = location.hash;
+  const editor = document.createElement("echo-show-editor");
+  document.body.append(editor);
+  let saved;
+  editor.setConfig({builder_standalone:true,menus,active_profile_id:"one",
+    saved_profiles:[{id:"one",name:"Test",menus,settings:{menus}},{id:"two",name:"Other",menus:[]}]});
+  editor.hass = {states:{[id]:{entity_id:id,state:"idle",attributes:{friendly_name:"Kitchen Bottom"}}},
+    callWS:async msg=>{
+      if(msg.type==="lovelace/config") return {strategy:{type:"custom:echo-show"}};
+      if(msg.type==="lovelace/config/save") saved=msg.config.strategy;
+      return [];
+    }};
+  const settle = async()=>{for(let i=0;i<30;i++) await Promise.resolve()};
+  await settle();
+  const root=editor.shadowRoot;
+  const find=s=>root.querySelector(s);
+  find('.section-nav [data-section-target="menus"]').click();
+  await settle();
+  if(mode) await new Promise(resolve=>setTimeout(resolve,600));
+  const canvas=()=>find("echo-menu-canvas").shadowRoot;
+  const open=()=>canvas().querySelector(".canvas-settings-cog").click();
+  const rows=root.querySelectorAll(".sidebar-menu-panel [data-menu-focus]");
+  const active=getComputedStyle(rows[0]), inactive=getComputedStyle(rows[1]);
+  const add=getComputedStyle(find(".sidebar-menu-panel #add-menu"));
+  if(active.backgroundColor!=="rgb(232, 250, 255)" || active.borderLeftColor!=="rgb(19, 205, 229)" ||
+     inactive.backgroundColor!=="rgb(255, 255, 255)" || add.borderStyle!=="dashed" ||
+     add.backgroundColor!=="rgb(255, 255, 255)" || inactive.color!=="rgb(32, 36, 58)")
+    throw Error("Menu palette regression "+[active.backgroundColor,active.borderLeftColor,inactive.backgroundColor,add.borderStyle,add.backgroundColor,inactive.color]);
+  const label=()=>canvas().querySelector("echo-camera-tile").shadowRoot.querySelector(".label");
+  if(find(".camera-appearance")||!label()) throw Error("Unexpected initial camera state");
+  open();
+  window.dispatchEvent(new Event("resize"));
+  find("[data-overlay-show]").click();
+  await settle();
+  if(label()) throw Error("Label still present");
+  find("[data-camera-settings-save]").click();
+  await settle();
+  if(mode) await new Promise(resolve=>setTimeout(resolve,250));
+  if(find(".camera-appearance")||label()||saved?.saved_profiles.length!==2||
+    saved.saved_profiles.find(p=>p.id==="one").settings.camera_overlays[id].show!==false) throw Error("Save failed");
+  open();
+  if(find("[data-overlay-show]").checked) throw Error("Reopen failed");
+  if(mode!=="#modal") {
+    find(".camera-settings-close").click();
+    if(mode==="#picker") {
+      find("[data-menu-card]").open=true;
+      find('[data-menu-picker="cameras"]').open=true;
+    }
+    if(mode==="#closed") window.scrollTo(0,550);
+  }
+  if(mode) setTimeout(()=>{
+    if(mode==="#closed") window.scrollTo(0,550);
+    if(mode==="#picker") find('[data-menu-picker="cameras"]').scrollIntoView();
+  },650);
+  result.dataset.status="passed";
+  result.textContent="Camera dialog passed "+mode;
+} catch(error){result.dataset.status="failed";result.textContent=error.stack}
+</script>

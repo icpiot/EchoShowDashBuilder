@@ -16,6 +16,7 @@ assert.ok(chrome, "Set CHROME_PATH to a Chrome or Chromium executable");
 
 const profile = await mkdtemp(join(tmpdir(), "echo-browser-smoke-"));
 try {
+  for (const page of ["browser-smoke.html", "camera-dialog.html"]) {
   const { stdout } = await promisify(execFile)(chrome, [
     "--headless",
     "--no-first-run",
@@ -23,11 +24,12 @@ try {
     "--allow-file-access-from-files",
     `--user-data-dir=${profile}`,
     "--dump-dom",
-    new URL("./browser-smoke.html", import.meta.url).href,
+    new URL(page, import.meta.url).href,
   ], { timeout: 30_000, windowsHide: true });
   const result = stdout.match(/<output id="result" data-status="(\w+)">([\s\S]*?)<\/output>/);
   assert.equal(result?.[1], "passed", result?.[2] || "Browser did not report a result");
   console.log(result[2]);
+  }
 } finally {
   await rm(profile, { recursive: true, force: true, maxRetries: 3 });
 }

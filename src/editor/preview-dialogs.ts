@@ -1,3 +1,6 @@
+import { cameraAppearance, cameraFields } from "./camera-fields";
+import { bindCameraActions, bindDetectionChanges, bindOverlay } from "./camera-actions";
+import type { Hass } from "./contracts";
 import { tileRowSpan } from "../grid-size";
 import type { EchoMenuConfig } from "../model/dashboard";
 import { escapeHtml } from "./fields";
@@ -6,6 +9,8 @@ import type { bindProfileActions } from "./profiles";
 
 interface PreviewDialogContext {
   readonly config: any;
+  getHass: () => Hass | undefined;
+  entityAreas: Record<string, string>;
   readonly selectedMenuId: string;
   getCurrentConfig: () => any;
   emit: (patch: Record<string, unknown>, rerender: boolean) => void;
@@ -68,10 +73,11 @@ export function bindPreviewDialogs(root: ShadowRoot, runtimeHost: HTMLElement, s
       const entity = String(detail.entity || ''); const action = String(detail.action || '');
       if (!entity) return;
       if (action === 'settings') {
-        const exact = `${state.selectedMenuId}::${entity}`;
-        const details = root.querySelector<HTMLDetailsElement>(`details[data-camera-appearance="${CSS.escape(exact)}"]`) || root.querySelector<HTMLDetailsElement>(`details[data-camera-appearance$="::${CSS.escape(entity)}"]`);
-        if (details) {
-          const camera = cameras.find((item) => item.entityId === entity);
+        const camera = cameras.find(item => item.entityId === entity);
+        if (camera) {
+          const fields = cameraFields(state.config, [...cameras], state.getHass(), state.entityAreas);
+          const details = document.createElement("div");
+          details.innerHTML = cameraAppearance(fields, camera);
           const settingsRow = details.querySelector<HTMLElement>('.camera-settings-row');
           if (settingsRow && !settingsRow.querySelector('[data-camera-tile-width]')) {
             const widthLabel = document.createElement('label'); widthLabel.textContent = 'Tile width';
@@ -122,17 +128,27 @@ export function bindPreviewDialogs(root: ShadowRoot, runtimeHost: HTMLElement, s
             makeOffset('x'); makeOffset('y');
           }
           root.querySelector<HTMLElement>('.camera-settings-modal')?.remove();
-          const placeholder = document.createComment('camera-settings-placeholder');
-          details.parentNode?.insertBefore(placeholder, details);
           const modal = document.createElement('div');
           modal.className = 'camera-settings-modal'; modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true');
           const dialog = document.createElement('section'); dialog.className = 'camera-settings-dialog';
           const heading = document.createElement('header');
           heading.innerHTML = `<h3>${escapeHtml((cameras.find((camera) => camera.entityId === entity)?.label || entity))} settings</h3><div class="camera-settings-heading-actions"><button type="button" class="primary-action" data-camera-settings-save>Save settings</button><button type="button" class="danger-action" data-remove-camera-from-menu>Remove from this menu</button><button type="button" class="camera-settings-close" aria-label="Close camera settings">×</button></div>`;
-          dialog.append(heading, details); modal.append(dialog); root.append(modal); details.hidden = false; details.open = true;
-          const close = () => { placeholder.parentNode?.insertBefore(details, placeholder.nextSibling); placeholder.remove(); modal.remove(); };
+          dialog.append(heading, details); modal.append(dialog); root.append(modal);
+          const actions = {
+            get config() { return state.config; },
+            getCurrentConfig: state.getCurrentConfig,
+            getHass: state.getHass,
+            emit: (patch: Record<string, unknown>, render = true) => state.emit(patch, render),
+          };
+          bindCameraActions(details, actions);
+          bindDetectionChanges(details, actions, fields.cameraOrder);
+          bindOverlay(root, actions, cameras);
+          const close = () => modal.remove();
           heading.querySelector('.camera-settings-close')?.addEventListener('click', close);
-          heading.querySelector<HTMLButtonElement>('[data-camera-settings-save]')?.addEventListener('click', close);
+          heading.querySelector<HTMLButtonElement>('[data-camera-settings-save]')?.addEventListener('click', () => {
+            close();
+            root.querySelector<HTMLButtonElement>('#save-profile')?.click();
+          });
           // Keep the modal open while changing Show name so the user can
           // verify the camera-specific state before moving to another tile.
           heading.querySelector<HTMLButtonElement>('[data-remove-camera-from-menu]')?.addEventListener('click', async () => {

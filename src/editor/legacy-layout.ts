@@ -216,8 +216,8 @@ export function bindCameraLayout(root: ShadowRoot, cameraOrder: string[], state:
   }));
   root.querySelectorAll<HTMLButtonElement>("[data-camera-settings]").forEach((button) => button.addEventListener("click", () => {
     const entity = button.dataset.cameraSettings || "";
-    const details = root.querySelector<HTMLDetailsElement>(`details[data-camera-appearance="${CSS.escape(`${state.selectedMenuId}::${entity}`)}"]`);
-    if (details) { details.open = true; details.scrollIntoView({ behavior: "smooth", block: "center" }); }
+    root.querySelector("[data-menu-preview] .echo-preview-content")?.dispatchEvent(
+      new CustomEvent("echo-builder-camera-action", { detail: { action: "settings", entity } }));
   }));
   root.querySelectorAll<HTMLElement>("[data-camera-resize]").forEach((handle) => {
     handle.addEventListener("pointerdown", (event) => {

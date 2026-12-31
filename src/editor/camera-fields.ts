@@ -8,7 +8,6 @@ export function cameraFields(
   cameras: Array<{ entityId: string; label: string }>,
   hass: Hass | undefined,
   entityAreas: Record<string, string>,
-  openCameraSettings: Record<string, boolean>,
 ) {
   const overlays = config.camera_overlays || {};
   const spans = config.camera_spans || {};
@@ -37,7 +36,7 @@ export function cameraFields(
   return {
     overlays, spans, cameraRefreshIntervals, cameraHeights, detectionTypes, cameraDetections,
     iconStateEntities, cameraRefreshInterval, cameraOrder, actionLibrary, cameraActionOptions,
-    hass, entityAreas, openCameraSettings,
+    hass, entityAreas,
   };
 }
 
@@ -46,18 +45,16 @@ type CameraFields = ReturnType<typeof cameraFields>;
 export function cameraAppearance(
   fields: CameraFields,
   camera: { entityId: string; label: string },
-  menuId: string,
 ) {
   const {
     overlays, spans, cameraRefreshIntervals, cameraHeights, detectionTypes, cameraDetections,
-    cameraRefreshInterval, cameraOrder, cameraActionOptions, hass, entityAreas, openCameraSettings,
+    cameraRefreshInterval, cameraOrder, cameraActionOptions, hass, entityAreas,
   } = fields;
   const o = overlays[camera.entityId] || {};
   const span = Math.max(1, Math.min(3, Number(spans[camera.entityId]) || 1));
   const height = tileRowSpan(cameraHeights[camera.entityId]);
   const refreshOverride = Number(cameraRefreshIntervals[camera.entityId]) || 0;
   const position = cameraOrder.indexOf(camera.entityId) + 1;
-  const stateKey = `${menuId}::${camera.entityId}`;
   const cameraArea = entityAreas[camera.entityId] || "";
   const cameraWords = `${camera.entityId} ${camera.label}`.toLowerCase().replace(/[_-]+/g, " ").split(/\s+/).filter((word) => word.length > 2 && !["camera"].includes(word));
   const detectionOptions = (type: any) => Object.values(hass?.states || {}).filter((state: any) => {
@@ -71,15 +68,12 @@ export function cameraAppearance(
     const choices = detectionOptions(type); const current = (cameraDetections[camera.entityId] || []).find((item: any) => item.type_id === type.id)?.entity || "";
     return `<label>${escapeHtml(type.label)} entity <select data-camera-detection="${escapeHtml(`${camera.entityId}::${type.id}`)}"><option value="">No ${escapeHtml(type.label)} alert</option>${choices.map((state: any) => `<option value="${escapeHtml(state.entity_id)}" ${state.entity_id === current ? "selected" : ""}>${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</select></label>`;
   }).join("");
-  // Keep the settings definition inert in the entity list. It is moved into
-  // the cog modal on demand; camera configuration must never expand inline.
-  return `<details class="camera-appearance" data-camera-appearance="${escapeHtml(stateKey)}" hidden>
-        <summary aria-label="Expand camera settings"></summary>
+  return `<div class="camera-appearance">
         <div class="camera-settings-row"><label>Show name <input type="checkbox" data-overlay-show="${escapeHtml(camera.entityId)}" ${o.show !== false ? "checked" : ""}></label>
         <label class="overlay-position ${o.show === false ? "overlay-position-hidden" : ""}">Name position <select data-overlay-h="${escapeHtml(camera.entityId)}"><option value="left" ${o.horizontal === "left" || !o.horizontal ? "selected" : ""}>Left</option><option value="center" ${o.horizontal === "center" ? "selected" : ""}>Centre</option><option value="right" ${o.horizontal === "right" ? "selected" : ""}>Right</option></select></label>
         <label class="overlay-position ${o.show === false ? "overlay-position-hidden" : ""}">Vertical position <select data-overlay-v="${escapeHtml(camera.entityId)}"><option value="top" ${o.vertical === "top" ? "selected" : ""}>Top</option><option value="bottom" ${o.vertical !== "top" ? "selected" : ""}>Bottom</option></select></label>
-        \n        <label>Image refresh <select data-camera-refresh="${escapeHtml(camera.entityId)}"><option value="0" ${refreshOverride === 0 ? "selected" : ""}>Use default (${cameraRefreshInterval < 1000 ? `${cameraRefreshInterval} ms` : `${cameraRefreshInterval / 1000}s`})</option>${[40, 100, 250, 500, 1000, 2000, 3000, 5000, 10000, 15000].map((value) => `<option value="${value}" ${refreshOverride === value ? "selected" : ""}>${value === 40 ? "40 ms (25 fps, maximum load)" : value === 100 ? "100 ms (10 fps)" : value === 250 ? "250 ms (4 fps)" : value === 500 ? "500 ms (2 fps)" : `${value / 1000}s`}</option>`).join("")}</select></label><label>Image fit <select data-camera-fit="${escapeHtml(camera.entityId)}"><option value="adaptive" ${o.fit !== "contain" && o.fit !== "cover" ? "selected" : ""}>Adaptive (fill tile)</option><option value="contain" ${o.fit === "contain" ? "selected" : ""}>Contain (show whole feed)</option><option value="cover" ${o.fit === "cover" ? "selected" : ""}>Cover (fill and crop)</option></select></label>${detectionRows}</div>
-        <div class="hint">These settings apply wherever this camera is used.</div>${cameraActionOptions(camera.entityId)}</details>`;
+        <label>Image refresh <select data-camera-refresh="${escapeHtml(camera.entityId)}"><option value="0" ${refreshOverride === 0 ? "selected" : ""}>Use default (${cameraRefreshInterval < 1000 ? `${cameraRefreshInterval} ms` : `${cameraRefreshInterval / 1000}s`})</option>${[40, 100, 250, 500, 1000, 2000, 3000, 5000, 10000, 15000].map((value) => `<option value="${value}" ${refreshOverride === value ? "selected" : ""}>${value === 40 ? "40 ms (25 fps, maximum load)" : value === 100 ? "100 ms (10 fps)" : value === 250 ? "250 ms (4 fps)" : value === 500 ? "500 ms (2 fps)" : `${value / 1000}s`}</option>`).join("")}</select></label><label>Image fit <select data-camera-fit="${escapeHtml(camera.entityId)}"><option value="adaptive" ${o.fit !== "contain" && o.fit !== "cover" ? "selected" : ""}>Adaptive (fill tile)</option><option value="contain" ${o.fit === "contain" ? "selected" : ""}>Contain (show whole feed)</option><option value="cover" ${o.fit === "cover" ? "selected" : ""}>Cover (fill and crop)</option></select></label>${detectionRows}</div>
+        <div class="hint">These settings apply wherever this camera is used.</div>${cameraActionOptions(camera.entityId)}</div>`;
 }
 
 export function detectionMarkup({ detectionTypes }: CameraFields) {

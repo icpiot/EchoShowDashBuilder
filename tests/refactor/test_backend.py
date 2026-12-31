@@ -53,6 +53,8 @@ def imports():
 
 class IntegrationTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        from tempfile import TemporaryDirectory
+        config_dir = Path(self.enterContext(TemporaryDirectory()))
         root = Path(__file__).resolve().parents[2]
         self.enterContext(patch.dict(sys.modules, imports()))
         self.enterContext(patch.object(sys, "path", [str(root), *sys.path]))
@@ -64,7 +66,7 @@ class IntegrationTest(unittest.IsolatedAsyncioTestCase):
                              async_create_item=AsyncMock())
         self.available = {action: {} for action in ACTIONS if action != "select_option"}
         self.hass = NS(
-            admin={}, is_running=False, config=NS(recovery_mode=False),
+            admin={}, is_running=False, config=NS(recovery_mode=False, path=config_dir.joinpath),
             data={"lovelace": NS(dashboards={PATH: self.store})}, collection=self.collection,
             http=NS(async_register_static_paths=AsyncMock()), bus=NS(async_listen_once=Mock()),
             services=NS(async_services=lambda: {"esphome": self.available},
