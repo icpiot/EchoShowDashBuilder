@@ -128,10 +128,11 @@ export function bindPreviewDialogs(root: ShadowRoot, runtimeHost: HTMLElement, s
           modal.className = 'camera-settings-modal'; modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true');
           const dialog = document.createElement('section'); dialog.className = 'camera-settings-dialog';
           const heading = document.createElement('header');
-          heading.innerHTML = `<h3>${escapeHtml((cameras.find((camera) => camera.entityId === entity)?.label || entity))} settings</h3><div class="camera-settings-heading-actions"><button type="button" class="danger-action" data-remove-camera-from-menu>Remove from this menu</button><button type="button" class="camera-settings-close" aria-label="Close camera settings">×</button></div>`;
-          dialog.append(heading, details); modal.append(dialog); root.append(modal); details.open = true;
+          heading.innerHTML = `<h3>${escapeHtml((cameras.find((camera) => camera.entityId === entity)?.label || entity))} settings</h3><div class="camera-settings-heading-actions"><button type="button" class="primary-action" data-camera-settings-save>Save settings</button><button type="button" class="danger-action" data-remove-camera-from-menu>Remove from this menu</button><button type="button" class="camera-settings-close" aria-label="Close camera settings">×</button></div>`;
+          dialog.append(heading, details); modal.append(dialog); root.append(modal); details.hidden = false; details.open = true;
           const close = () => { placeholder.parentNode?.insertBefore(details, placeholder.nextSibling); placeholder.remove(); modal.remove(); };
           heading.querySelector('.camera-settings-close')?.addEventListener('click', close);
+          heading.querySelector<HTMLButtonElement>('[data-camera-settings-save]')?.addEventListener('click', close);
           // Keep the modal open while changing Show name so the user can
           // verify the camera-specific state before moving to another tile.
           heading.querySelector<HTMLButtonElement>('[data-remove-camera-from-menu]')?.addEventListener('click', async () => {

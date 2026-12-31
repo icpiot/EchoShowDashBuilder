@@ -1,6 +1,6 @@
 {
   "name": "echo-show-dash-builder",
-  "version": "0.2.21",
+  "version": "0.2.22",
   "private": true,
   "type": "module",
   "scripts": {

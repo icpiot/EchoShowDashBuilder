@@ -58,7 +58,6 @@ export function cameraAppearance(
   const refreshOverride = Number(cameraRefreshIntervals[camera.entityId]) || 0;
   const position = cameraOrder.indexOf(camera.entityId) + 1;
   const stateKey = `${menuId}::${camera.entityId}`;
-  const settingsOpen = openCameraSettings[stateKey] ?? false;
   const cameraArea = entityAreas[camera.entityId] || "";
   const cameraWords = `${camera.entityId} ${camera.label}`.toLowerCase().replace(/[_-]+/g, " ").split(/\s+/).filter((word) => word.length > 2 && !["camera"].includes(word));
   const detectionOptions = (type: any) => Object.values(hass?.states || {}).filter((state: any) => {
@@ -72,7 +71,9 @@ export function cameraAppearance(
     const choices = detectionOptions(type); const current = (cameraDetections[camera.entityId] || []).find((item: any) => item.type_id === type.id)?.entity || "";
     return `<label>${escapeHtml(type.label)} entity <select data-camera-detection="${escapeHtml(`${camera.entityId}::${type.id}`)}"><option value="">No ${escapeHtml(type.label)} alert</option>${choices.map((state: any) => `<option value="${escapeHtml(state.entity_id)}" ${state.entity_id === current ? "selected" : ""}>${escapeHtml(entityOptionLabel(state))}</option>`).join("")}</select></label>`;
   }).join("");
-  return `<details class="camera-appearance" data-camera-appearance="${escapeHtml(stateKey)}" ${settingsOpen ? "open" : ""}>
+  // Keep the settings definition inert in the entity list. It is moved into
+  // the cog modal on demand; camera configuration must never expand inline.
+  return `<details class="camera-appearance" data-camera-appearance="${escapeHtml(stateKey)}" hidden>
         <summary aria-label="Expand camera settings"></summary>
         <div class="camera-settings-row"><label>Show name <input type="checkbox" data-overlay-show="${escapeHtml(camera.entityId)}" ${o.show !== false ? "checked" : ""}></label>
         <label class="overlay-position ${o.show === false ? "overlay-position-hidden" : ""}">Name position <select data-overlay-h="${escapeHtml(camera.entityId)}"><option value="left" ${o.horizontal === "left" || !o.horizontal ? "selected" : ""}>Left</option><option value="center" ${o.horizontal === "center" ? "selected" : ""}>Centre</option><option value="right" ${o.horizontal === "right" ? "selected" : ""}>Right</option></select></label>
