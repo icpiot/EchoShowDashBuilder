@@ -52,6 +52,18 @@ try {
   if(find("[data-overlay-show]").checked) throw Error("Reopen failed");
   if(mode!=="#modal") {
     find(".camera-settings-close").click();
+    const card=find("[data-menu-card]");
+    card.open=true;
+    const icon=card.querySelector("[data-menu-icon]");
+    const choose=card.querySelector(".icon-picker>summary");
+    const field=icon.getBoundingClientRect(), button=choose.getBoundingClientRect();
+    if(!button.width || field.right>button.left || Math.abs(field.top-button.top)>4 ||
+       getComputedStyle(choose).backgroundColor!=="rgb(8, 118, 209)" ||
+       getComputedStyle(choose).color!=="rgb(255, 255, 255)") throw Error("Icon row layout or palette regression");
+    choose.click();
+    if(!card.querySelector("[data-icon-search]").getBoundingClientRect().width) throw Error("Icon picker failed to open");
+    choose.click();
+    card.open=mode==="#icons" || mode==="#phone";
     if(mode==="#picker") {
       find("[data-menu-card]").open=true;
       find('[data-menu-picker="cameras"]').open=true;
